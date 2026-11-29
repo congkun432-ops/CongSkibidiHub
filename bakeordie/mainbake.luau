@@ -13,6 +13,7 @@ local LIBRARY_URL = "https://raw.githubusercontent.com/congkun432-ops/CongSkibid
 local BASE_URL = "https://raw.githubusercontent.com/congkun432-ops/CongSkibidiHub/refs/heads/main/bakeordie/"
 local MAIN_URL = BASE_URL .. "mainbake.luau"
 local RESUME_FILE = "MonsterHub_resume.txt"
+local LANG_FILE = "MonsterHub_lang.txt"
 
 local Library = loadstring(game:HttpGet(LIBRARY_URL))()
 local function Fetch(Name)
@@ -27,7 +28,7 @@ end
 
 local LangData = Fetch("lang.luau")
 if type(LangData) ~= "table" or type(LangData.Text) ~= "table" then
-    LangData = { Text = {}, Langs = { "vi", "en" }, Names = { vi = "Tiếng Việt", en = "English" } }
+    LangData = { Text = {}, Langs = { "vi", "en", "pt" }, Names = { vi = "Tiếng Việt", en = "English", pt = "Português" } }
 end
 local Text, LANGS, LANG_NAMES = LangData.Text, LangData.Langs, LangData.Names
 local EspFactory = Fetch("esp.luau")
@@ -38,6 +39,15 @@ do
     local Ok, Current = pcall(function() return Library:GetLanguage() end)
     for _, Code in ipairs(LANGS) do
         if Ok and Code == Current then Lang = Current end
+    end
+    local FileOk, Saved = pcall(function()
+        if isfile and readfile and isfile(LANG_FILE) then return readfile(LANG_FILE) end
+    end)
+    if FileOk and type(Saved) == "string" then
+        Saved = string.match(Saved, "^%s*(%a+)")
+        for _, Code in ipairs(LANGS) do
+            if Code == Saved then Lang = Code end
+        end
     end
 end
 
@@ -50,7 +60,7 @@ end
 
 local function T(Key, ...)
     local Entry = Text[Key]
-    local Result = Entry and (Entry[LangIndex()] or Entry[1]) or Key
+    local Result = Entry and (Entry[LangIndex()] or Entry[2] or Entry[1]) or Key
     if select("#", ...) > 0 then
         local Ok, Formatted = pcall(string.format, Result, ...)
         if Ok then return Formatted end
@@ -137,7 +147,7 @@ local function SetLoop(Name, Enabled, Step, Body)
     Loops[Name] = Token
     task.spawn(function()
         while Loops[Name] == Token do
-            Guard(Name, Body)
+            pcall(Body)
             local Wait = type(Step) == "function" and Step() or Step
             task.wait(Wait)
         end
@@ -151,7 +161,7 @@ local function Every(Interval, Condition, Fn)
         while Gen == Generation do
             task.wait(Interval)
             if Gen ~= Generation then break end
-            if Condition() then Guard("loop", Fn) end
+            if Condition() then pcall(Fn) end
         end
     end)
 end
@@ -269,10 +279,9 @@ local function HubNotify(Type, Title, Content, Duration)
     end)
 end
 
--- Hàm dùng chung giữa các module (module collect gán vào đây)
-local Shared = {}
-
 -- Danh sách module: Module("tên", function() ... end), chạy theo thứ tự khai báo
+-- Khoá dùng chung: chỉ một tính năng tự động được dịch chuyển nhân vật tại một thời điểm
+local AutoLock = { Busy = false }
 local ModuleList = {}
 local function Module(Name, Fn)
     table.insert(ModuleList, { Name = Name, Fn = Fn })
@@ -1068,8 +1077,11 @@ end)
 -- collect (auto pickup + auto grind)
 -- ------------------------------------------------------------
 -- Category id: Ingredient / Item / Material / Corpse / Medical (nhãn hiển thị lấy từ Text "cat.*")
-local COLLECT_CATEGORIES = { "Ingredient", "Item", "Material", "Corpse", "Medical" }
-local GRIND_CATEGORIES = { "Material", "Corpse" }
+local COLLECT_CATEGORIES = { "Ingredient", "Item", "Material", "Corpse", "Medical", "Pie" }
+local GRIND_CATEGORIES = { "Material", "Corpse", "Pie" }
+
+-- Nhãn cho nhóm "Bánh" (lang.luau tải từ xa có thể chưa có khóa này)
+if Text["cat.Pie"] == nil then Text["cat.Pie"] = { "Bánh", "Pie" } end
 
 Module("collect", function()
     local COLLECT_INTERVAL = 0.25
@@ -1133,12 +1145,22 @@ Module("collect", function()
 
     local CategoryCache = {}
 
+    -- Bánh: hầu hết có tên kết thúc bằng "Pie" (ApplePie...), một số ít thì không -> thêm vào PieExtra / tag "Pie"
+    local PieExtra = ToSet({})
+    function Collect.IsPie(Name)
+        if PieExtra[Name] then return true end
+        if Name:lower():sub(-3) == "pie" then return true end
+        return HasTag(Name, "Pie")
+    end
+
     function Collect.Classify(Name)
         local Cached = CategoryCache[Name]
         if Cached then return Cached end
         local Category = "Item"
         if HasTag(Name, "Corpse") then
             Category = "Corpse"
+        elseif Collect.IsPie(Name) then
+            Category = "Pie"
         elseif HasTag(Name, "Ingredient") or FallbackSets.Ingredient[Name] then
             Category = "Ingredient"
         elseif HasTag(Name, "CraftingPart") or FallbackSets.Material[Name] then
@@ -1160,9 +1182,6 @@ Module("collect", function()
     end
 
     local CollectBlacklist = { Skull = true }
-    Shared.Classify = Collect.Classify
-    Shared.ClassifyPickup = ClassifyPickup
-    Shared.Blacklist = CollectBlacklist
 
     function Collect.IsAllowed(Object)
         if CollectBlacklist[Object.Name] then return false end
@@ -1191,7 +1210,7 @@ Module("collect", function()
 
     -- Grind
     local GRIND_BUFFER = "0\001"
-    local GrindStations = { Material = "BlueprintsTable", Corpse = "Grinder" }
+    local GrindStations = { Material = "BlueprintsTable", Corpse = "Grinder" }  -- Pie chọn kệ riêng (PickSellDeposit)
     local STORED_NAME_KEYS = { "objectName", "name", "Name", "objectType", "type", "itemName", "item", "id", "objectId" }
     local Grind = { Selected = {}, Delay = 0.3 }
 
@@ -1232,6 +1251,71 @@ Module("collect", function()
         return Station and Station:FindFirstChild("ObjectDeposit")
     end
 
+    -- Bánh: có 4 kệ SellStand, mỗi kệ chứa 18 bánh -> đặt lần lượt từng kệ, đầy thì sang kệ kế
+    local SELL_CAPACITY = 18
+    local SELL_FULL_RETRY = 20      -- giây nghỉ trước khi thử lại một kệ đã đầy (kệ bán hết thì có chỗ)
+    local SELL_FAILS_TO_FULL = 2    -- số lần đặt không giảm bánh trong kho liên tiếp thì coi là kệ từ chối (đầy)
+    local SellStands = {}           -- [ObjectDeposit] = { Count, Fails, FullUntil }
+    local PendingDeposit
+
+    local function SellDeposits()
+        local List = {}
+        local Stations = workspace:FindFirstChild("Stations")
+        if not Stations then return List end
+        for _, Station in ipairs(Stations:GetChildren()) do
+            if Station.Name == "SellStand" then
+                local Deposit = Station:FindFirstChild("ObjectDeposit")
+                if Deposit then table.insert(List, Deposit) end
+            end
+        end
+        return List
+    end
+
+    local function PickSellDeposit()
+        local Now = os.clock()
+        for _, Deposit in ipairs(SellDeposits()) do
+            local Info = SellStands[Deposit]
+            if not Info then
+                Info = { Count = 0, Fails = 0, FullUntil = 0 }
+                SellStands[Deposit] = Info
+            end
+            if Info.FullUntil > 0 and Now >= Info.FullUntil then
+                Info.Count, Info.Fails, Info.FullUntil = 0, 0, 0
+            end
+            if Info.FullUntil == 0 then return Deposit end
+        end
+        return nil
+    end
+
+    local function SlotAmount(Slots, Slot)
+        local Entry = Slots and Slots[Slot]
+        if type(Entry) ~= "table" or type(Entry.storedObjects) ~= "table" then return 0 end
+        local First = Entry.storedObjects[1]
+        for _, Key in ipairs({ "count", "amount", "quantity", "stackSize" }) do
+            if type(Entry[Key]) == "number" then return Entry[Key] end
+            if type(First) == "table" and type(First[Key]) == "number" then return First[Key] end
+        end
+        return #Entry.storedObjects
+    end
+
+    -- Kiểm tra lần đặt trước: bánh trong kho có giảm không?
+    local function ResolvePending()
+        local Pending = PendingDeposit
+        if not Pending then return end
+        PendingDeposit = nil
+        local Info = SellStands[Pending.Deposit]
+        if not Info then return end
+        local After = SlotAmount(GetInventorySlots(), Pending.Slot)
+        if After < Pending.Before then
+            Info.Fails = 0
+            Info.Count += 1
+            if Info.Count >= SELL_CAPACITY then Info.FullUntil = os.clock() + SELL_FULL_RETRY end
+        else
+            Info.Fails += 1
+            if Info.Fails >= SELL_FAILS_TO_FULL then Info.FullUntil = os.clock() + SELL_FULL_RETRY end
+        end
+    end
+
     local function FindGrindJob()
         local Slots = GetInventorySlots()
         if not Slots then return nil end
@@ -1248,16 +1332,22 @@ Module("collect", function()
             local Name = StoredObjectName(Slots[Slot].storedObjects[1])
             if Name then
                 local Category = Collect.Classify(Name)
-                local StationName = Grind.Selected[Category] and GrindStations[Category]
-                local Deposit = StationName and GetDepositPart(StationName)
-                if Deposit then return Slot, Deposit end
+                if Category == "Pie" then
+                    local Deposit = Grind.Selected.Pie and PickSellDeposit()
+                    if Deposit then return Slot, Deposit, Category end
+                else
+                    local StationName = Grind.Selected[Category] and GrindStations[Category]
+                    local Deposit = StationName and GetDepositPart(StationName)
+                    if Deposit then return Slot, Deposit, Category end
+                end
             end
         end
         return nil
     end
 
     local function RunGrind()
-        local Slot, Deposit = FindGrindJob()
+        ResolvePending()
+        local Slot, Deposit, Category = FindGrindJob()
         local _, _, Root = GetCharacter()
         if not (Slot and Root) then return end
         local Remote = GetZapRemote("ZAP_RELIABLE")
@@ -1266,6 +1356,9 @@ Module("collect", function()
         if Remotes and Remotes.switchSlot then
             pcall(function() Remotes.switchSlot.fire(Slot) end)
             task.wait(0.1)
+        end
+        if Category == "Pie" then
+            PendingDeposit = { Slot = Slot, Deposit = Deposit, Before = SlotAmount(GetInventorySlots(), Slot) }
         end
         pcall(function()
             Remote:FireServer(buffer.fromstring(GRIND_BUFFER), { Deposit })
@@ -1294,117 +1387,58 @@ end)
 local ScriptStart = os.clock()
 
 Module("acorn", function()
-    local UUID_PATTERN = "%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x"
     local HOP_IDLE = 10
     local HOP_MIN_STAY = 25
     local MAX_HOPS = 40
+    local FLY_SPEED = 130
+    local MAX_TRIES = 3
 
     local Acorn = {
         Farm = false,
         Token = nil,
         Wake = nil,
         Origin = nil,
-        Waiting = nil,
         Busy = false,
         Hopping = false,
         HopCount = 0,
         IdleSince = nil,
-        Ids = setmetatable({}, { __mode = "k" }),
         Tries = setmetatable({}, { __mode = "k" }),
-        LastSent = setmetatable({}, { __mode = "k" }),
     }
 
     local function GetAcornFolder()
         return workspace:FindFirstChild("CandyAcornDrops")
     end
 
-    local function IsUuidString(Value)
-        return type(Value) == "string" and #Value == 36 and string.find(Value, "^" .. UUID_PATTERN .. "$") ~= nil
-    end
-
-    local AcornCapture = { Original = nil, Entry = nil }
-
-    local function OnAcornFire(Args)
-        if Acorn.Waiting and not Acorn.Waiting.Id and IsUuidString(Args[1]) then
-            Acorn.Waiting.Id = Args[1]
+    local function FlyToPosition(Position, ShouldStop, Timeout)
+        local Start = os.clock()
+        while os.clock() - Start < (Timeout or 12) do
+            if ShouldStop and ShouldStop() then return false end
+            local _, _, Root = GetCharacter()
+            if not Root then return false end
+            local Delta = Position - Root.Position
+            local Distance = Delta.Magnitude
+            if Distance <= 2 then return true end
+            local DeltaTime = RunService.Heartbeat:Wait()
+            Root.AssemblyLinearVelocity = Vector3.zero
+            Root.CFrame = Root.CFrame + Delta.Unit * math.min(Distance, FLY_SPEED * DeltaTime)
         end
+        return false
     end
 
-    local function InstallAcornWrapper()
-        if AcornCapture.Original then return true end
-        local Entry = Remotes and Remotes.candyAcorn and Remotes.candyAcorn.pickupCandyAcorn
-        if not (Entry and type(Entry.fire) == "function") then return false end
-        local Original = Entry.fire
-        local Ok = pcall(function()
-            Entry.fire = function(...)
-                pcall(OnAcornFire, table.pack(...))
-                return Original(...)
+    local function NextAcorn(Folder, RootPosition)
+        local Best, BestDistance
+        for _, Child in ipairs(Folder:GetChildren()) do
+            if (Acorn.Tries[Child] or 0) < MAX_TRIES then
+                local Position = GetObjectPosition(Child)
+                if Position then
+                    local Distance = (Position - RootPosition).Magnitude
+                    if not BestDistance or Distance < BestDistance then
+                        Best, BestDistance = Child, Distance
+                    end
+                end
             end
-        end)
-        if Ok then
-            AcornCapture.Original = Original
-            AcornCapture.Entry = Entry
         end
-        return Ok
-    end
-
-    local ScanningIds = false
-    local LastIdScan = -100
-    local AcornInstanceKeys = { "model", "Model", "instance", "Instance", "object", "part", "Part", "acorn", "Acorn" }
-
-    local function ScanAcornIds()
-        if ScanningIds or not getgc then return end
-        local Folder = GetAcornFolder()
-        if not Folder then return end
-        ScanningIds = true
-        LastIdScan = os.clock()
-        task.spawn(function()
-            pcall(function()
-                local Tables = {}
-                for _, Obj in ipairs(getgc(true)) do
-                    if type(Obj) == "table" then table.insert(Tables, Obj) end
-                end
-                local function Top(Inst)
-                    if typeof(Inst) ~= "Instance" or not Inst:IsDescendantOf(Folder) then return nil end
-                    local Node = Inst
-                    while Node.Parent and Node.Parent ~= Folder do Node = Node.Parent end
-                    if Node.Parent == Folder then return Node end
-                    return nil
-                end
-                for Index, Candidate in ipairs(Tables) do
-                    if Index % 3000 == 0 then task.wait() end
-                    pcall(function()
-                        local Count = 0
-                        for Key, Value in pairs(Candidate) do
-                            Count += 1
-                            if Count > 200 then break end
-                            if IsUuidString(Key) then
-                                local Node = Top(Value)
-                                if not Node and type(Value) == "table" then
-                                    for _, Field in ipairs(AcornInstanceKeys) do
-                                        Node = Top(rawget(Value, Field))
-                                        if Node then break end
-                                    end
-                                end
-                                if Node then Acorn.Ids[Node] = Key end
-                            elseif type(Value) == "table" then
-                                local Id = rawget(Value, "id") or rawget(Value, "Id") or rawget(Value, "uuid")
-                                if IsUuidString(Id) then
-                                    for _, Field in ipairs(AcornInstanceKeys) do
-                                        local Node = Top(rawget(Value, Field))
-                                        if Node then
-                                            Acorn.Ids[Node] = Id
-                                            break
-                                        end
-                                    end
-                                end
-                            end
-                        end
-                    end)
-                end
-            end)
-            ScanningIds = false
-        end)
+        return Best
     end
 
     local function RunAcornCollect()
@@ -1412,58 +1446,41 @@ Module("acorn", function()
         local _, _, Root = GetCharacter()
         if not (Folder and Root) then return 0, 0 end
 
-        local Now = os.clock()
-        local Pending, Unknown, Total = 0, 0, 0
-        local Acted = false
-        local Original = AcornCapture.Original
-
-        for _, Child in ipairs(Folder:GetChildren()) do
-            Total += 1
-            local Tries = Acorn.Tries[Child] or 0
-            if Tries < 4 then
-                Pending += 1
-                if not Acorn.Ids[Child] then Unknown += 1 end
-                local Last = Acorn.LastSent[Child]
-                if not Acted and (not Last or Now - Last > 1.2) then
-                    local Position = GetObjectPosition(Child)
-                    if Position then
-                        Acorn.Tries[Child] = Tries + 1
-                        Acorn.LastSent[Child] = Now
-                        Acted = true
-                        local Id = Acorn.Ids[Child]
-                        local Distance = (Position - Root.Position).Magnitude
-
-                        if Id and Original and Tries == 0 and Distance <= State.CollectRange then
-                            pcall(Original, Id)
-                        else
-                            if not Acorn.Origin then Acorn.Origin = Root.CFrame end
-                            local Waiting = { Id = nil }
-                            Acorn.Waiting = Waiting
-                            Root.CFrame = CFrame.new(Position + Vector3.new(0, 1, 0))
-                            if not Id then
-                                local Deadline = os.clock() + 0.7
-                                while not Waiting.Id and os.clock() < Deadline do task.wait(0.05) end
-                                Id = Waiting.Id
-                                if Id then Acorn.Ids[Child] = Id end
-                            end
-                            Acorn.Waiting = nil
-                            task.wait(0.4)
-                            if Id and Original then
-                                pcall(Original, Id)
-                                task.wait(0.15)
-                                pcall(Original, Id)
-                            end
-                        end
+        while Acorn.Farm do
+            local _, _, CurrentRoot = GetCharacter()
+            if not CurrentRoot then break end
+            local Child = NextAcorn(Folder, CurrentRoot.Position)
+            if not Child then break end
+            if not Acorn.Origin then Acorn.Origin = CurrentRoot.CFrame end
+            Acorn.Tries[Child] = (Acorn.Tries[Child] or 0) + 1
+            local Position = GetObjectPosition(Child)
+            if Position then
+                local Hover = Position + Vector3.new(0, 1, 0)
+                FlyToPosition(Hover, function()
+                    return not Acorn.Farm or not Child.Parent
+                end)
+                local Until = os.clock() + 0.5
+                while Acorn.Farm and Child.Parent and os.clock() < Until do
+                    local _, _, Hold = GetCharacter()
+                    if Hold then
+                        Hold.AssemblyLinearVelocity = Vector3.zero
+                        Hold.CFrame = CFrame.new(Hover) * (Hold.CFrame - Hold.Position)
                     end
+                    task.wait(0.05)
                 end
             end
         end
 
-        if Unknown > 0 and os.clock() - LastIdScan > 20 then ScanAcornIds() end
+        local Pending, Total = 0, 0
+        for _, Child in ipairs(Folder:GetChildren()) do
+            Total += 1
+            if (Acorn.Tries[Child] or 0) < MAX_TRIES then Pending += 1 end
+        end
 
-        if Pending == 0 and Acorn.Origin then
-            Root.CFrame = Acorn.Origin
+        if Pending == 0 and Acorn.Origin and Acorn.Farm then
+            local Back = Acorn.Origin
             Acorn.Origin = nil
+            FlyToPosition(Back.Position, function() return not Acorn.Farm end)
         end
         return Pending, Total
     end
@@ -1530,15 +1547,17 @@ Module("acorn", function()
         if not Enabled then
             Acorn.Token = nil
             if Acorn.Wake then pcall(function() Acorn.Wake:Fire() end) end
-            local _, _, Root = GetCharacter()
-            if Root and Acorn.Origin then Root.CFrame = Acorn.Origin end
+            local Back = Acorn.Origin
             Acorn.Origin = nil
+            if Back then
+                task.spawn(function()
+                    FlyToPosition(Back.Position, function() return Acorn.Farm end)
+                end)
+            end
             return
         end
         Acorn.Tries = setmetatable({}, { __mode = "k" })
-        Acorn.LastSent = setmetatable({}, { __mode = "k" })
         Acorn.IdleSince = nil
-        ScanAcornIds()
         if Acorn.Token then return end
         local Token = {}
         Acorn.Token = Token
@@ -1568,27 +1587,16 @@ Module("acorn", function()
                     Event:Destroy()
                     Acorn.Wake = nil
                 else
-                    task.wait(0.4)
+                    task.wait(0.2)
                 end
             end
         end)
     end
 
     local Gen = Generation
-    task.spawn(function()
-        for _ = 1, 40 do
-            if Gen ~= Generation then return end
-            if Remotes and Remotes.candyAcorn and InstallAcornWrapper() then return end
-            task.wait(0.5)
-        end
-    end)
 
     OnUnload(function()
         SetAcorn(false)
-        if AcornCapture.Original and AcornCapture.Entry then
-            pcall(function() AcornCapture.Entry.fire = AcornCapture.Original end)
-            AcornCapture.Original = nil
-        end
     end)
 
     local AcornSwitch = FarmTab:AddSwitch(T("acorn.farm"), false, SetAcorn, "auto_acorn")
@@ -2184,7 +2192,7 @@ Module("misc", function()
 end)
 
 -- ------------------------------------------------------------
--- extras (quay người, nhân vật to, lãnh địa vật phẩm)
+-- extras (quay người, nhân vật to)
 -- ------------------------------------------------------------
 Module("extras", function()
     local ExtrasTab = Window:CreateTab(T("tab.extras"))
@@ -2250,109 +2258,9 @@ Module("extras", function()
         end
     end))
 
-    -- Lãnh địa: vật phẩm xoay quanh người ----------------------------
-    local Orbit = {
-        Enabled = false, Count = 12, Radius = 10, Speed = 1.5, Height = 2, Reach = 80,
-        Angle = 0, Items = {}, Types = { Material = true, Ingredient = true },
-    }
-    local RING_SIZE = 10
-    local PartOf = setmetatable({}, { __mode = "k" })
-
-    local function IsWanted(Object, Folder)
-        if Object.Parent ~= Folder then return false end
-        if not (Object:IsA("Model") or Object:IsA("BasePart")) then return false end
-        if Object:FindFirstChild("ProductPriceTag") then return false end
-        if Shared.Blacklist and Shared.Blacklist[Object.Name] then return false end
-        return Orbit.Types[Shared.ClassifyPickup(Object)] == true
-    end
-
-    local function ScanOrbit()
-        local _, _, Root = GetCharacter()
-        local Folder = workspace:FindFirstChild("Interactables")
-        if not (Root and Folder and Shared.ClassifyPickup) then return end
-
-        local Kept, Has = {}, {}
-        for _, Object in ipairs(Orbit.Items) do
-            if IsWanted(Object, Folder) and #Kept < Orbit.Count then
-                table.insert(Kept, Object)
-                Has[Object] = true
-            end
-        end
-
-        if #Kept < Orbit.Count then
-            local Candidates = {}
-            for _, Object in ipairs(Folder:GetChildren()) do
-                if not Has[Object] and IsWanted(Object, Folder) then
-                    local Position = GetObjectPosition(Object)
-                    local Distance = Position and (Position - Root.Position).Magnitude
-                    if Distance and Distance <= Orbit.Reach then
-                        table.insert(Candidates, { Object = Object, Distance = Distance })
-                    end
-                end
-            end
-            table.sort(Candidates, function(A, B) return A.Distance < B.Distance end)
-            for _, Candidate in ipairs(Candidates) do
-                if #Kept >= Orbit.Count then break end
-                table.insert(Kept, Candidate.Object)
-            end
-        end
-        Orbit.Items = Kept
-    end
-
-    Every(0.4, function() return Orbit.Enabled end, ScanOrbit)
-
-    Track(RunService.Heartbeat:Connect(function(DeltaTime)
-        if not Orbit.Enabled then return end
-        local _, _, Root = GetCharacter()
-        local Items = Orbit.Items
-        local Total = #Items
-        if not Root or Total == 0 then return end
-
-        Orbit.Angle = (Orbit.Angle + Orbit.Speed * DeltaTime) % (math.pi * 2)
-        local Center = Root.Position
-        for Index, Object in ipairs(Items) do
-            if Object.Parent then
-                local Ring = (Index - 1) // RING_SIZE
-                local Slot = (Index - 1) % RING_SIZE
-                local InRing = math.min(RING_SIZE, Total - Ring * RING_SIZE)
-                local Direction = (Ring % 2 == 0) and 1 or -1
-                local Theta = Orbit.Angle * Direction + Slot * (math.pi * 2 / InRing)
-                local Radius = Orbit.Radius + Ring * 4
-                local Position = Center + Vector3.new(
-                    math.cos(Theta) * Radius,
-                    Orbit.Height + Ring * 1.5,
-                    math.sin(Theta) * Radius
-                )
-                local Target = CFrame.new(Position)
-                if Object:IsA("Model") then
-                    Object:PivotTo(Target)
-                else
-                    Object.CFrame = Target
-                end
-                local Part = PartOf[Object]
-                if not (Part and Part.Parent) then
-                    Part = Object:IsA("BasePart") and Object
-                        or Object.PrimaryPart
-                        or Object:FindFirstChildWhichIsA("BasePart", true)
-                    PartOf[Object] = Part
-                end
-                if Part then
-                    Part.AssemblyLinearVelocity = Vector3.zero
-                    Part.AssemblyAngularVelocity = Vector3.zero
-                end
-            end
-        end
-    end))
-
-    local function SetOrbit(Enabled)
-        Orbit.Enabled = Enabled
-        if not Enabled then Orbit.Items = {} end
-    end
-
     OnUnload(function()
         SetSpin(false)
         SetGiant(false)
-        SetOrbit(false)
     end)
 
     -- UI
@@ -2368,27 +2276,6 @@ Module("extras", function()
         Giant.Scale = math.clamp(Value, 0.5, 10)
         if Giant.Enabled then QueueGiant() end
     end, 1, "giant_size")
-
-    local OrbitSection = ExtrasTab:AddSection(T("orbit.section"), true)
-    OrbitSection:AddSwitch(T("orbit.enable"), false, SetOrbit, "orbit_enabled")
-    OrbitSection:AddMultiDropdown(T("orbit.types"), Labels("cat.", COLLECT_CATEGORIES), function(List)
-        Orbit.Types = LabelsToSet("cat.", COLLECT_CATEGORIES, List)
-    end, "orbit_types", { T("cat.Material"), T("cat.Ingredient") })
-    OrbitSection:AddSlider(T("orbit.count"), 1, 60, Orbit.Count, function(Value)
-        Orbit.Count = math.floor(math.clamp(Value, 1, 60))
-    end, 0, "orbit_count")
-    OrbitSection:AddSlider(T("orbit.radius"), 3, 60, Orbit.Radius, function(Value)
-        Orbit.Radius = math.clamp(Value, 3, 60)
-    end, 0, "orbit_radius")
-    OrbitSection:AddSlider(T("orbit.speed"), 0.2, 10, Orbit.Speed, function(Value)
-        Orbit.Speed = math.clamp(Value, 0.2, 10)
-    end, 1, "orbit_speed")
-    OrbitSection:AddSlider(T("orbit.height"), -5, 30, Orbit.Height, function(Value)
-        Orbit.Height = math.clamp(Value, -5, 30)
-    end, 0, "orbit_height")
-    OrbitSection:AddSlider(T("orbit.reach"), 10, 500, Orbit.Reach, function(Value)
-        Orbit.Reach = math.clamp(Value, 10, 500)
-    end, 0, "orbit_reach")
 end)
 
 -- ============================================================
@@ -2480,7 +2367,10 @@ end
 
 local function ApplyLanguage(Code)
     Lang = Code
-    pcall(function() Library:SetLanguage(Code) end)   -- lưu lựa chọn + đổi chữ của thư viện
+    if Code == "vi" or Code == "en" then
+        pcall(function() Library:SetLanguage(Code) end)
+    end
+    if writefile then pcall(writefile, LANG_FILE, Code) end
     TranslateMenus()
     HubNotify("success", T("lang.notify"), T("lang.changed", LANG_NAMES[Lang]), 4)
 end
@@ -2496,12 +2386,526 @@ local function OnLanguageChanged(Code)
     end
 end
 
+-- ------------------------------------------------------------
+-- skipday: tự động qua ngày
+-- Có nút Skip Day -> thử bấm từ xa, không được thì dịch chuyển tới bấm.
+-- Xong thì bay lên cao ngay trên nút và đứng yên (anchored). Tắt tính năng -> về chỗ hồi sinh.
+-- ------------------------------------------------------------
+Module("skipday", function()
+    local SkipDay = { Enabled = false, Hanging = false, HoverPos = nil, LastPress = 0, Cooldown = 6, Origin = nil }
+    local HEIGHT = 100000       -- độ cao treo so với nút (đổi tuỳ ý)
+
+    local function FindPrompt()
+        local Stations = workspace:FindFirstChild("Stations")
+        local Prompt = Stations and Stations:FindFirstChild("SkipDayPrompt", true)
+        if Prompt and Prompt:IsA("ProximityPrompt") then return Prompt end
+    end
+
+    local function PromptPosition(Prompt)
+        local Parent = Prompt.Parent
+        if Parent and Parent:IsA("Attachment") then return Parent.WorldPosition end
+        if Parent and Parent:IsA("BasePart") then return Parent.Position end
+    end
+
+    local function Press(Prompt)
+        local Hold, Sight = Prompt.HoldDuration, Prompt.RequiresLineOfSight
+        Prompt.HoldDuration = 0
+        Prompt.RequiresLineOfSight = false
+        local Fired = false
+        if fireproximityprompt then Fired = pcall(fireproximityprompt, Prompt) end
+        if not Fired then
+            Fired = pcall(function()
+                Prompt:InputHoldBegin()
+                task.wait(0.1)
+                Prompt:InputHoldEnd()
+            end)
+        end
+        task.wait(0.15)
+        if Prompt.Parent then Prompt.HoldDuration, Prompt.RequiresLineOfSight = Hold, Sight end
+        return Fired
+    end
+
+    local function Hover(Root)
+        if not SkipDay.HoverPos then return end
+        Root.Anchored = false
+        Root.AssemblyLinearVelocity = Vector3.zero
+        Root.CFrame = CFrame.new(SkipDay.HoverPos)
+        Root.Anchored = true
+        SkipDay.Hanging = true
+    end
+
+    local function Release(Root)
+        Root.Anchored = false
+        SkipDay.Hanging = false
+    end
+
+    -- Vị trí hồi sinh: RespawnLocation -> SpawnLocation bất kỳ -> chỗ đứng lúc bật tính năng
+    local function RespawnPosition()
+        local Spawn = LocalPlayer.RespawnLocation or workspace:FindFirstChildWhichIsA("SpawnLocation", true)
+        if Spawn then return Spawn.Position + Vector3.new(0, 4, 0) end
+        return SkipDay.Origin
+    end
+
+    local function StepInner()
+        if AutoLock.Busy or os.clock() - SkipDay.LastPress < SkipDay.Cooldown then return end
+        local _, _, Root = GetCharacter()
+        if not Root then return end
+
+        -- Hồi sinh xong (mất trạng thái treo) thì treo lại
+        if SkipDay.Hanging and not Root.Anchored then Hover(Root) end
+
+        local Prompt = FindPrompt()
+        if not (Prompt and Prompt.Enabled) then return end
+        local Target = PromptPosition(Prompt)
+        if not Target then return end
+        SkipDay.HoverPos = SkipDay.HoverPos or (Target + Vector3.new(0, HEIGHT, 0))
+
+        AutoLock.Busy = true
+        -- 1) Thử bấm từ xa
+        local Fired = Press(Prompt)
+        task.wait(0.6)
+        -- 2) Nút vẫn còn bật -> dịch chuyển tới sát rồi bấm lại
+        Prompt = FindPrompt()
+        if Prompt and Prompt.Enabled then
+            Release(Root)
+            Root.AssemblyLinearVelocity = Vector3.zero
+            Root.CFrame = CFrame.new(Target + Vector3.new(0, 3, 0))
+            task.wait(0.3)
+            Fired = Press(Prompt)
+            task.wait(0.3)
+        end
+        SkipDay.LastPress = os.clock()
+
+        local _, _, NewRoot = GetCharacter()
+        if NewRoot then Hover(NewRoot) end
+        AutoLock.Busy = false
+        HubNotify(Fired and "success" or "error", "Skip Day",
+            Fired and "Đã bấm qua ngày, đang treo trên cao" or "Không bấm được nút Skip Day", 4)
+    end
+
+    -- Lỗi giữa chừng không được làm kẹt khoá dùng chung
+    local function Step()
+        if not pcall(StepInner) then AutoLock.Busy = false end
+    end
+
+    local function SetSkipDay(Enabled)
+        SkipDay.Enabled = Enabled
+        if Enabled then
+            local _, _, Root = GetCharacter()
+            SkipDay.Origin = Root and Root.Position or SkipDay.Origin
+            SetLoop("skip_day", true, 0.5, Step)
+        else
+            SetLoop("skip_day", false)
+            AutoLock.Busy = false
+            local _, _, Root = GetCharacter()
+            if Root then
+                Release(Root)
+                local Pos = RespawnPosition()
+                if Pos then
+                    Root.AssemblyLinearVelocity = Vector3.zero
+                    Root.CFrame = CFrame.new(Pos)
+                end
+            end
+            SkipDay.HoverPos = nil
+        end
+    end
+
+    OnUnload(function() SetSkipDay(false) end)
+
+    FarmTab:AddSwitch("Tự động qua ngày", false, SetSkipDay, "auto_skip_day")
+end)
+
+-- ------------------------------------------------------------
+-- civilians: tự động cứu người dân theo danh sách toạ độ cố định
+-- Mỗi điểm: dịch chuyển tới, treo trên cao để Kill Aura dọn quái, hết quái thì dịch chuyển tới người dân gần nhất,
+-- bấm cứu rồi bay theo trên đầu tới khi người dân về tới điểm hồi sinh.
+-- ------------------------------------------------------------
+Module("civilians", function()
+    local Rescue = { Enabled = false, Done = {}, Retry = {}, Radius = 50, Timeout = 240, Notified = false }
+    local PROMPT_NAME = "RescuedCivilianEscortPrompt"
+    local HOME_POSITION = Vector3.new(-28, 52, 106)
+    local FOLLOW_HEIGHT = 8
+    local HOVER_HEIGHT = 10
+    local CLEAR_RADIUS = 50
+    local CLEAR_TIMEOUT = 120
+    local FIND_RADIUS = 150
+    local PROMPT_WAIT = 10
+
+    local SPOTS = {
+        { Name = "Bác sĩ", Position = Vector3.new(431, 82, -39), NeedCode = true },
+        { Name = "Xạ thủ", Position = Vector3.new(122, 95, -176) },
+        { Name = "Khách VIP", Position = Vector3.new(255, 69, -20) },
+        { Name = "Điểm 4", Position = Vector3.new(651, 80, 237) },
+        { Name = "Điểm 5", Position = Vector3.new(657, 79, -167) },
+        { Name = "Điểm 6", Position = Vector3.new(1017, 81, -133), OpenSafe = true },
+    }
+
+    local function CivilianPart(Model)
+        return Model:FindFirstChild("HumanoidRootPart") or Model.PrimaryPart
+            or Model:FindFirstChild("Head") or Model:FindFirstChildWhichIsA("BasePart")
+    end
+
+    local function FindPrompt(Model)
+        local Prompt = Model:FindFirstChild(PROMPT_NAME, true)
+        return Prompt and Prompt:IsA("ProximityPrompt") and Prompt or nil
+    end
+
+    local function FlatDistance(From, To)
+        return Vector3.new(To.X - From.X, 0, To.Z - From.Z).Magnitude
+    end
+
+    local function NearestCivilian(Position)
+        local Folder = workspace:FindFirstChild("Civilians")
+        if not Folder then return end
+        local Best, BestDistance
+        for _, Model in ipairs(Folder:GetChildren()) do
+            if Model:IsA("Model") then
+                local Part = CivilianPart(Model)
+                if Part then
+                    local Distance = (Part.Position - Position).Magnitude
+                    if Distance <= FIND_RADIUS and (not BestDistance or Distance < BestDistance) then
+                        Best, BestDistance = { Model = Model, Part = Part }, Distance
+                    end
+                end
+            end
+        end
+        return Best
+    end
+
+    local function MonstersNear(Position, Radius)
+        local Folder = workspace:FindFirstChild("Monsters")
+        if not Folder then return 0 end
+        local Count = 0
+        for _, Monster in ipairs(Folder:GetChildren()) do
+            local Humanoid = Monster:FindFirstChildOfClass("Humanoid")
+            if not Humanoid or Humanoid.Health > 0 then
+                local MonsterPosition = GetMonsterPosition(Monster)
+                if MonsterPosition and (MonsterPosition - Position).Magnitude <= Radius then
+                    Count += 1
+                end
+            end
+        end
+        return Count
+    end
+
+    local function Press(Prompt)
+        local Hold, Sight = Prompt.HoldDuration, Prompt.RequiresLineOfSight
+        Prompt.HoldDuration = 0
+        Prompt.RequiresLineOfSight = false
+        local Fired = false
+        if fireproximityprompt then Fired = pcall(fireproximityprompt, Prompt) end
+        if not Fired then
+            Fired = pcall(function()
+                Prompt:InputHoldBegin()
+                task.wait(0.1)
+                Prompt:InputHoldEnd()
+            end)
+        end
+        task.wait(0.15)
+        if Prompt.Parent then Prompt.HoldDuration, Prompt.RequiresLineOfSight = Hold, Sight end
+        return Fired
+    end
+
+    local function MoveTo(Position, Anchor)
+        local _, _, Root = GetCharacter()
+        if not Root then return false end
+        Root.Anchored = false
+        Root.AssemblyLinearVelocity = Vector3.zero
+        Root.CFrame = CFrame.new(Position)
+        if Anchor then Root.Anchored = true end
+        return true
+    end
+
+    local function FindClipboard()
+        local World = workspace:FindFirstChild("World")
+        local Hospital = World and World:FindFirstChild("Hospital")
+        return (Hospital and Hospital:FindFirstChild("Clipboard"))
+            or workspace:FindFirstChild("Clipboard")
+            or (World and World:FindFirstChild("Clipboard", true))
+            or workspace:FindFirstChild("Clipboard", true)
+    end
+
+    local function ScanCode(Root)
+        local function Check(Object)
+            local Content
+            if Object:IsA("TextLabel") or Object:IsA("TextButton") or Object:IsA("TextBox") then
+                Content = Object.Text
+            elseif Object:IsA("StringValue") or Object:IsA("IntValue") or Object:IsA("NumberValue") then
+                Content = tostring(Object.Value)
+            end
+            if type(Content) == "string" and string.find(Content, "%d%d%d") then return Content end
+            for _, Value in pairs(Object:GetAttributes()) do
+                Value = tostring(Value)
+                if string.find(Value, "%d%d%d") then return Value end
+            end
+        end
+        local Found = Check(Root)
+        if Found then return Found end
+        for _, Object in ipairs(Root:GetDescendants()) do
+            Found = Check(Object)
+            if Found then return Found end
+        end
+    end
+
+    local function ReadDoctorCode()
+        local Clipboard = FindClipboard()
+        if not Clipboard then return nil end
+        local Position = GetObjectPosition(Clipboard)
+        if not Position then return nil end
+        MoveTo(Position + Vector3.new(0, 3, 0), false)
+        task.wait(0.4)
+        for _ = 1, 3 do
+            local Prompt = Clipboard:FindFirstChildWhichIsA("ProximityPrompt", true)
+            if Prompt and fireproximityprompt then pcall(fireproximityprompt, Prompt) end
+            local Click = Clipboard:FindFirstChildWhichIsA("ClickDetector", true)
+            if Click and fireclickdetector then pcall(fireclickdetector, Click) end
+            task.wait(0.6)
+            local Code = ScanCode(Clipboard)
+            if Code then return (string.gsub(Code, "%s+", " ")) end
+        end
+        return nil
+    end
+
+    local function OpenSafeNow()
+        if not SafeRemote then return end
+        pcall(function() SafeRemote:FireServer(buffer.fromstring("G"), {}) end)
+    end
+
+    local function Follow(Target, Home)
+        local Start = os.clock()
+        while Rescue.Enabled and os.clock() - Start < Rescue.Timeout do
+            local _, _, Root = GetCharacter()
+            if not Root then return false end
+            if not (Target.Part and Target.Part.Parent) then return false end
+            local Position = Target.Part.Position
+            if FlatDistance(Position, Home) <= Rescue.Radius then return true end
+            Root.AssemblyLinearVelocity = Vector3.zero
+            Root.CFrame = CFrame.new(Position + Vector3.new(0, FOLLOW_HEIGHT, 0))
+            Root.Anchored = true
+            task.wait(0.1)
+        end
+        return false
+    end
+
+    local function ClearSpot(Spot)
+        local HoverPosition = Spot.Position + Vector3.new(0, HOVER_HEIGHT, 0)
+        local Start, Quiet = os.clock(), nil
+        while Rescue.Enabled and os.clock() - Start < CLEAR_TIMEOUT do
+            local _, _, Root = GetCharacter()
+            if not Root then return false end
+            if not Root.Anchored or (Root.Position - HoverPosition).Magnitude > 3 then
+                MoveTo(HoverPosition, true)
+            end
+            if MonstersNear(Spot.Position, CLEAR_RADIUS) == 0 then
+                Quiet = Quiet or os.clock()
+                if os.clock() - Quiet >= 1.5 then return true end
+            else
+                Quiet = nil
+            end
+            task.wait(0.3)
+        end
+        return false
+    end
+
+    local function RescueSpot(Index, Spot, Home)
+        if Spot.NeedCode then
+            local Code = ReadDoctorCode()
+            if not Code then
+                Rescue.Retry[Index] = os.clock() + 60
+                HubNotify("error", Spot.Name, "Chưa lấy được mã code", 5)
+                return false
+            end
+            HubNotify("success", Spot.Name, "Mã: " .. Code, 10)
+        end
+
+        if not ClearSpot(Spot) then
+            Rescue.Retry[Index] = os.clock() + 60
+            return false
+        end
+
+        local _, _, Root = GetCharacter()
+        if Root then Root.Anchored = false end
+
+        if Spot.OpenSafe then
+            for _ = 1, 3 do
+                OpenSafeNow()
+                task.wait(0.5)
+            end
+        end
+
+        local Target = NearestCivilian(Spot.Position)
+        if not Target then
+            Rescue.Retry[Index] = os.clock() + 60
+            return false
+        end
+        if FlatDistance(Target.Part.Position, Home) <= Rescue.Radius then
+            Rescue.Done[Index] = true
+            return true
+        end
+
+        MoveTo(Target.Part.Position + Vector3.new(0, 3, 0), false)
+        task.wait(0.4)
+
+        local Start = os.clock()
+        local Prompt = FindPrompt(Target.Model)
+        while Rescue.Enabled and os.clock() - Start < PROMPT_WAIT and not (Prompt and Prompt.Enabled) do
+            if Spot.OpenSafe then OpenSafeNow() end
+            task.wait(0.5)
+            Prompt = FindPrompt(Target.Model)
+        end
+        if not (Rescue.Enabled and Prompt and Prompt.Enabled) then
+            Rescue.Retry[Index] = os.clock() + 60
+            return false
+        end
+
+        Press(Prompt)
+        task.wait(0.4)
+        local Success = Follow(Target, Home)
+        if Success then
+            Rescue.Done[Index] = true
+        else
+            Rescue.Retry[Index] = os.clock() + 60
+        end
+        return Success
+    end
+
+    local function NextSpot(RootPosition)
+        local Best, BestIndex, BestDistance
+        for Index, Spot in ipairs(SPOTS) do
+            if not Rescue.Done[Index] and os.clock() >= (Rescue.Retry[Index] or 0) then
+                local Distance = (Spot.Position - RootPosition).Magnitude
+                if not BestDistance or Distance < BestDistance then
+                    Best, BestIndex, BestDistance = Spot, Index, Distance
+                end
+            end
+        end
+        return Best, BestIndex
+    end
+
+    local function StepInner()
+        if AutoLock.Busy then return end
+        local _, _, Root = GetCharacter()
+        if not Root then return end
+        local Spot, Index = NextSpot(Root.Position)
+        if not Spot then
+            if not Rescue.Notified then
+                local AllDone = true
+                for SpotIndex in ipairs(SPOTS) do
+                    if not Rescue.Done[SpotIndex] then AllDone = false end
+                end
+                if AllDone then
+                    Rescue.Notified = true
+                    HubNotify("success", "Người dân", "Đã cứu xong tất cả", 6)
+                end
+            end
+            return
+        end
+
+        AutoLock.Busy = true
+        local WasAura, OldRange = State.KillAura, State.AuraRange
+        State.KillAura = true
+        State.AuraRange = math.max(State.AuraRange, HOVER_HEIGHT + CLEAR_RADIUS + 5)
+
+        local Success = RescueSpot(Index, Spot, HOME_POSITION)
+
+        State.KillAura, State.AuraRange = WasAura, OldRange
+        AutoLock.Busy = false
+        local _, _, NewRoot = GetCharacter()
+        if NewRoot then
+            NewRoot.Anchored = false
+            NewRoot.AssemblyLinearVelocity = Vector3.zero
+        end
+        HubNotify(Success and "success" or "error", Spot.Name,
+            Success and "Đã đưa người dân về nhà" or "Chưa cứu được người dân này", 4)
+    end
+
+    local function Step()
+        if not pcall(StepInner) then
+            AutoLock.Busy = false
+            local _, _, Root = GetCharacter()
+            if Root then Root.Anchored = false end
+        end
+    end
+
+    local function SetRescue(Enabled)
+        Rescue.Enabled = Enabled
+        if Enabled then
+            Rescue.Notified = false
+            SetLoop("auto_rescue", true, 1, Step)
+        else
+            SetLoop("auto_rescue", false)
+            AutoLock.Busy = false
+            table.clear(Rescue.Done)
+            table.clear(Rescue.Retry)
+            local _, _, Root = GetCharacter()
+            if Root then Root.Anchored = false end
+        end
+    end
+
+    OnUnload(function() SetRescue(false) end)
+
+    FarmTab:AddSwitch("Beta", false, SetRescue, "auto_rescue")
+end)
+
+-- ------------------------------------------------------------
+-- antiafk: chống bị kick do đứng yên lâu
+-- 1) Chặn sự kiện Idled của Roblox (kick sau ~20 phút) bằng VirtualUser
+-- 2) Định kỳ giả lập hoạt động (click chuột phải ảo) để qua cơ chế AFK riêng của game
+-- ------------------------------------------------------------
+Module("antiafk", function()
+    local VirtualUser = game:GetService("VirtualUser")
+    local AntiAfk = { Enabled = false, Interval = 45 }
+
+    -- Vô hiệu các kết nối Idled có sẵn (nếu executor hỗ trợ getconnections)
+    local function DisableIdledConnections()
+        if type(getconnections) ~= "function" then return end
+        pcall(function()
+            for _, Conn in ipairs(getconnections(LocalPlayer.Idled)) do
+                if Conn.Disable then Conn:Disable() end
+            end
+        end)
+    end
+
+    local function Ping()
+        pcall(function()
+            VirtualUser:CaptureController()
+            VirtualUser:Button2Down(Vector2.zero, workspace.CurrentCamera and workspace.CurrentCamera.CFrame or CFrame.new())
+            task.wait(0.05)
+            VirtualUser:Button2Up(Vector2.zero, workspace.CurrentCamera and workspace.CurrentCamera.CFrame or CFrame.new())
+        end)
+    end
+
+    Track(LocalPlayer.Idled:Connect(function()
+        if AntiAfk.Enabled then Ping() end
+    end))
+
+    local function Tick() Ping() end
+
+    local function SetAntiAfk(Enabled)
+        AntiAfk.Enabled = Enabled
+        if Enabled then DisableIdledConnections() end
+        SetLoop("anti_afk", Enabled, AntiAfk.Interval, Tick)
+    end
+
+    OnUnload(function() SetAntiAfk(false) end)
+
+    PlayerTab:AddSwitch("Chống AFK (không bị kick)", true, SetAntiAfk, "anti_afk")
+    SetAntiAfk(true)    -- bật sẵn ngay khi tải script
+end)
+
 Module("settings", function()
     local SettingsTab = Window:CreateTab(T("tab.settings"))
-    -- Nhãn cố định song ngữ nên không cần dịch
-    SettingsTab:AddButton("Ngôn ngữ / Language", "Tiếng Việt ⇄ English", function()
-        ApplyLanguage(Lang == "vi" and "en" or "vi")
+    local Names = {}
+    for Index, Code in ipairs(LANGS) do Names[Index] = LANG_NAMES[Code] or Code end
+    local LanguageDropdown = SettingsTab:AddDropdown("Ngôn ngữ / Language / Idioma", Names, function(Choice)
+        for _, Code in ipairs(LANGS) do
+            if (LANG_NAMES[Code] or Code) == Choice then
+                if Code ~= Lang then ApplyLanguage(Code) end
+                return
+            end
+        end
     end)
+    pcall(function() LanguageDropdown:Set(LANG_NAMES[Lang] or Lang) end)
 end)
 
 do
