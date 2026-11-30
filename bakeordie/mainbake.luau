@@ -14,7 +14,7 @@ local LIBRARY_URL = "https://raw.githubusercontent.com/congkun432-ops/CongSkibid
 local BASE_URL = "https://raw.githubusercontent.com/congkun432-ops/CongSkibidiHub/refs/heads/main/bakeordie/"
 local LANG_FILE = "MonsterHub_lang.txt"
 
-local Library = loadstring(game:HttpGetAsync("https://raw.githubusercontent.com/congkun432-ops/script_roblox/refs/heads/main/bakeorrdie"))()
+local Library = loadstring(game:HttpGet(LIBRARY_URL))()
 
 local Crypto = {}
 
@@ -2522,7 +2522,7 @@ Module("acorn", function()
     -- Nếu tự lấy không được, điền thẳng PlaceId của lobby vào đây.
     local LOBBY_PLACE_ID = 0
     -- Link raw của script này (loadstring) để tự chạy lại sau khi teleport. Có thể đặt Genv.MonsterHubSource ở loader.
-    local RELOAD_SOURCE_URL = ""
+    local RELOAD_SOURCE_URL = "https://raw.githubusercontent.com/congkun432-ops/CongSkibidiHub/refs/heads/main/bakeordie/mainbake.luau"
 
     local TeleportService = game:GetService("TeleportService")
 
@@ -2707,8 +2707,11 @@ end
 
     local function ReloadCode()
         local Url = Genv.MonsterHubSource or RELOAD_SOURCE_URL
-        if type(Url) ~= "string" or Url == "" then return "" end
-        return string.format("pcall(function() loadstring(game:HttpGet(%q))() end)", Url)
+        if type(Url) ~= "string" then return "" end
+        -- chấp nhận cả khi dán nguyên câu loadstring(...)() vào đây: chỉ lấy phần link
+        Url = string.match(Url, "https?://[^\"'%s%)]+")
+        if not Url then return "" end
+        return string.format("local Ok, Err = pcall(function() loadstring(game:HttpGet(%q))() end)\nif not Ok then warn('[Monster Hub] reload loi: ' .. tostring(Err)) end", Url)
     end
 
     -- Script chạy trong lobby: gửi lệnh chọn ô + số người, rồi nạp lại hub khi sang game chính
@@ -2747,7 +2750,11 @@ end
             return false
         end
         if game.PlaceId == LobbyId then return true end
-        QueueScript(LobbySource())
+        local Queued = QueueScript(LobbySource())
+        if not Queued then
+            HubNotify("error", "Hạt dẻ", "Executor không hỗ trợ queue_on_teleport", 6)
+        end
+        HubNotify("info", "Hạt dẻ", "Đang về lobby...", 4)
         for _ = 1, 5 do
             if not Alive() then return false end
             pcall(function() TeleportService:Teleport(LobbyId, LocalPlayer) end)
