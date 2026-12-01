@@ -1,8 +1,8 @@
 -- Tự động nhặt hạt dẻ (sự kiện).
--- Script chính tải file này khi khởi động. Khi sự kiện kết thúc chỉ cần xóa file này trên GitHub,
+-- Script chính tải file này khi khởi động; ui.luau chỉ hiện nút nếu file này có mặt. Khi sự kiện kết thúc chỉ cần xóa file này trên GitHub,
 -- script chính sẽ tự bỏ qua mà không cần sửa code.
 return function(Ctx)
-    local State, UI, T, Text = Ctx.State, Ctx.UI, Ctx.T, Ctx.Text
+    local State, Text, Actions = Ctx.State, Ctx.Text, Ctx.Actions
     local HubNotify, OnUnload = Ctx.HubNotify, Ctx.OnUnload
     local GetCharacter, GetObjectPosition, GetMonsterPosition = Ctx.GetCharacter, Ctx.GetObjectPosition, Ctx.GetMonsterPosition
     local GetPrompts, GetZapRemote, PressPrompt = Ctx.GetPrompts, Ctx.GetZapRemote, Ctx.PressPrompt
@@ -467,5 +467,6 @@ end
         SetAcorn(false)
     end)
 
-    UI.Auto:AddSwitch(T("acorn.farm"), false, SetAcorn, "auto_acorn")
+    -- nút bật/tắt nằm trong ui.luau (chỉ hiện khi Actions.SetAcorn tồn tại)
+    Actions.SetAcorn = SetAcorn
 end
