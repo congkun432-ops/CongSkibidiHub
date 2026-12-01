@@ -16,641 +16,46 @@ local LANG_FILE = "MonsterHub_lang.txt"
 
 local Library = loadstring(game:HttpGet(LIBRARY_URL))()
 
-local Crypto = {}
-
-do
-    local band, bor, bxor, bnot = bit32.band, bit32.bor, bit32.bxor, bit32.bnot
-    local rshift, lshift = bit32.rshift, bit32.lshift
-    local lrotate, rrotate = bit32.lrotate, bit32.rrotate
-    local MOD = 4294967296
-    local sbyte, schar, ssub, srep = string.byte, string.char, string.sub, string.rep
-    local concat, floor = table.concat, math.floor
-
-    local K = {
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-    }
-    local INIT = {
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
-    }
-
-    local Schedule = {}
-
-    local function Compress(H, W)
-        for i = 1, 16 do Schedule[i] = W[i] end
-        for i = 17, 64 do
-            local a = Schedule[i - 15]
-            local b = Schedule[i - 2]
-            local s0 = bxor(rrotate(a, 7), rrotate(a, 18), rshift(a, 3))
-            local s1 = bxor(rrotate(b, 17), rrotate(b, 19), rshift(b, 10))
-            Schedule[i] = (Schedule[i - 16] + s0 + Schedule[i - 7] + s1) % MOD
-        end
-        local a, b, c, d, e, f, g, h = H[1], H[2], H[3], H[4], H[5], H[6], H[7], H[8]
-        for i = 1, 64 do
-            local S1 = bxor(rrotate(e, 6), rrotate(e, 11), rrotate(e, 25))
-            local ch = bxor(band(e, f), band(bnot(e), g))
-            local t1 = (h + S1 + ch + K[i] + Schedule[i]) % MOD
-            local S0 = bxor(rrotate(a, 2), rrotate(a, 13), rrotate(a, 22))
-            local maj = bxor(band(a, b), band(a, c), band(b, c))
-            local t2 = (S0 + maj) % MOD
-            h = g
-            g = f
-            f = e
-            e = (d + t1) % MOD
-            d = c
-            c = b
-            b = a
-            a = (t1 + t2) % MOD
-        end
-        H[1] = (H[1] + a) % MOD
-        H[2] = (H[2] + b) % MOD
-        H[3] = (H[3] + c) % MOD
-        H[4] = (H[4] + d) % MOD
-        H[5] = (H[5] + e) % MOD
-        H[6] = (H[6] + f) % MOD
-        H[7] = (H[7] + g) % MOD
-        H[8] = (H[8] + h) % MOD
-    end
-
-    local function BlockWords(Str, Offset)
-        local W = {}
-        for i = 0, 15 do
-            local p = Offset + i * 4
-            local b1, b2, b3, b4 = sbyte(Str, p, p + 3)
-            W[i + 1] = b1 * 16777216 + b2 * 65536 + b3 * 256 + b4
-        end
-        return W
-    end
-
-    local function WordsToBytes(H)
-        local Out = {}
-        for i = 1, 8 do
-            local v = H[i]
-            Out[i] = schar(floor(v / 16777216) % 256, floor(v / 65536) % 256, floor(v / 256) % 256, v % 256)
-        end
-        return concat(Out)
-    end
-
-    local function CopyState(State)
-        return { State[1], State[2], State[3], State[4], State[5], State[6], State[7], State[8] }
-    end
-
-    local function Finish(H, Message, PrefixLength)
-        local Length = #Message
-        local Full = floor(Length / 64) * 64
-        for Offset = 1, Full, 64 do
-            Compress(H, BlockWords(Message, Offset))
-        end
-        local Tail = ssub(Message, Full + 1)
-        local BitLength = (PrefixLength + Length) * 8
-        local High = floor(BitLength / MOD)
-        local Low = BitLength % MOD
-        local Padding = srep("\0", (55 - #Tail) % 64)
-        local Final = Tail .. "\128" .. Padding ..
-            schar(floor(High / 16777216) % 256, floor(High / 65536) % 256, floor(High / 256) % 256, High % 256,
-                floor(Low / 16777216) % 256, floor(Low / 65536) % 256, floor(Low / 256) % 256, Low % 256)
-        for Offset = 1, #Final, 64 do
-            Compress(H, BlockWords(Final, Offset))
-        end
-        return H
-    end
-
-    function Crypto.sha256(Message)
-        return WordsToBytes(Finish(CopyState(INIT), Message, 0))
-    end
-
-    local function PreparePads(Key)
-        if #Key > 64 then Key = Crypto.sha256(Key) end
-        Key = Key .. srep("\0", 64 - #Key)
-        local Inner, Outer = {}, {}
-        for i = 1, 64 do
-            local b = sbyte(Key, i)
-            Inner[i] = schar(bxor(b, 0x36))
-            Outer[i] = schar(bxor(b, 0x5c))
-        end
-        local InnerState = CopyState(INIT)
-        Compress(InnerState, BlockWords(concat(Inner), 1))
-        local OuterState = CopyState(INIT)
-        Compress(OuterState, BlockWords(concat(Outer), 1))
-        return InnerState, OuterState
-    end
-
-    local function HmacWith(InnerState, OuterState, Message)
-        local Inner = WordsToBytes(Finish(CopyState(InnerState), Message, 64))
-        return WordsToBytes(Finish(CopyState(OuterState), Inner, 64))
-    end
-
-    function Crypto.hmac(Key, Message)
-        local InnerState, OuterState = PreparePads(Key)
-        return HmacWith(InnerState, OuterState, Message)
-    end
-
-    local function BytesToWords(Bytes)
-        local W = {}
-        for i = 0, 7 do
-            local b1, b2, b3, b4 = sbyte(Bytes, i * 4 + 1, i * 4 + 4)
-            W[i + 1] = b1 * 16777216 + b2 * 65536 + b3 * 256 + b4
-        end
-        return W
-    end
-
-    local function HmacWords(InnerState, OuterState, U, InnerBuffer, OuterBuffer, WBuffer)
-        for i = 1, 8 do WBuffer[i] = U[i] end
-        WBuffer[9] = 0x80000000
-        for i = 10, 15 do WBuffer[i] = 0 end
-        WBuffer[16] = 768
-        for i = 1, 8 do InnerBuffer[i] = InnerState[i] end
-        Compress(InnerBuffer, WBuffer)
-        for i = 1, 8 do WBuffer[i] = InnerBuffer[i] end
-        for i = 1, 8 do OuterBuffer[i] = OuterState[i] end
-        Compress(OuterBuffer, WBuffer)
-        return OuterBuffer
-    end
-
-    function Crypto.pbkdf2(Password, Salt, Iterations, Length, Yield, YieldEvery)
-        local InnerState, OuterState = PreparePads(Password)
-        local Blocks = floor((Length + 31) / 32)
-        local Out = {}
-        local InnerBuffer, OuterBuffer, WBuffer = {}, {}, {}
-        YieldEvery = YieldEvery or 400
-        for Index = 1, Blocks do
-            local Counter = schar(floor(Index / 16777216) % 256, floor(Index / 65536) % 256, floor(Index / 256) % 256, Index % 256)
-            local First = BytesToWords(HmacWith(InnerState, OuterState, Salt .. Counter))
-            local U = { First[1], First[2], First[3], First[4], First[5], First[6], First[7], First[8] }
-            local T = { First[1], First[2], First[3], First[4], First[5], First[6], First[7], First[8] }
-            for Round = 2, Iterations do
-                local Result = HmacWords(InnerState, OuterState, U, InnerBuffer, OuterBuffer, WBuffer)
-                for k = 1, 8 do
-                    local v = Result[k]
-                    U[k] = v
-                    T[k] = bxor(T[k], v)
-                end
-                if Yield and Round % YieldEvery == 0 then Yield() end
-            end
-            Out[Index] = WordsToBytes(T)
-        end
-        return ssub(concat(Out), 1, Length)
-    end
-
-    local function LittleEndianWords(Str, Count)
-        local W = {}
-        for i = 0, Count - 1 do
-            local b1, b2, b3, b4 = sbyte(Str, i * 4 + 1, i * 4 + 4)
-            W[i + 1] = b1 + b2 * 256 + b3 * 65536 + b4 * 16777216
-        end
-        return W
-    end
-
-    local function QuarterRound(x, a, b, c, d)
-        x[a] = (x[a] + x[b]) % MOD
-        x[d] = lrotate(bxor(x[d], x[a]), 16)
-        x[c] = (x[c] + x[d]) % MOD
-        x[b] = lrotate(bxor(x[b], x[c]), 12)
-        x[a] = (x[a] + x[b]) % MOD
-        x[d] = lrotate(bxor(x[d], x[a]), 8)
-        x[c] = (x[c] + x[d]) % MOD
-        x[b] = lrotate(bxor(x[b], x[c]), 7)
-    end
-
-    local function ChaChaBlock(Base, Out)
-        local x = {}
-        for i = 1, 16 do x[i] = Base[i] end
-        for _ = 1, 10 do
-            QuarterRound(x, 1, 5, 9, 13)
-            QuarterRound(x, 2, 6, 10, 14)
-            QuarterRound(x, 3, 7, 11, 15)
-            QuarterRound(x, 4, 8, 12, 16)
-            QuarterRound(x, 1, 6, 11, 16)
-            QuarterRound(x, 2, 7, 12, 13)
-            QuarterRound(x, 3, 8, 9, 14)
-            QuarterRound(x, 4, 5, 10, 15)
-        end
-        for i = 1, 16 do
-            local v = (x[i] + Base[i]) % MOD
-            local p = (i - 1) * 4
-            Out[p + 1] = v % 256
-            Out[p + 2] = floor(v / 256) % 256
-            Out[p + 3] = floor(v / 65536) % 256
-            Out[p + 4] = floor(v / 16777216) % 256
-        end
-    end
-
-    function Crypto.chacha20(Key, Nonce, Data, Counter)
-        assert(#Key == 32 and #Nonce == 12, "chacha20: sai độ dài key/nonce")
-        local Base = { 0x61707865, 0x3320646e, 0x79622d32, 0x6b206574 }
-        local KeyWords = LittleEndianWords(Key, 8)
-        for i = 1, 8 do Base[4 + i] = KeyWords[i] end
-        Base[13] = (Counter or 1) % MOD
-        local NonceWords = LittleEndianWords(Nonce, 3)
-        Base[14], Base[15], Base[16] = NonceWords[1], NonceWords[2], NonceWords[3]
-
-        local Stream = {}
-        local Out = {}
-        local Length = #Data
-        local Position = 1
-        while Position <= Length do
-            ChaChaBlock(Base, Stream)
-            Base[13] = (Base[13] + 1) % MOD
-            local Last = math.min(Position + 63, Length)
-            local Chunk = { sbyte(Data, Position, Last) }
-            for i = 1, #Chunk do
-                Chunk[i] = schar(bxor(Chunk[i], Stream[i]))
-            end
-            Out[#Out + 1] = concat(Chunk)
-            Position = Position + 64
-        end
-        return concat(Out)
-    end
-
-    function Crypto.tohex(Str)
-        local Out = {}
-        for i = 1, #Str do
-            Out[i] = string.format("%02x", sbyte(Str, i))
-        end
-        return concat(Out)
-    end
-
-    function Crypto.fromhex(Hex)
-        if type(Hex) ~= "string" or #Hex % 2 ~= 0 or string.find(Hex, "[^%x]") then return nil end
-        return (string.gsub(Hex, "%x%x", function(Pair) return schar(tonumber(Pair, 16)) end))
-    end
-
-    function Crypto.equals(A, B)
-        if #A ~= #B then return false end
-        local Diff = 0
-        for i = 1, #A do
-            Diff = bor(Diff, bxor(sbyte(A, i), sbyte(B, i)))
-        end
-        return Diff == 0
-    end
-
-    local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-    local B64Index = {}
-    for i = 1, #B64 do B64Index[sbyte(B64, i)] = i - 1 end
-
-    local function Base64Decode(Str)
-        Str = string.gsub(Str, "[%s=]", "")
-        local Out = {}
-        local Bits, Count = 0, 0
-        for i = 1, #Str do
-            local v = B64Index[sbyte(Str, i)]
-            if v == nil then return nil end
-            Bits = Bits * 64 + v
-            Count = Count + 6
-            if Count >= 8 then
-                Count = Count - 8
-                local Divisor = 2 ^ Count
-                Out[#Out + 1] = schar(floor(Bits / Divisor) % 256)
-                Bits = Bits % Divisor
-            end
-        end
-        return concat(Out)
-    end
-
-    Crypto.base64decode = Base64Decode
-
-    local function FromExecutor(Count, Env)
-        local Sources = {}
-        local Lib = Env.crypt
-        if type(Lib) == "table" then
-            table.insert(Sources, function() return Lib.generatebytes(Count) end)
-            table.insert(Sources, function() return Lib.random(Count) end)
-        end
-        local Syn = Env.syn
-        if type(Syn) == "table" and type(Syn.crypt) == "table" then
-            table.insert(Sources, function() return Syn.crypt.random(Count) end)
-        end
-        for _, Source in ipairs(Sources) do
-            local Ok, Result = pcall(Source)
-            if Ok and type(Result) == "string" then
-                local Bytes
-                if #Result == Count then
-                    Bytes = Result
-                else
-                    Bytes = Base64Decode(Result)
-                end
-                if Bytes and #Bytes == Count and not (Count >= 8 and Bytes == srep(ssub(Bytes, 1, 1), Count)) then
-                    return Bytes
-                end
-            end
-        end
-        return nil
-    end
-
-    local PoolCounter = 0
-
-    local function FromPool(Count, Gather)
-        local Parts = { Gather() }
-        local Pool = concat(Parts, "|")
-        local Out = {}
-        local Have = 0
-        while Have < Count do
-            PoolCounter = PoolCounter + 1
-            local Block = Crypto.sha256(Pool .. "|" .. PoolCounter .. "|" .. tostring(os.clock()) .. "|" .. Gather())
-            Out[#Out + 1] = Block
-            Have = Have + #Block
-        end
-        return ssub(concat(Out), 1, Count)
-    end
-
-    function Crypto.random(Count, Env, Gather)
-        local Bytes = FromExecutor(Count, Env or {})
-        if Bytes then return Bytes, true end
-        return FromPool(Count, Gather), false
-    end
-end
-
 local Vault = {
-    Magic = "MHSET1",
-    ScriptId = "MonsterHub::Settings::v1",
-    DataFile = "MonsterHub_settings.dat",
-    KeyFile = "MonsterHub_master.key",
-    TempConfig = "MonsterHub_tmp",
-    ConfigDir = "CyberVibe",
-    LegacyConfig = "MonsterHub",
-    LegacyLangFile = LANG_FILE,
-    Iterations = 5000,
+    ConfigName = "MonsterHub",
     Debounce = 2,
     MaxWait = 10,
-    Available = false,
+    Available = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function",
     Armed = false,
     Loading = false,
     Dirty = false,
     Stopped = false,
     Worker = false,
-    Migrated = false,
-    KeyRegenerated = false,
     SaveFailed = false,
     AutoSave = true,
-    RngWarned = false,
-    RngSecure = false,
     LastChange = 0,
     FirstChange = 0,
-    Data = nil,
-    Cache = nil,
-    Master = nil,
     Window = nil,
     Emit = nil,
     GetLang = nil,
-    LegacyFiles = nil,
-    Notices = {},
 }
 
 do
-    local function Yield()
-        task.wait()
-    end
-
-    local function ReadFile(Path)
-        local Ok, Result = pcall(function()
-            if isfile(Path) then return readfile(Path) end
-        end)
-        if Ok and type(Result) == "string" then return Result end
-        return nil
-    end
-
-    local function WriteFile(Path, Content)
-        local Ok = pcall(writefile, Path, Content)
-        return Ok
-    end
-
-    local function DeleteFile(Path)
-        if type(delfile) ~= "function" then return false end
-        return (pcall(delfile, Path))
-    end
-
     local function Notice(Type, Key)
-        if Vault.Emit then
-            Vault.Emit(Type, Key)
-        else
-            table.insert(Vault.Notices, { Type, Key })
-        end
-    end
-
-    local function Gather()
-        local Parts = {}
-        for _ = 1, 3 do
-            local Ok, Guid = pcall(function() return HttpService:GenerateGUID(false) end)
-            table.insert(Parts, Ok and Guid or "")
-        end
-        local Ok, Rng = pcall(Random.new)
-        if Ok then
-            for _ = 1, 4 do table.insert(Parts, tostring(Rng:NextNumber())) end
-        end
-        table.insert(Parts, tostring(os.time()) .. tostring(os.clock()) .. tostring(tick()) .. tostring({}) ..
-            tostring(game.JobId) .. tostring(LocalPlayer.UserId))
-        return table.concat(Parts, "|")
-    end
-
-    local function RandomBytes(Count)
-        local Bytes, Secure = Crypto.random(Count, Genv, Gather)
-        Vault.RngSecure = Secure
-        if not Secure and not Vault.RngWarned then
-            Vault.RngWarned = true
-            warn("[Monster Hub] executor không có nguồn ngẫu nhiên mật mã, dùng nguồn dự phòng")
-        end
-        return Bytes
-    end
-
-    local function KeyCheck(Key)
-        return Crypto.tohex(string.sub(Crypto.sha256("MHKEYCHK1" .. Key), 1, 4))
-    end
-
-    local function ReadKey()
-        local Raw = ReadFile(Vault.KeyFile)
-        if not Raw then return nil, "missing" end
-        Raw = string.gsub(Raw, "%s+", "")
-        local Hex, Check = string.match(Raw, "^MHKEY1:(%x+):(%x+)$")
-        if not Hex or #Hex ~= 64 then return nil, "invalid" end
-        local Key = Crypto.fromhex(Hex)
-        if not Key or string.lower(Check) ~= KeyCheck(Key) then return nil, "invalid" end
-        return Key
-    end
-
-    local function EnsureKey()
-        if Vault.Master then return Vault.Master end
-        local Key, Reason = ReadKey()
-        if Key then
-            Vault.Master = Key
-            return Key
-        end
-        if Reason == "invalid" then
-            local Raw = ReadFile(Vault.KeyFile)
-            if Raw then WriteFile(Vault.KeyFile .. "." .. os.time() .. ".bad", Raw) end
-        end
-        local NewKey = RandomBytes(32)
-        local Content = "MHKEY1:" .. Crypto.tohex(NewKey) .. ":" .. KeyCheck(NewKey)
-        if not WriteFile(Vault.KeyFile, Content) or ReadFile(Vault.KeyFile) ~= Content then return nil end
-        Vault.KeyRegenerated = true
-        Vault.Master = NewKey
-        return NewKey
-    end
-
-    local function Derive(Salt)
-        local Cache = Vault.Cache
-        if Cache and Cache.Salt == Salt then return Cache end
-        local Master = EnsureKey()
-        if not Master then return nil end
-        local Password = Master .. "\0" .. tostring(LocalPlayer.UserId) .. "\0" .. Vault.ScriptId
-        local Derived = Crypto.pbkdf2(Password, Salt, Vault.Iterations, 64, Yield, 250)
-        Cache = { Salt = Salt, Enc = string.sub(Derived, 1, 32), Mac = string.sub(Derived, 33, 64) }
-        Vault.Cache = Cache
-        return Cache
-    end
-
-    local function Encrypt(Plain)
-        local Salt = Vault.Cache and Vault.Cache.Salt or RandomBytes(16)
-        local Keys = Derive(Salt)
-        if not Keys then return nil end
-        local Nonce = RandomBytes(12)
-        local Cipher = Crypto.chacha20(Keys.Enc, Nonce, Plain, 1)
-        local Body = Vault.Magic .. Salt .. Nonce .. Cipher
-        return Crypto.tohex(Body .. Crypto.hmac(Keys.Mac, Body))
-    end
-
-    local function Decrypt(Hex)
-        local Raw = Crypto.fromhex((string.gsub(Hex, "%s+", "")))
-        if not Raw or #Raw < 66 or string.sub(Raw, 1, #Vault.Magic) ~= Vault.Magic then return nil, "format" end
-        local Salt = string.sub(Raw, 7, 22)
-        local Nonce = string.sub(Raw, 23, 34)
-        local Tag = string.sub(Raw, #Raw - 31)
-        local Cipher = string.sub(Raw, 35, #Raw - 32)
-        local Keys = Derive(Salt)
-        if not Keys then return nil, "nokey" end
-        local Expected = Crypto.hmac(Keys.Mac, string.sub(Raw, 1, #Raw - 32))
-        if not Crypto.equals(Expected, Tag) then return nil, "tamper" end
-        return Crypto.chacha20(Keys.Enc, Nonce, Cipher, 1)
-    end
-
-    local function BackupBadFile(Raw)
-        WriteFile(Vault.DataFile .. "." .. os.time() .. ".bak", Raw)
-        DeleteFile(Vault.DataFile)
-    end
-
-    local function ConfigPath()
-        return Vault.ConfigDir .. "/" .. Vault.TempConfig .. ".json"
-    end
-
-    local function EnsureConfigDir()
-        pcall(function()
-            if makefolder and isfolder and not isfolder(Vault.ConfigDir) then makefolder(Vault.ConfigDir) end
-        end)
-    end
-
-    local function WipeTemp()
-        local Path = ConfigPath()
-        if ReadFile(Path) == nil then return end
-        if not DeleteFile(Path) then WriteFile(Path, "{}") end
-    end
-
-    local function Migrate()
-        local Data = { v = 1 }
-        local Found = {}
-        local LegacyLang = ReadFile(Vault.LegacyLangFile)
-        local Code = LegacyLang and string.match(LegacyLang, "^%s*(%a+)")
-        if Code then
-            Data.lang = Code
-            table.insert(Found, Vault.LegacyLangFile)
-        end
-        local ConfigFile = Vault.ConfigDir .. "/" .. Vault.LegacyConfig .. ".json"
-        local LegacyConfig = ReadFile(ConfigFile)
-        if LegacyConfig and LegacyConfig ~= "" then
-            local Ok, Decoded = pcall(HttpService.JSONDecode, HttpService, LegacyConfig)
-            if Ok and type(Decoded) == "table" then
-                Data.cfg = LegacyConfig
-                table.insert(Found, ConfigFile)
-            end
-        end
-        if #Found == 0 then return nil end
-        Vault.LegacyFiles = Found
-        Vault.Migrated = true
-        return Data
-    end
-
-    function Vault.FsOk()
-        return type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
-    end
-
-    function Vault.Load()
-        if not Vault.FsOk() then return nil end
-        Vault.Available = true
-        local Raw = ReadFile(Vault.DataFile)
-        if Raw and string.find(Raw, "%S") then
-            local Plain, Reason = Decrypt(Raw)
-            if Plain then
-                local Ok, Data = pcall(HttpService.JSONDecode, HttpService, Plain)
-                if Ok and type(Data) == "table" and Data.v == 1 then
-                    Vault.Data = Data
-                    return Data
-                end
-                Reason = "format"
-            end
-            if Reason == "nokey" then
-                Vault.Available = false
-                return nil
-            end
-            BackupBadFile(Raw)
-            Notice("error", Vault.KeyRegenerated and "vault.key_lost" or "vault.tampered")
-        end
-        Vault.Data = Migrate()
-        return Vault.Data
+        if Vault.Emit then Vault.Emit(Type, Key) end
     end
 
     function Vault.Apply()
-        local Window, Data = Vault.Window, Vault.Data
-        if not (Window and Data and type(Data.cfg) == "string" and Data.cfg ~= "") then return end
+        local Window = Vault.Window
+        if not (Vault.Available and Window) then return end
         Vault.Loading = true
-        EnsureConfigDir()
-        if WriteFile(ConfigPath(), Data.cfg) then
-            local Ok, Result, Err = pcall(function() return Window:LoadConfig(Vault.TempConfig) end)
-            if not Ok or Result == false then
-                warn("[Monster Hub] không tải được config: " .. tostring(Ok and Err or Result))
-            end
-        end
-        WipeTemp()
+        local Ok, Err = pcall(function() return Window:LoadConfig(Vault.ConfigName) end)
+        if not Ok then warn("[Monster Hub] không tải được config: " .. tostring(Err)) end
         task.delay(1.5, function() Vault.Loading = false end)
     end
 
     local function Flush()
-        if not Vault.Available then return false end
-        local Data = Vault.Data or { v = 1 }
-        if Vault.GetLang then
-            local Current = Vault.GetLang()
-            if Current then Data.lang = Current end
-        end
         local Window = Vault.Window
-        if Window then
-            EnsureConfigDir()
-            local Ok, Saved = pcall(function() return Window:SaveConfig(Vault.TempConfig) end)
-            if Ok and Saved then
-                local Text = ReadFile(ConfigPath())
-                if Text and Text ~= "" then
-                    Data.cfg = Text
-                elseif not Vault.PathWarned then
-                    Vault.PathWarned = true
-                    warn("[Monster Hub] SaveConfig không tạo file tại " .. ConfigPath())
-                end
-            end
-            WipeTemp()
-        end
-        Data.v = 1
-        Vault.Data = Data
-        local Ok, Plain = pcall(HttpService.JSONEncode, HttpService, Data)
-        if not Ok then return false end
-        local Hex = Encrypt(Plain)
-        if not Hex or not WriteFile(Vault.DataFile, Hex) or ReadFile(Vault.DataFile) ~= Hex then return false end
-        if Decrypt(Hex) ~= Plain then return false end
-        if Vault.LegacyFiles then
-            for _, Path in ipairs(Vault.LegacyFiles) do DeleteFile(Path) end
-            Vault.LegacyFiles = nil
-            Notice("success", "vault.migrated")
-        end
+        if not (Vault.Available and Window) then return false end
+        local Ok, Saved = pcall(function() return Window:SaveConfig(Vault.ConfigName) end)
+        if not (Ok and Saved) then return false end
+        local Current = Vault.GetLang and Vault.GetLang()
+        if Current then pcall(writefile, LANG_FILE, Current) end
         return true
     end
 
@@ -712,15 +117,13 @@ do
     end
 end
 
-pcall(Vault.Load)
-
-local function Fetch(Name)
+local function Fetch(Name, Quiet)
     local Ok, Result = pcall(function()
         local Chunk, CompileError = loadstring(game:HttpGet(BASE_URL .. Name), "=" .. Name)
         assert(Chunk, CompileError)
         return Chunk()
     end)
-    if not Ok then warn("[Monster Hub] không tải được " .. Name .. ": " .. tostring(Result)) end
+    if not Ok and not Quiet then warn("[Monster Hub] không tải được " .. Name .. ": " .. tostring(Result)) end
     return Ok and Result or nil
 end
 
@@ -752,25 +155,10 @@ local EXTRA_TEXT = {
     ["clear.title"] = { "Xóa vật cản", "Remove obstacles", "Remover obstáculos" },
     ["clear.restored"] = { "Đã hoàn lại %d phần vật cản", "Restored %d obstacle parts", "%d partes de obstáculos restauradas" },
     ["vault.title"] = { "Cài đặt", "Settings", "Configurações" },
-    ["vault.key_lost"] = {
-        "Không đọc được cài đặt cũ vì file khóa bị mất hoặc hỏng. Đã sao lưu file cũ (.bak) và dùng cài đặt mặc định.",
-        "Could not read the old settings because the key file was lost or damaged. The old file was backed up (.bak) and defaults are used.",
-        "Não foi possível ler as configurações antigas porque o arquivo de chave foi perdido ou danificado. O arquivo antigo foi salvo (.bak) e os padrões serão usados.",
-    },
-    ["vault.tampered"] = {
-        "File cài đặt không hợp lệ hoặc đã bị chỉnh sửa. Đã bỏ qua, sao lưu (.bak) và dùng cài đặt mặc định.",
-        "The settings file is invalid or was modified. It was ignored, backed up (.bak) and defaults are used.",
-        "O arquivo de configurações é inválido ou foi modificado. Ele foi ignorado, salvo (.bak) e os padrões serão usados.",
-    },
-    ["vault.migrated"] = {
-        "Đã chuyển cài đặt cũ sang định dạng mã hóa mới",
-        "Old settings were migrated to the new encrypted format",
-        "As configurações antigas foram migradas para o novo formato criptografado",
-    },
     ["vault.save_fail"] = {
-        "Không lưu được cài đặt (lỗi ghi file hoặc mã hóa)",
-        "Could not save settings (file write or encryption error)",
-        "Não foi possível salvar as configurações (erro de gravação ou criptografia)",
+        "Không lưu được cài đặt (lỗi ghi file)",
+        "Could not save settings (file write error)",
+        "Não foi possível salvar as configurações (erro de gravação)",
     },
     ["vault.no_fs"] = {
         "Executor không hỗ trợ ghi file: cài đặt sẽ không được lưu",
@@ -781,6 +169,9 @@ local EXTRA_TEXT = {
     ["vault.save_btn"] = { "Lưu", "Save", "Salvar" },
     ["vault.saved"] = { "Đã lưu cài đặt", "Settings saved", "Configurações salvas" },
     ["vault.auto"] = { "Tự động lưu khi thay đổi", "Auto-save on change", "Salvar automaticamente ao alterar" },
+    ["visual.section"] = { "Hình ảnh", "Visuals", "Visual" },
+    ["visual.nofog"] = { "Xóa sương mù", "No fog", "Sem neblina" },
+    ["visual.night"] = { "Nhìn đêm", "Night vision", "Visão noturna" },
     ["clear.done"] = { "Đã xóa %d phần vật cản", "Removed %d obstacle parts", "%d partes de obstáculos removidas" },
     ["clear.none"] = { "Không tìm thấy vật cản nào", "No obstacles found", "Nenhum obstáculo encontrado" },
 }
@@ -801,12 +192,6 @@ do
         Saved = string.match(Saved, "^%s*(%a+)")
         for _, Code in ipairs(LANGS) do
             if Code == Saved then Lang = Code end
-        end
-    end
-    local Stored = Vault.Data and Vault.Data.lang
-    if type(Stored) == "string" then
-        for _, Code in ipairs(LANGS) do
-            if Code == Stored then Lang = Code end
         end
     end
 end
@@ -929,6 +314,24 @@ local function HubNotify(Type, Title, Content, Duration)
     pcall(function()
         Window:Notify({ Type = Type, Title = Title, Content = Content, Duration = Duration or 5 })
     end)
+end
+
+local PromptSet, PromptReady = {}, false
+
+local function GetPrompts()
+    if not PromptReady then
+        PromptReady = true
+        for _, Object in ipairs(workspace:GetDescendants()) do
+            if Object:IsA("ProximityPrompt") then PromptSet[Object] = true end
+        end
+        Track(workspace.DescendantAdded:Connect(function(Object)
+            if Object:IsA("ProximityPrompt") then PromptSet[Object] = true end
+        end))
+        Track(workspace.DescendantRemoving:Connect(function(Object)
+            PromptSet[Object] = nil
+        end))
+    end
+    return PromptSet
 end
 
 local ItemData = {}
@@ -1372,8 +775,8 @@ Module("player", function()
             PromptConnection = nil
         end
         if Enabled then
-            for _, Descendant in ipairs(workspace:GetDescendants()) do
-                MakePromptInstant(Descendant)
+            for Prompt in pairs(GetPrompts()) do
+                MakePromptInstant(Prompt)
             end
             PromptConnection = workspace.DescendantAdded:Connect(function(Descendant)
                 if Descendant:IsA("ProximityPrompt") then
@@ -1382,11 +785,9 @@ Module("player", function()
             end)
             return
         end
-        for _, Descendant in ipairs(workspace:GetDescendants()) do
-            if Descendant:IsA("ProximityPrompt") then
-                local OldDuration = Descendant:GetAttribute("HoldDuration_Old")
-                if OldDuration ~= nil then Descendant.HoldDuration = OldDuration end
-            end
+        for Prompt in pairs(GetPrompts()) do
+            local OldDuration = Prompt:GetAttribute("HoldDuration_Old")
+            if OldDuration ~= nil then Prompt.HoldDuration = OldDuration end
         end
     end
 
@@ -2511,438 +1912,18 @@ Module("bring", function()
 end)
 
 Module("acorn", function()
-    local FLY_SPEED = 130
-    local MAX_TRIES = 3
-    local BOSS_POSITION = Vector3.new(-224, 51, -568)
-    local PROMPT_RADIUS = 30
-    local HOVER_OFFSET = 10
-    local BOSS_NAME = "TurkeyShaman"
-
-    -- Lobby: để 0 để tự lấy rootPlaceId từ GameId (universe) của game đang chơi.
-    -- Nếu tự lấy không được, điền thẳng PlaceId của lobby vào đây.
-    local LOBBY_PLACE_ID = 0
-    -- Link raw của script này (loadstring) để tự chạy lại sau khi teleport. Có thể đặt Genv.MonsterHubSource ở loader.
-    local RELOAD_SOURCE_URL = "https://raw.githubusercontent.com/congkun432-ops/CongSkibidiHub/refs/heads/main/bakeordie/mainbake.luau"
-
-    local TeleportService = game:GetService("TeleportService")
-
-    local LOBBY_SCRIPT = [==[
-if not game:IsLoaded() then game.Loaded:Wait() end
-local Remote = game:GetService("ReplicatedStorage"):WaitForChild("ZAP"):WaitForChild("ZAP_RELIABLE")
-%s
-local StartPlace = game.PlaceId
-for _ = 1, 6 do
-    if game.PlaceId ~= StartPlace then break end
-    task.wait(3)
-    -- chọn ô để vào game chính
-    pcall(function() Remote:FireServer(buffer.fromstring("\015"), {}) end)
-    task.wait(1.5)
-    -- số người chơi = 1
-    pcall(function() Remote:FireServer(buffer.fromstring("\r\001"), {}) end)
-    task.wait(6)
-end
-]==]
-
-    local Acorn = {
-        LobbyId = nil,
-        Farm = false,
-        Token = nil,
-        Origin = nil,
-        Busy = false,
-        AuraBackup = nil,
-        Tries = setmetatable({}, { __mode = "k" }),
-    }
-
-    local function GetAcornFolder()
-        return workspace:FindFirstChild("CandyAcornDrops")
-    end
-
-    local function FlyToPosition(Position, ShouldStop, Timeout)
-        local Start = os.clock()
-        while os.clock() - Start < (Timeout or 12) do
-            if ShouldStop and ShouldStop() then return false end
-            local _, _, Root = GetCharacter()
-            if not Root then return false end
-            local Delta = Position - Root.Position
-            local Distance = Delta.Magnitude
-            if Distance <= 2 then return true end
-            local DeltaTime = RunService.Heartbeat:Wait()
-            Root.AssemblyLinearVelocity = Vector3.zero
-            Root.CFrame = Root.CFrame + Delta.Unit * math.min(Distance, FLY_SPEED * DeltaTime)
-        end
-        return false
-    end
-
-    local function NextAcorn(Folder, RootPosition)
-        local Best, BestDistance
-        for _, Child in ipairs(Folder:GetChildren()) do
-            if (Acorn.Tries[Child] or 0) < MAX_TRIES then
-                local Position = GetObjectPosition(Child)
-                if Position then
-                    local Distance = (Position - RootPosition).Magnitude
-                    if not BestDistance or Distance < BestDistance then
-                        Best, BestDistance = Child, Distance
-                    end
-                end
-            end
-        end
-        return Best
-    end
-
-    local function PendingCount(Folder)
-        local Count = 0
-        for _, Child in ipairs(Folder:GetChildren()) do
-            if (Acorn.Tries[Child] or 0) < MAX_TRIES then Count += 1 end
-        end
-        return Count
-    end
-
-    local function RunAcornCollect()
-        local Folder = GetAcornFolder()
-        local _, _, Root = GetCharacter()
-        if not (Folder and Root) then return end
-
-        while Acorn.Farm do
-            local _, _, CurrentRoot = GetCharacter()
-            if not CurrentRoot then break end
-            local Child = NextAcorn(Folder, CurrentRoot.Position)
-            if not Child then break end
-            if not Acorn.Origin then Acorn.Origin = CurrentRoot.CFrame end
-            Acorn.Tries[Child] = (Acorn.Tries[Child] or 0) + 1
-            local Position = GetObjectPosition(Child)
-            if Position then
-                local Hover = Position + Vector3.new(0, 1, 0)
-                FlyToPosition(Hover, function()
-                    return not Acorn.Farm or not Child.Parent
-                end)
-                local Until = os.clock() + 0.5
-                while Acorn.Farm and Child.Parent and os.clock() < Until do
-                    local _, _, Hold = GetCharacter()
-                    if Hold then
-                        Hold.AssemblyLinearVelocity = Vector3.zero
-                        Hold.CFrame = CFrame.new(Hover) * (Hold.CFrame - Hold.Position)
-                    end
-                    task.wait(0.05)
-                end
-            end
-        end
-    end
-
-    local function RunAcornOnce()
-        if Acorn.Busy then return end
-        Acorn.Busy = true
-        pcall(RunAcornCollect)
-        Acorn.Busy = false
-    end
-
-    local function EnableAura(Range)
-        if not Acorn.AuraBackup then
-            Acorn.AuraBackup = { Was = State.KillAura, Range = State.AuraRange }
-        end
-        State.KillAura = true
-        State.AuraRange = math.max(State.AuraRange, Range)
-    end
-
-    local function RestoreAura()
-        local Backup = Acorn.AuraBackup
-        if not Backup then return end
-        Acorn.AuraBackup = nil
-        State.KillAura = Backup.Was
-        State.AuraRange = Backup.Range
-    end
-
-    local function IsAlive(Monster)
-        if not Monster.Parent then return false end
-        local Humanoid = Monster:FindFirstChildOfClass("Humanoid")
-        return not Humanoid or Humanoid.Health > 0
-    end
-
-    -- Tìm boss theo đúng tên trong workspace.Monsters
-    local function FindBoss()
-        local Folder = workspace:FindFirstChild("Monsters")
-        local Boss = Folder and Folder:FindFirstChild(BOSS_NAME)
-        if not Boss then
-            Boss = workspace:FindFirstChild(BOSS_NAME, true)
-        end
-        if Boss and Boss:IsA("Model") and IsAlive(Boss) then return Boss end
-        return nil
-    end
-
-    local function HttpGetJson(Url)
-        local Req = (syn and syn.request) or request or http_request or (http and http.request)
-        if not Req then return nil end
-        local Ok, Res = pcall(Req, { Url = Url, Method = "GET" })
-        if not (Ok and Res and Res.StatusCode == 200 and Res.Body) then return nil end
-        local Ok2, Data = pcall(function() return HttpService:JSONDecode(Res.Body) end)
-        return Ok2 and Data or nil
-    end
-
-    -- Lấy PlaceId của lobby (rootPlaceId của universe hiện tại)
-    local function ResolveLobby()
-        if Acorn.LobbyId then return Acorn.LobbyId end
-        if LOBBY_PLACE_ID ~= 0 then
-            Acorn.LobbyId = LOBBY_PLACE_ID
-            return Acorn.LobbyId
-        end
-        for _, Host in ipairs({ "games.roblox.com", "games.roproxy.com" }) do
-            local Data = HttpGetJson("https://" .. Host .. "/v1/games?universeIds=" .. tostring(game.GameId))
-            local Root = Data and Data.data and Data.data[1] and Data.data[1].rootPlaceId
-            if type(Root) == "number" then
-                Acorn.LobbyId = Root
-                return Root
-            end
-        end
-        return nil
-    end
-
-    local function IsLobby()
-        return Acorn.LobbyId ~= nil and game.PlaceId == Acorn.LobbyId
-    end
-
-    local function QueueScript(Source)
-        local Queue = queue_on_teleport or (syn and syn.queue_on_teleport) or queueonteleport
-        if Queue then pcall(Queue, Source) end
-        return Queue ~= nil
-    end
-
-    local function ReloadCode()
-        local Url = Genv.MonsterHubSource or RELOAD_SOURCE_URL
-        if type(Url) ~= "string" then return "" end
-        -- chấp nhận cả khi dán nguyên câu loadstring(...)() vào đây: chỉ lấy phần link
-        Url = string.match(Url, "https?://[^\"'%s%)]+")
-        if not Url then return "" end
-        return string.format("local Ok, Err = pcall(function() loadstring(game:HttpGet(%q))() end)\nif not Ok then warn('[Monster Hub] reload loi: ' .. tostring(Err)) end", Url)
-    end
-
-    -- Script chạy trong lobby: gửi lệnh chọn ô + số người, rồi nạp lại hub khi sang game chính
-    local function LobbySource()
-        local Reload = ReloadCode()
-        local Hook = Reload ~= "" and string.format(
-            "local Q = queue_on_teleport or (syn and syn.queue_on_teleport) or queueonteleport\nif Q then pcall(Q, %q) end", Reload
-        ) or ""
-        return string.format(LOBBY_SCRIPT, Hook)
-    end
-
-    local function RunLobby(Alive)
-        local Remote = GetZapRemote("ZAP_RELIABLE")
-        if not Remote then return end
-        local Start = game.PlaceId
-        for _ = 1, 6 do
-            if not Alive() or game.PlaceId ~= Start then return end
-            task.wait(3)
-            pcall(function() Remote:FireServer(buffer.fromstring("\015"), {}) end)
-            task.wait(1.5)
-            pcall(function() Remote:FireServer(buffer.fromstring("\r\001"), {}) end)
-            task.wait(6)
-        end
-    end
-
-    -- Sau khi chết: gửi nhân vật về lobby, lobby sẽ tự chọn ô và vào lại game chính
-    local function GoLobby(Alive)
-        local LobbyId
-        for _ = 1, 5 do
-            LobbyId = ResolveLobby()
-            if LobbyId or not Alive() then break end
-            task.wait(2)
-        end
-        if not LobbyId then
-            HubNotify("error", "Hạt dẻ", "Không lấy được ID lobby, hãy điền LOBBY_PLACE_ID", 6)
-            return false
-        end
-        if game.PlaceId == LobbyId then return true end
-        local Queued = QueueScript(LobbySource())
-        if not Queued then
-            HubNotify("error", "Hạt dẻ", "Executor không hỗ trợ queue_on_teleport", 6)
-        end
-        HubNotify("info", "Hạt dẻ", "Đang về lobby...", 4)
-        for _ = 1, 5 do
-            if not Alive() then return false end
-            pcall(function() TeleportService:Teleport(LobbyId, LocalPlayer) end)
-            task.wait(10)
-        end
-        return false
-    end
-
-    local function HoverPosition(Boss)
-        local Ok, Box, Size = pcall(function() return Boss:GetBoundingBox() end)
-        if Ok and Box and Size then
-            return Box.Position + Vector3.new(0, Size.Y / 2 + HOVER_OFFSET, 0), Size.Y
-        end
-        local Position = GetMonsterPosition(Boss)
-        if Position then
-            return Position + Vector3.new(0, HOVER_OFFSET + 5, 0), 10
-        end
-    end
-
-    local function FindBossPrompt()
-        local Best, BestDistance
-        for _, Object in ipairs(workspace:GetDescendants()) do
-            if Object:IsA("ProximityPrompt") and Object.Enabled then
-                local Parent = Object.Parent
-                local Position
-                if Parent and Parent:IsA("Attachment") then
-                    Position = Parent.WorldPosition
-                elseif Parent and Parent:IsA("BasePart") then
-                    Position = Parent.Position
-                elseif Parent then
-                    Position = GetObjectPosition(Parent)
-                end
-                if Position then
-                    local Distance = (Position - BOSS_POSITION).Magnitude
-                    if Distance <= PROMPT_RADIUS and (not BestDistance or Distance < BestDistance) then
-                        Best, BestDistance = Object, Distance
-                    end
-                end
-            end
-        end
-        return Best
-    end
-
-    local function WaitCutscene(Alive, StartWait)
-        local Start = os.clock()
-        while Alive() and LocalPlayer:GetAttribute("IsInCutscene") ~= true and os.clock() - Start < StartWait do
-            task.wait(0.1)
-        end
-        if LocalPlayer:GetAttribute("IsInCutscene") ~= true then return false end
-        local Begin = os.clock()
-        while Alive() and LocalPlayer:GetAttribute("IsInCutscene") == true and os.clock() - Begin < 90 do
-            task.wait(0.2)
-        end
-        task.wait(0.5)
-        return true
-    end
-
-    local function RunBossCycle(Token)
-        local function Alive() return Acorn.Farm and Acorn.Token == Token end
-
-        if not FlyToPosition(BOSS_POSITION + Vector3.new(0, 3, 0), function() return not Alive() end, 40) then
-            return false
-        end
-
-        local Boss
-        local Activated = false
-        for _ = 1, 12 do
-            if not Alive() then return false end
-            local Prompt = FindBossPrompt()
-            if Prompt then
-                PressPrompt(Prompt)
-                if WaitCutscene(Alive, 3) then Activated = true break end
-                Boss = FindBoss()
-                if Boss then Activated = true break end
-            else
-                task.wait(1)
-            end
-        end
-        if not Activated then
-            HubNotify("error", "Hạt dẻ", "Không kích hoạt được boss", 5)
-            return false
-        end
-
-        local Deadline = os.clock() + 20
-        while Alive() and not Boss and os.clock() < Deadline do
-            Boss = FindBoss()
-            if not Boss then task.wait(0.5) end
-        end
-        if not Boss then
-            HubNotify("error", "Hạt dẻ", "Không tìm thấy boss", 5)
-            return false
-        end
-
-        local FightStart = os.clock()
-        while Alive() and IsAlive(Boss) and os.clock() - FightStart < 600 do
-            local _, _, Root = GetCharacter()
-            if not Root then break end
-            local Hover, Height = HoverPosition(Boss)
-            if Hover then
-                EnableAura(Height / 2 + HOVER_OFFSET + 25)
-                Root.AssemblyLinearVelocity = Vector3.zero
-                Root.CFrame = CFrame.new(Hover) * (Root.CFrame - Root.Position)
-            end
-            RunService.Heartbeat:Wait()
-        end
-        RestoreAura()
-        if not Alive() or IsAlive(Boss) then return false end
-
-        WaitCutscene(Alive, 8)
-
-        Acorn.Tries = setmetatable({}, { __mode = "k" })
-        local Started = os.clock()
-        local Idle = 0
-        local Collected = false
-        while Alive() do
-            local Folder = GetAcornFolder()
-            if Folder and PendingCount(Folder) > 0 then
-                Idle = 0
-                Collected = true
-                pcall(RunAcornCollect)
-            else
-                Idle += 0.5
-                task.wait(0.5)
-            end
-            if Idle >= 3 and (Collected or os.clock() - Started >= 10) then break end
-        end
-        if not Alive() then return false end
-
-        Acorn.Origin = nil
-        local _, Humanoid = GetCharacter()
-        if Humanoid then Humanoid.Health = 0 end
-        task.wait(1)
-        return GoLobby(Alive)
-    end
-
-    local function SetAcorn(Enabled)
-        Acorn.Farm = Enabled
-        State.AcornFarm = Enabled
-        if not Enabled then
-            Acorn.Token = nil
-            RestoreAura()
-            local Back = Acorn.Origin
-            Acorn.Origin = nil
-            if Back then
-                task.spawn(function()
-                    FlyToPosition(Back.Position, function() return Acorn.Farm end)
-                end)
-            end
-            return
-        end
-        if State.CutsceneOff then pcall(State.CutsceneOff) end
-        Acorn.Tries = setmetatable({}, { __mode = "k" })
-        if Acorn.Token then return end
-        local Token = {}
-        Acorn.Token = Token
-        task.spawn(ResolveLobby)
-        task.spawn(function()
-            local function Alive() return Acorn.Farm and Acorn.Token == Token end
-            while Acorn.Token == Token do
-                if IsLobby() then
-                    pcall(RunLobby, Alive)
-                    task.wait(2)
-                else
-                    RunAcornOnce()
-                    local Folder = GetAcornFolder()
-                    if Folder and PendingCount(Folder) > 0 then
-                        task.wait(0.2)
-                    else
-                        local Ok, Done = pcall(RunBossCycle, Token)
-                        RestoreAura()
-                        if not (Ok and Done) then
-                            -- chết giữa chừng (bị boss giết...) cũng về lobby
-                            if Alive() and not GetCharacter() then
-                                pcall(GoLobby, Alive)
-                            end
-                            task.wait(5)
-                        end
-                    end
-                end
-            end
-        end)
-    end
-
-    OnUnload(function()
-        SetAcorn(false)
-    end)
-
-    UI.Auto:AddSwitch(T("acorn.farm"), false, SetAcorn, "auto_acorn")
+    -- Sự kiện hạt dẻ nằm ở file riêng (bakeordie/hat_de). Xóa file đó là tự tắt tính năng này.
+    local Extension = Fetch("hat_de", true)
+    if type(Extension) ~= "function" then return end
+    Extension({
+        State = State, UI = UI, T = T, Text = Text,
+        HubNotify = HubNotify, OnUnload = OnUnload,
+        GetCharacter = GetCharacter, GetObjectPosition = GetObjectPosition,
+        GetMonsterPosition = GetMonsterPosition, GetPrompts = GetPrompts,
+        GetZapRemote = GetZapRemote, PressPrompt = PressPrompt,
+        RunService = RunService, HttpService = HttpService,
+        LocalPlayer = LocalPlayer, Genv = Genv,
+    })
 end)
 
 Module("skipday", function()
@@ -3652,19 +2633,27 @@ Module("misc", function()
         end
     end
 
+    local NameCodeCache = {}
     local function NameLooksLikeCode(Name)
+        local Cached = NameCodeCache[Name]
+        if Cached ~= nil then return Cached end
         local Lower = string.lower(Name)
+        local Result = false
         for _, Word in ipairs(CODE_WORDS) do
-            if string.find(Lower, Word, 1, true) then return true end
+            if string.find(Lower, Word, 1, true) then
+                Result = true
+                break
+            end
         end
-        return false
+        NameCodeCache[Name] = Result
+        return Result
     end
 
     local function ScanByName(Results, Seen)
         local Roots = {}
         for _, Descendant in ipairs(workspace:GetDescendants()) do
-            if (Descendant:IsA("Model") or Descendant:IsA("BasePart") or Descendant:IsA("Folder"))
-                and NameLooksLikeCode(Descendant.Name) then
+            if NameLooksLikeCode(Descendant.Name)
+                and (Descendant:IsA("Model") or Descendant:IsA("BasePart") or Descendant:IsA("Folder")) then
                 local Nested = false
                 local Node = Descendant.Parent
                 while Node and Node ~= workspace do
@@ -3761,7 +2750,9 @@ Module("misc", function()
 end)
 
 Module("obstacles", function()
-    local OBSTACLE_NAMES = { BlockPlayersParts = true, MonsterPathfindingBlocks = true, FogWall = true }
+    -- FogWall và FogBeam chỉ nằm trong workspace.World; hai loại còn lại có thể nằm ngoài
+    local OTHER_NAMES = { BlockPlayersParts = true, MonsterPathfindingBlocks = true }
+    local OBSTACLE_NAMES = { BlockPlayersParts = true, MonsterPathfindingBlocks = true, FogWall = true, FogBeam = true }
     local Removed = {}
     local Watcher
 
@@ -3775,7 +2766,7 @@ Module("obstacles", function()
 
     local function Remove(Object)
         if Removed[Object] or not Object:IsDescendantOf(workspace) then return 0 end
-        local Parts = CountParts(Object)
+        local Parts = math.max(CountParts(Object), 1)
         local Parent = Object.Parent
         if pcall(function() Object.Parent = nil end) then
             Removed[Object] = { Parent = Parent, Parts = Parts }
@@ -3786,8 +2777,23 @@ Module("obstacles", function()
 
     local function RemoveAll()
         local Targets = {}
-        for _, Object in ipairs(workspace:GetDescendants()) do
-            if OBSTACLE_NAMES[Object.Name] then table.insert(Targets, Object) end
+        local World = workspace:FindFirstChild("World")
+        if World then
+            for _, Object in ipairs(World:GetDescendants()) do
+                if OBSTACLE_NAMES[Object.Name] then table.insert(Targets, Object) end
+            end
+            for _, Child in ipairs(workspace:GetChildren()) do
+                if Child ~= World then
+                    if OTHER_NAMES[Child.Name] then table.insert(Targets, Child) end
+                    for _, Object in ipairs(Child:GetDescendants()) do
+                        if OTHER_NAMES[Object.Name] then table.insert(Targets, Object) end
+                    end
+                end
+            end
+        else
+            for _, Object in ipairs(workspace:GetDescendants()) do
+                if OBSTACLE_NAMES[Object.Name] then table.insert(Targets, Object) end
+            end
         end
         local Count = 0
         for _, Object in ipairs(Targets) do Count += Remove(Object) end
@@ -3990,6 +2996,78 @@ Module("fake", function()
     end, 0, "fake_money_amount")
 end)
 
+Module("visuals", function()
+    local Lighting = game:GetService("Lighting")
+    local Features = {
+        fog = { Entries = {} },
+        night = { Entries = {} },
+    }
+
+    local function Hold(Name, Object, Prop, Value)
+        local Feature = Features[Name]
+        for _, Entry in ipairs(Feature.Entries) do
+            if Entry.Object == Object and Entry.Prop == Prop then return end
+        end
+        local Ok, Original = pcall(function() return Object[Prop] end)
+        if not Ok then return end
+        local Entry = { Object = Object, Prop = Prop, Original = Original, Value = Value }
+        Entry.Connection = Object:GetPropertyChangedSignal(Prop):Connect(function()
+            local Current = Object[Prop]
+            if Current ~= Entry.Value then
+                Entry.Original = Current
+                pcall(function() Object[Prop] = Entry.Value end)
+            end
+        end)
+        table.insert(Feature.Entries, Entry)
+        pcall(function() Object[Prop] = Value end)
+    end
+
+    local function Release(Name)
+        local Feature = Features[Name]
+        if Feature.Watch then
+            Feature.Watch:Disconnect()
+            Feature.Watch = nil
+        end
+        for _, Entry in ipairs(Feature.Entries) do
+            Entry.Connection:Disconnect()
+            pcall(function() Entry.Object[Entry.Prop] = Entry.Original end)
+        end
+        Feature.Entries = {}
+    end
+
+    local function HoldAtmosphere(Object)
+        if not Object:IsA("Atmosphere") then return end
+        Hold("fog", Object, "Density", 0)
+        Hold("fog", Object, "Haze", 0)
+    end
+
+    local function SetFog(Enabled)
+        Release("fog")
+        if not Enabled then return end
+        Hold("fog", Lighting, "FogEnd", 1000000)
+        for _, Child in ipairs(Lighting:GetChildren()) do HoldAtmosphere(Child) end
+        Features.fog.Watch = Lighting.ChildAdded:Connect(HoldAtmosphere)
+    end
+
+    local function SetNight(Enabled)
+        Release("night")
+        if not Enabled then return end
+        local Bright = Color3.fromRGB(170, 170, 170)
+        Hold("night", Lighting, "Ambient", Bright)
+        Hold("night", Lighting, "OutdoorAmbient", Bright)
+        Hold("night", Lighting, "Brightness", math.max(Lighting.Brightness, 2))
+        Hold("night", Lighting, "ExposureCompensation", math.max(Lighting.ExposureCompensation, 0.5))
+    end
+
+    OnUnload(function()
+        Release("fog")
+        Release("night")
+    end)
+
+    UI.Visual:AddSwitch(T("visual.nofog"), false, SetFog, "no_fog")
+    UI.Visual:AddSwitch(T("visual.night"), false, SetNight, "night_vision")
+end)
+
 Module("teleport", function()
     local TeleportMap = {}
     local TeleportDropdown
@@ -4158,6 +3236,7 @@ do
 
     UI.Money = MiscTab:AddSection(T("fake.money.section"), true)
     UI.Tools = MiscTab:AddSection(T("misc.tools"), true)
+    UI.Visual = MiscTab:AddSection(T("visual.section"), true)
 
     for _, Container in ipairs({ PlayerTab, FarmTab, TeleTab, MiscTab, LangTab }) do Instrument(Container) end
     for _, Section in pairs(UI) do Instrument(Section) end
@@ -4177,12 +3256,9 @@ do
     Vault.Emit = function(Type, Key)
         HubNotify(Type, T("vault.title"), T(Key), 8)
     end
-    for _, Entry in ipairs(Vault.Notices) do Vault.Emit(Entry[1], Entry[2]) end
-    Vault.Notices = {}
     if not Vault.Available then Vault.Emit("warning", "vault.no_fs") end
     Vault.Apply()
     task.delay(2, function()
         Vault.Armed = true
-        if Vault.Migrated then Vault.MarkDirty() end
     end)
 end
