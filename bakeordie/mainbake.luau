@@ -242,7 +242,7 @@ local function LabelsToSet(Prefix, Ids, List)
 end
 
 local DEFAULTS = {
-    KillAura = false, AuraDelay = 0.1, AuraRange = 30, AuraSlot = 1,
+    KillAura = false, AuraDelay = 0.01, AuraRange = 30, AuraSlot = 1,
     Noclip = false, SpeedBoost = false, SpeedValue = 30, InstantInteract = false,
     CollectRange = 100, InstantReload = false,
     GunAura = false, GunSlot = 1, RapidGun = false, RapidGunDelay = 0,
@@ -1527,7 +1527,7 @@ Module("combat", function()
         end
     end
     Actions.SetGunAura = SetGunAura
-    Actions.SetAuraDelay = function(Value) State.AuraDelay = math.clamp(Value, 0.01, 0.1) end
+    Actions.SetAuraDelay = function(Value) State.AuraDelay = math.clamp(Value, 0, 0.01) end
     Actions.SetAuraRange = function(Value) State.AuraRange = math.clamp(Value, 1, 1000) end
 
     Actions.SetRapidGun = SetRapidGun
@@ -2024,15 +2024,30 @@ Module("civilians", function()
     local CLEAR_TIMEOUT = 120
     local FIND_RADIUS = 150
     local PROMPT_WAIT = 10
-    local Rescue = { Enabled = false, Done = {}, Retry = {}, Radius = 50, Timeout = 240, Notified = false }
+    local Rescue = {
+        Enabled = false, Done = {}, Retry = {}, Radius = 50, Timeout = 240, Notified = false,
+        -- bảng ghi nhớ boss: đã từng thấy / đã bị giết (giữ nguyên khi tắt bật lại nút)
+        Boss = { Seen = false, Killed = false },
+    }
+
+    local BOSS_NAME = "DoomberryZombie"
+    local BOSS_WAIT_POSITION = Vector3.new(-431, -8, 64)
+    local BOSS_APPEAR_TIMEOUT = 90
+    local BOSS_ASSUME_KILLED = 20
+    local BOSS_FIGHT_TIMEOUT = 600
+    local BOSS_HOVER = 10
+    local ELEVATOR_PATH = {
+        "World", "ScienceLab", "Environment", "BossDoor",
+        "CardScanner", "CardScannerBase", "ProximityPrompt",
+    }
 
     local SPOTS = {
-        { Name = "Bác sĩ", Position = Vector3.new(431, 82, -39), NeedCode = true },
+        { Name = "Bác sĩ", Position = Vector3.new(431, 82, -39), NeedCode = true, NeedBoss = true, Object = "Hospital Civilian" },
         { Name = "Xạ thủ", Position = Vector3.new(122, 95, -176) },
         { Name = "Khách VIP", Position = Vector3.new(255, 69, -20) },
         { Name = "Điểm 4", Position = Vector3.new(651, 80, 237) },
         { Name = "Điểm 5", Position = Vector3.new(657, 79, -167) },
-        { Name = "Điểm 6", Position = Vector3.new(1017, 81, -133), OpenSafe = true },
+        { Name = "Ngân hàng", Position = Vector3.new(1017, 81, -133), OpenSafe = true, Object = "Bank Civilian" },
     }
 
     local function CivilianPart(Model)
@@ -2049,9 +2064,18 @@ Module("civilians", function()
         return Vector3.new(To.X - From.X, 0, To.Z - From.Z).Magnitude
     end
 
-    local function NearestCivilian(Position)
+    local function NearestCivilian(Position, Object)
         local Folder = workspace:FindFirstChild("Civilians")
         if not Folder then return end
+        if Object then
+            for _, Model in ipairs(Folder:GetChildren()) do
+                local Prompt = Model:IsA("Model") and FindPrompt(Model)
+                local Part = Prompt and CivilianPart(Model)
+                if Part and Prompt.ObjectText == Object then
+                    return { Model = Model, Part = Part }
+                end
+            end
+        end
         local Best, BestDistance
         for _, Model in ipairs(Folder:GetChildren()) do
             if Model:IsA("Model") then
@@ -2184,6 +2208,148 @@ Module("civilians", function()
         return false
     end
 
+    local function HoldAt(Position)
+        local _, _, Root = GetCharacter()
+        if not Root then return false end
+        Root.AssemblyLinearVelocity = Vector3.zero
+        Root.CFrame = CFrame.new(Position)
+        Root.Anchored = true
+        return true
+    end
+
+    local function PromptPosition(Prompt)
+        local Parent = Prompt.Parent
+        if Parent and Parent:IsA("Attachment") then return Parent.WorldPosition end
+        if Parent and Parent:IsA("BasePart") then return Parent.Position end
+        return Parent and GetObjectPosition(Parent) or nil
+    end
+
+    local function FindBoss()
+        local Folder = workspace:FindFirstChild("Monsters")
+        local Boss = Folder and Folder:FindFirstChild(BOSS_NAME)
+        return Boss and Boss:IsA("Model") and Boss or nil
+    end
+
+    local function BossAlive(Boss)
+        if not (Boss and Boss.Parent) then return false end
+        local Humanoid = Boss:FindFirstChildOfClass("Humanoid")
+        return not Humanoid or Humanoid.Health > 0
+    end
+
+    -- Cập nhật bảng boss: thấy boss còn sống => Seen; từng thấy mà giờ mất/hết máu => Killed
+    local function UpdateBossTable()
+        local Record = Rescue.Boss
+        if Record.Killed then return end
+        local Boss = FindBoss()
+        if BossAlive(Boss) then
+            Record.Seen = true
+        elseif Record.Seen or Boss then
+            Record.Killed = true
+        end
+    end
+
+    local function FindElevatorPrompt()
+        local Node = workspace
+        for _, Name in ipairs(ELEVATOR_PATH) do
+            Node = Node and Node:FindFirstChild(Name)
+        end
+        if Node and Node:IsA("ProximityPrompt") then return Node end
+        for Prompt in pairs(GetPrompts()) do
+            if Prompt.ObjectText == "Use Elevator" then return Prompt end
+        end
+        return nil
+    end
+
+    local function HoverAboveBoss(Boss)
+        local Ok, Box, Size = pcall(function() return Boss:GetBoundingBox() end)
+        if Ok and Box and Size then
+            return Box.Position + Vector3.new(0, Size.Y / 2 + BOSS_HOVER, 0), Size.Y
+        end
+        local Position = GetMonsterPosition(Boss)
+        if Position then return Position + Vector3.new(0, BOSS_HOVER + 5, 0), 10 end
+        return nil
+    end
+
+    local function InCutscene()
+        return LocalPlayer:GetAttribute("IsInCutscene") == true
+    end
+
+    -- Trả về true khi boss đã chết (hoặc đã được ghi trong bảng là đã giết)
+    local function DefeatBoss()
+        UpdateBossTable()
+        if Rescue.Boss.Killed then return true end
+
+        -- Chờ boss xuất hiện ở tọa độ kích hoạt; trong lúc chờ kill aura vẫn đánh liên tục
+        local Start, SawCutscene, Boss = os.clock(), false, nil
+        while Rescue.Enabled and os.clock() - Start < BOSS_APPEAR_TIMEOUT do
+            local _, _, Root = GetCharacter()
+            if not Root then return false end
+            if not Root.Anchored or (Root.Position - BOSS_WAIT_POSITION).Magnitude > 3 then
+                HoldAt(BOSS_WAIT_POSITION)
+            end
+            if InCutscene() then SawCutscene = true end
+            Boss = FindBoss()
+            if BossAlive(Boss) then break end
+            UpdateBossTable()
+            if Rescue.Boss.Killed then return true end
+            -- không có phim, không thấy boss mà nút thang máy đã mở => boss đã chết từ trước
+            if not SawCutscene and os.clock() - Start >= BOSS_ASSUME_KILLED then
+                local Prompt = FindElevatorPrompt()
+                if Prompt and Prompt.Enabled then
+                    Rescue.Boss.Killed = true
+                    return true
+                end
+            end
+            task.wait(0.3)
+        end
+        if not BossAlive(Boss) then return false end
+        Rescue.Boss.Seen = true
+
+        -- Bay trên đầu boss, kill aura liên tục xả sát thương
+        local FightStart = os.clock()
+        while Rescue.Enabled and BossAlive(Boss) and os.clock() - FightStart < BOSS_FIGHT_TIMEOUT do
+            local Hover, Height = HoverAboveBoss(Boss)
+            if Hover then
+                State.AuraRange = math.max(State.AuraRange, Height / 2 + BOSS_HOVER + 25)
+                if not HoldAt(Hover) then return false end
+            end
+            task.wait(0.1)
+        end
+        if not Rescue.Enabled or BossAlive(Boss) then return false end
+        Rescue.Boss.Killed = true
+
+        -- Chờ hết phim sau khi boss chết (nếu có)
+        local CutStart = os.clock()
+        while Rescue.Enabled and not InCutscene() and os.clock() - CutStart < 5 do task.wait(0.1) end
+        local CutBegin = os.clock()
+        while Rescue.Enabled and InCutscene() and os.clock() - CutBegin < 90 do task.wait(0.2) end
+        return true
+    end
+
+    local function UseElevator()
+        local Prompt
+        for _ = 1, 6 do
+            Prompt = FindElevatorPrompt()
+            if Prompt or not Rescue.Enabled then break end
+            task.wait(1)
+        end
+        local Position = Prompt and PromptPosition(Prompt)
+        if not Position then
+            HubNotify("error", "Bác sĩ", "Không tìm thấy nút thang máy", 5)
+            return false
+        end
+        MoveTo(Position + Vector3.new(0, 3, 0), false)
+        task.wait(0.5)
+        local Start = os.clock()
+        while Rescue.Enabled and Prompt.Parent and not Prompt.Enabled and os.clock() - Start < 10 do
+            task.wait(0.5)
+        end
+        if not (Rescue.Enabled and Prompt.Parent and Prompt.Enabled) then return false end
+        PressPrompt(Prompt)
+        task.wait(2)
+        return true
+    end
+
     local function RescueSpot(Index, Spot, Home)
         if Spot.NeedCode then
             local Code = ReadDoctorCode()
@@ -2193,6 +2359,19 @@ Module("civilians", function()
                 return false
             end
             HubNotify("success", Spot.Name, "Mã: " .. Code, 10)
+        end
+
+        -- Bác sĩ: hạ boss (nếu chưa giết) rồi bấm nút thang máy, xong mới bay tới chỗ bác sĩ
+        if Spot.NeedBoss then
+            if not DefeatBoss() then
+                Rescue.Retry[Index] = os.clock() + 60
+                HubNotify("error", Spot.Name, "Chưa hạ được boss", 5)
+                return false
+            end
+            if not UseElevator() then
+                Rescue.Retry[Index] = os.clock() + 60
+                return false
+            end
         end
 
         if not ClearSpot(Spot) then
@@ -2210,7 +2389,7 @@ Module("civilians", function()
             end
         end
 
-        local Target = NearestCivilian(Spot.Position)
+        local Target = NearestCivilian(Spot.Position, Spot.Object)
         if not Target then
             Rescue.Retry[Index] = os.clock() + 60
             return false
@@ -2260,6 +2439,7 @@ Module("civilians", function()
     end
 
     local function StepInner()
+        pcall(UpdateBossTable)
         if AutoLock.Busy then return end
         local _, _, Root = GetCharacter()
         if not Root then return end
