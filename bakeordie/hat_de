@@ -15,8 +15,7 @@ return function(Ctx)
 
     local FLY_SPEED = 260
     local MAX_TRIES = 3
-    local BOSS_POSITION = Vector3.new(-224, 51, -568)
-    local PROMPT_RADIUS = 30
+    local BOSS_POSITION = Vector3.new(-224, 51, -568) -- chỉ dùng dự phòng khi chưa tìm thấy nút
     local HOVER_OFFSET = 10
     local BOSS_NAME = "TurkeyShaman"
 
@@ -302,28 +301,30 @@ end
         end
     end
 
+    -- Nút "Enter Boss Zone" ở cổng boss: tìm thẳng theo đường dẫn, không quét theo bán kính
+    local BOSS_PROMPT_PATH = {
+        "World", "ThanksgivingTurkeyFactory", "TurkeyFactory", "Functional",
+        "BossDoor", "GateInner", "PromptAtt", "ProximityPrompt",
+    }
+
+    local function PromptPosition(Prompt)
+        local Parent = Prompt.Parent
+        if Parent and Parent:IsA("Attachment") then return Parent.WorldPosition end
+        if Parent and Parent:IsA("BasePart") then return Parent.Position end
+        return Parent and GetObjectPosition(Parent) or nil
+    end
+
     local function FindBossPrompt()
-        local Best, BestDistance
-        for Object in pairs(GetPrompts()) do
-            if Object.Enabled then
-                local Parent = Object.Parent
-                local Position
-                if Parent and Parent:IsA("Attachment") then
-                    Position = Parent.WorldPosition
-                elseif Parent and Parent:IsA("BasePart") then
-                    Position = Parent.Position
-                elseif Parent then
-                    Position = GetObjectPosition(Parent)
-                end
-                if Position then
-                    local Distance = (Position - BOSS_POSITION).Magnitude
-                    if Distance <= PROMPT_RADIUS and (not BestDistance or Distance < BestDistance) then
-                        Best, BestDistance = Object, Distance
-                    end
-                end
-            end
+        local Node = workspace
+        for _, Name in ipairs(BOSS_PROMPT_PATH) do
+            Node = Node and Node:FindFirstChild(Name)
         end
-        return Best
+        if Node and Node:IsA("ProximityPrompt") then return Node end
+        -- dự phòng nếu đường dẫn bị đổi: tìm theo chữ trên nút
+        for Prompt in pairs(GetPrompts()) do
+            if Prompt.ObjectText == "Enter Boss Zone" then return Prompt end
+        end
+        return nil
     end
 
     local function WaitCutscene(Alive, StartWait)
@@ -343,7 +344,10 @@ end
     local function RunBossCycle(Token)
         local function Alive() return Acorn.Farm and Acorn.Token == Token end
 
-        if not FlyToPosition(BOSS_POSITION + Vector3.new(0, 3, 0), function() return not Alive() end, 40) then
+        -- bay thẳng tới nút; nếu nút chưa được tải (xa quá) thì bay tới tọa độ dự phòng rồi tìm lại
+        local GatePrompt = FindBossPrompt()
+        local GatePosition = GatePrompt and PromptPosition(GatePrompt) or BOSS_POSITION
+        if not FlyToPosition(GatePosition + Vector3.new(0, 3, 0), function() return not Alive() end, 40) then
             return false
         end
 
@@ -352,7 +356,7 @@ end
         for _ = 1, 12 do
             if not Alive() then return false end
             local Prompt = FindBossPrompt()
-            if Prompt then
+            if Prompt and Prompt.Enabled then
                 PressPrompt(Prompt)
                 if WaitCutscene(Alive, 3) then Activated = true break end
                 Boss = FindBoss()
