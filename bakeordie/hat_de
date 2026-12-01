@@ -1,1 +1,471 @@
---code
+-- Tự động nhặt hạt dẻ (sự kiện).
+-- Script chính tải file này khi khởi động. Khi sự kiện kết thúc chỉ cần xóa file này trên GitHub,
+-- script chính sẽ tự bỏ qua mà không cần sửa code.
+return function(Ctx)
+    local State, UI, T, Text = Ctx.State, Ctx.UI, Ctx.T, Ctx.Text
+    local HubNotify, OnUnload = Ctx.HubNotify, Ctx.OnUnload
+    local GetCharacter, GetObjectPosition, GetMonsterPosition = Ctx.GetCharacter, Ctx.GetObjectPosition, Ctx.GetMonsterPosition
+    local GetPrompts, GetZapRemote, PressPrompt = Ctx.GetPrompts, Ctx.GetZapRemote, Ctx.PressPrompt
+    local RunService, HttpService, LocalPlayer, Genv = Ctx.RunService, Ctx.HttpService, Ctx.LocalPlayer, Ctx.Genv
+
+    -- chuỗi dịch dự phòng nếu lang.luau chưa có
+    if Text["acorn.farm"] == nil then
+        Text["acorn.farm"] = { "Tự động nhặt hạt dẻ", "Auto acorn farm", "Coletar bolotas automático" }
+    end
+
+    local FLY_SPEED = 260
+    local MAX_TRIES = 3
+    local BOSS_POSITION = Vector3.new(-224, 51, -568)
+    local PROMPT_RADIUS = 30
+    local HOVER_OFFSET = 10
+    local BOSS_NAME = "TurkeyShaman"
+
+    -- Lobby: để 0 để tự lấy rootPlaceId từ GameId (universe) của game đang chơi.
+    -- Nếu tự lấy không được, điền thẳng PlaceId của lobby vào đây.
+    local LOBBY_PLACE_ID = 0
+    -- Link raw của script này (loadstring) để tự chạy lại sau khi teleport. Có thể đặt Genv.MonsterHubSource ở loader.
+    local RELOAD_SOURCE_URL = "https://raw.githubusercontent.com/congkun432-ops/CongSkibidiHub/refs/heads/main/bakeordie/mainbake.luau"
+
+    local TeleportService = game:GetService("TeleportService")
+
+    local LOBBY_SCRIPT = [==[
+if not game:IsLoaded() then game.Loaded:Wait() end
+local Remote = game:GetService("ReplicatedStorage"):WaitForChild("ZAP"):WaitForChild("ZAP_RELIABLE")
+%s
+local StartPlace = game.PlaceId
+for _ = 1, 4 do
+    if game.PlaceId ~= StartPlace then break end
+    task.wait(3)
+    -- chọn ô để vào game chính
+    pcall(function() Remote:FireServer(buffer.fromstring("\015"), {}) end)
+    task.wait(1.5)
+    -- số người chơi = 1
+    pcall(function() Remote:FireServer(buffer.fromstring("\r\001"), {}) end)
+    task.wait(1.5)
+    -- xác nhận chọn chơi 1 người
+    pcall(function() Remote:FireServer(buffer.fromstring("\014"), {}) end)
+    task.wait(25) -- chờ đếm ngược 10s + teleport, không gửi lại sớm kẻo bị reset đếm ngược
+end
+]==]
+
+    local Acorn = {
+        LobbyId = nil,
+        Farm = false,
+        Token = nil,
+        Origin = nil,
+        Busy = false,
+        AuraBackup = nil,
+        Tries = setmetatable({}, { __mode = "k" }),
+    }
+
+    local function GetAcornFolder()
+        return workspace:FindFirstChild("CandyAcornDrops")
+    end
+
+    -- Bay bằng vận tốc vật lý (không dịch chuyển CFrame) để server cập nhật vị trí mượt như đi bộ
+    local function Noclip(Character)
+        for _, Part in ipairs(Character:GetDescendants()) do
+            if Part:IsA("BasePart") and Part.CanCollide then Part.CanCollide = false end
+        end
+    end
+
+    -- Giữ nhân vật đứng yên tại Position bằng vận tốc (chống rơi do trọng lực)
+    local function HoldAt(Root, Position)
+        local Delta = Position - Root.Position
+        local Velocity = Delta * 20
+        if Velocity.Magnitude > FLY_SPEED then Velocity = Velocity.Unit * FLY_SPEED end
+        Root.AssemblyLinearVelocity = Velocity
+        Root.AssemblyAngularVelocity = Vector3.zero
+    end
+
+    local function FlyToPosition(Position, ShouldStop, Timeout)
+        local Start = os.clock()
+        while os.clock() - Start < (Timeout or 12) do
+            if ShouldStop and ShouldStop() then return false end
+            local Character, _, Root = GetCharacter()
+            if not Root then return false end
+            local Delta = Position - Root.Position
+            local Distance = Delta.Magnitude
+            if Distance <= 2 then
+                Root.AssemblyLinearVelocity = Vector3.zero
+                return true
+            end
+            Noclip(Character)
+            local _, DeltaTime = RunService.Stepped:Wait()
+            Noclip(Character)
+            Root.AssemblyLinearVelocity = Delta.Unit * math.min(FLY_SPEED, Distance / math.max(DeltaTime, 1 / 120))
+            Root.AssemblyAngularVelocity = Vector3.zero
+        end
+        return false
+    end
+
+    local function NextAcorn(Folder, RootPosition)
+        local Best, BestDistance
+        for _, Child in ipairs(Folder:GetChildren()) do
+            if (Acorn.Tries[Child] or 0) < MAX_TRIES then
+                local Position = GetObjectPosition(Child)
+                if Position then
+                    local Distance = (Position - RootPosition).Magnitude
+                    if not BestDistance or Distance < BestDistance then
+                        Best, BestDistance = Child, Distance
+                    end
+                end
+            end
+        end
+        return Best
+    end
+
+    local function PendingCount(Folder)
+        local Count = 0
+        for _, Child in ipairs(Folder:GetChildren()) do
+            if (Acorn.Tries[Child] or 0) < MAX_TRIES then Count += 1 end
+        end
+        return Count
+    end
+
+    local function RunAcornCollect()
+        local Folder = GetAcornFolder()
+        local _, _, Root = GetCharacter()
+        if not (Folder and Root) then return end
+
+        while Acorn.Farm do
+            local _, _, CurrentRoot = GetCharacter()
+            if not CurrentRoot then break end
+            local Child = NextAcorn(Folder, CurrentRoot.Position)
+            if not Child then break end
+            if not Acorn.Origin then Acorn.Origin = CurrentRoot.CFrame end
+            Acorn.Tries[Child] = (Acorn.Tries[Child] or 0) + 1
+            local Position = GetObjectPosition(Child)
+            if Position then
+                local Hover = Position + Vector3.new(0, 1, 0)
+                FlyToPosition(Hover, function()
+                    return not Acorn.Farm or not Child.Parent
+                end)
+                local Until = os.clock() + 1.2
+                while Acorn.Farm and Child.Parent and os.clock() < Until do
+                    local Character, _, Hold = GetCharacter()
+                    if Hold then
+                        Noclip(Character)
+                        HoldAt(Hold, Hover)
+                    end
+                    RunService.Stepped:Wait()
+                end
+            end
+        end
+    end
+
+    local function RunAcornOnce()
+        if Acorn.Busy then return end
+        Acorn.Busy = true
+        pcall(RunAcornCollect)
+        Acorn.Busy = false
+    end
+
+    local function EnableAura(Range)
+        if not Acorn.AuraBackup then
+            Acorn.AuraBackup = { Was = State.KillAura, Range = State.AuraRange }
+        end
+        State.KillAura = true
+        State.AuraRange = math.max(State.AuraRange, Range)
+    end
+
+    local function RestoreAura()
+        local Backup = Acorn.AuraBackup
+        if not Backup then return end
+        Acorn.AuraBackup = nil
+        State.KillAura = Backup.Was
+        State.AuraRange = Backup.Range
+    end
+
+    local function IsAlive(Monster)
+        if not Monster.Parent then return false end
+        local Humanoid = Monster:FindFirstChildOfClass("Humanoid")
+        return not Humanoid or Humanoid.Health > 0
+    end
+
+    -- Tìm boss theo đúng tên trong workspace.Monsters
+    local function FindBoss()
+        local Folder = workspace:FindFirstChild("Monsters")
+        local Boss = Folder and Folder:FindFirstChild(BOSS_NAME)
+        if not Boss then
+            Boss = workspace:FindFirstChild(BOSS_NAME, true)
+        end
+        if Boss and Boss:IsA("Model") and IsAlive(Boss) then return Boss end
+        return nil
+    end
+
+    local function HttpGetJson(Url)
+        local Req = (syn and syn.request) or request or http_request or (http and http.request)
+        if not Req then return nil end
+        local Ok, Res = pcall(Req, { Url = Url, Method = "GET" })
+        if not (Ok and Res and Res.StatusCode == 200 and Res.Body) then return nil end
+        local Ok2, Data = pcall(function() return HttpService:JSONDecode(Res.Body) end)
+        return Ok2 and Data or nil
+    end
+
+    -- Lấy PlaceId của lobby (rootPlaceId của universe hiện tại)
+    local function ResolveLobby()
+        if Acorn.LobbyId then return Acorn.LobbyId end
+        if LOBBY_PLACE_ID ~= 0 then
+            Acorn.LobbyId = LOBBY_PLACE_ID
+            return Acorn.LobbyId
+        end
+        for _, Host in ipairs({ "games.roblox.com", "games.roproxy.com" }) do
+            local Data = HttpGetJson("https://" .. Host .. "/v1/games?universeIds=" .. tostring(game.GameId))
+            local Root = Data and Data.data and Data.data[1] and Data.data[1].rootPlaceId
+            if type(Root) == "number" then
+                Acorn.LobbyId = Root
+                return Root
+            end
+        end
+        return nil
+    end
+
+    local function IsLobby()
+        return Acorn.LobbyId ~= nil and game.PlaceId == Acorn.LobbyId
+    end
+
+    local function QueueScript(Source)
+        local Queue = queue_on_teleport or (syn and syn.queue_on_teleport) or queueonteleport
+        if Queue then pcall(Queue, Source) end
+        return Queue ~= nil
+    end
+
+    local function ReloadCode()
+        local Url = Genv.MonsterHubSource or RELOAD_SOURCE_URL
+        if type(Url) ~= "string" then return "" end
+        -- chấp nhận cả khi dán nguyên câu loadstring(...)() vào đây: chỉ lấy phần link
+        Url = string.match(Url, "https?://[^\"'%s%)]+")
+        if not Url then return "" end
+        return string.format("local Ok, Err = pcall(function() loadstring(game:HttpGet(%q))() end)\nif not Ok then warn('[Monster Hub] reload loi: ' .. tostring(Err)) end", Url)
+    end
+
+    -- Script chạy trong lobby: gửi lệnh chọn ô + số người, rồi nạp lại hub khi sang game chính
+    local function LobbySource()
+        local Reload = ReloadCode()
+        local Hook = Reload ~= "" and string.format(
+            "local Q = queue_on_teleport or (syn and syn.queue_on_teleport) or queueonteleport\nif Q then pcall(Q, %q) end", Reload
+        ) or ""
+        return string.format(LOBBY_SCRIPT, Hook)
+    end
+
+    local function RunLobby(Alive)
+        local Remote = GetZapRemote("ZAP_RELIABLE")
+        if not Remote then return end
+        local Start = game.PlaceId
+        for _ = 1, 4 do
+            if not Alive() or game.PlaceId ~= Start then return end
+            task.wait(3)
+            pcall(function() Remote:FireServer(buffer.fromstring("\015"), {}) end)
+            task.wait(1.5)
+            pcall(function() Remote:FireServer(buffer.fromstring("\r\001"), {}) end)
+            task.wait(1.5)
+            pcall(function() Remote:FireServer(buffer.fromstring("\014"), {}) end)
+            task.wait(25)
+        end
+    end
+
+    -- Sau khi chết: gửi nhân vật về lobby, lobby sẽ tự chọn ô và vào lại game chính
+    local function GoLobby(Alive)
+        local LobbyId
+        for _ = 1, 5 do
+            LobbyId = ResolveLobby()
+            if LobbyId or not Alive() then break end
+            task.wait(2)
+        end
+        if not LobbyId then
+            HubNotify("error", "Hạt dẻ", "Không lấy được ID lobby, hãy điền LOBBY_PLACE_ID", 6)
+            return false
+        end
+        if game.PlaceId == LobbyId then return true end
+        local Queued = QueueScript(LobbySource())
+        if not Queued then
+            HubNotify("error", "Hạt dẻ", "Executor không hỗ trợ queue_on_teleport", 6)
+        end
+        HubNotify("info", "Hạt dẻ", "Đang về lobby...", 4)
+        for _ = 1, 5 do
+            if not Alive() then return false end
+            pcall(function() TeleportService:Teleport(LobbyId, LocalPlayer) end)
+            task.wait(10)
+        end
+        return false
+    end
+
+    local function HoverPosition(Boss)
+        local Ok, Box, Size = pcall(function() return Boss:GetBoundingBox() end)
+        if Ok and Box and Size then
+            return Box.Position + Vector3.new(0, Size.Y / 2 + HOVER_OFFSET, 0), Size.Y
+        end
+        local Position = GetMonsterPosition(Boss)
+        if Position then
+            return Position + Vector3.new(0, HOVER_OFFSET + 5, 0), 10
+        end
+    end
+
+    local function FindBossPrompt()
+        local Best, BestDistance
+        for Object in pairs(GetPrompts()) do
+            if Object.Enabled then
+                local Parent = Object.Parent
+                local Position
+                if Parent and Parent:IsA("Attachment") then
+                    Position = Parent.WorldPosition
+                elseif Parent and Parent:IsA("BasePart") then
+                    Position = Parent.Position
+                elseif Parent then
+                    Position = GetObjectPosition(Parent)
+                end
+                if Position then
+                    local Distance = (Position - BOSS_POSITION).Magnitude
+                    if Distance <= PROMPT_RADIUS and (not BestDistance or Distance < BestDistance) then
+                        Best, BestDistance = Object, Distance
+                    end
+                end
+            end
+        end
+        return Best
+    end
+
+    local function WaitCutscene(Alive, StartWait)
+        local Start = os.clock()
+        while Alive() and LocalPlayer:GetAttribute("IsInCutscene") ~= true and os.clock() - Start < StartWait do
+            task.wait(0.1)
+        end
+        if LocalPlayer:GetAttribute("IsInCutscene") ~= true then return false end
+        local Begin = os.clock()
+        while Alive() and LocalPlayer:GetAttribute("IsInCutscene") == true and os.clock() - Begin < 90 do
+            task.wait(0.2)
+        end
+        task.wait(0.5)
+        return true
+    end
+
+    local function RunBossCycle(Token)
+        local function Alive() return Acorn.Farm and Acorn.Token == Token end
+
+        if not FlyToPosition(BOSS_POSITION + Vector3.new(0, 3, 0), function() return not Alive() end, 40) then
+            return false
+        end
+
+        local Boss
+        local Activated = false
+        for _ = 1, 12 do
+            if not Alive() then return false end
+            local Prompt = FindBossPrompt()
+            if Prompt then
+                PressPrompt(Prompt)
+                if WaitCutscene(Alive, 3) then Activated = true break end
+                Boss = FindBoss()
+                if Boss then Activated = true break end
+            else
+                task.wait(1)
+            end
+        end
+        if not Activated then
+            HubNotify("error", "Hạt dẻ", "Không kích hoạt được boss", 5)
+            return false
+        end
+
+        local Deadline = os.clock() + 20
+        while Alive() and not Boss and os.clock() < Deadline do
+            Boss = FindBoss()
+            if not Boss then task.wait(0.5) end
+        end
+        if not Boss then
+            HubNotify("error", "Hạt dẻ", "Không tìm thấy boss", 5)
+            return false
+        end
+
+        local FightStart = os.clock()
+        while Alive() and IsAlive(Boss) and os.clock() - FightStart < 600 do
+            local Character, _, Root = GetCharacter()
+            if not Root then break end
+            local Hover, Height = HoverPosition(Boss)
+            if Hover then
+                EnableAura(Height / 2 + HOVER_OFFSET + 25)
+                Noclip(Character)
+                HoldAt(Root, Hover)
+            end
+            RunService.Stepped:Wait()
+        end
+        RestoreAura()
+        if not Alive() or IsAlive(Boss) then return false end
+
+        WaitCutscene(Alive, 8)
+
+        Acorn.Tries = setmetatable({}, { __mode = "k" })
+        local Started = os.clock()
+        local Idle = 0
+        local Collected = false
+        while Alive() do
+            local Folder = GetAcornFolder()
+            if Folder and PendingCount(Folder) > 0 then
+                Idle = 0
+                Collected = true
+                pcall(RunAcornCollect)
+            else
+                Idle += 0.5
+                task.wait(0.5)
+            end
+            if Idle >= 3 and (Collected or os.clock() - Started >= 10) then break end
+        end
+        if not Alive() then return false end
+
+        Acorn.Origin = nil
+        return GoLobby(Alive)
+    end
+
+    local function SetAcorn(Enabled)
+        Acorn.Farm = Enabled
+        State.AcornFarm = Enabled
+        if not Enabled then
+            Acorn.Token = nil
+            RestoreAura()
+            local Back = Acorn.Origin
+            Acorn.Origin = nil
+            if Back then
+                task.spawn(function()
+                    FlyToPosition(Back.Position, function() return Acorn.Farm end)
+                end)
+            end
+            return
+        end
+        if State.CutsceneOff then pcall(State.CutsceneOff) end
+        Acorn.Tries = setmetatable({}, { __mode = "k" })
+        if Acorn.Token then return end
+        local Token = {}
+        Acorn.Token = Token
+        task.spawn(ResolveLobby)
+        task.spawn(function()
+            local function Alive() return Acorn.Farm and Acorn.Token == Token end
+            while Acorn.Token == Token do
+                if IsLobby() then
+                    pcall(RunLobby, Alive)
+                    task.wait(2)
+                else
+                    RunAcornOnce()
+                    local Folder = GetAcornFolder()
+                    if Folder and PendingCount(Folder) > 0 then
+                        task.wait(0.2)
+                    else
+                        local Ok, Done = pcall(RunBossCycle, Token)
+                        RestoreAura()
+                        if not (Ok and Done) then
+                            -- chết giữa chừng (bị boss giết...) cũng về lobby
+                            if Alive() and not GetCharacter() then
+                                pcall(GoLobby, Alive)
+                            end
+                            task.wait(5)
+                        end
+                    end
+                end
+            end
+        end)
+    end
+
+    OnUnload(function()
+        SetAcorn(false)
+    end)
+
+    UI.Auto:AddSwitch(T("acorn.farm"), false, SetAcorn, "auto_acorn")
+end
