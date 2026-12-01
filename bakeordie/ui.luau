@@ -93,7 +93,9 @@ return function(Hub)
         Auto:AddSwitch(T("acorn.farm"), false, A.SetAcorn, "auto_acorn")
     end
     Auto:AddSwitch(T("skip.day"), false, A.SetSkipDay, "auto_skip_day")
-    Auto:AddSwitch(T("rescue.auto"), false, A.SetRescue, "auto_rescue")
+    if A.SetRescue then
+        Auto:AddSwitch(T("rescue.auto"), false, A.SetRescue, "auto_rescue")
+    end
 
     ------------------------------------------------------------------
     -- TAB: TELEPORT
