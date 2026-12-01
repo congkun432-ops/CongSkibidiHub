@@ -59,7 +59,7 @@ return function(Hub)
     local Aura = NewSection(FarmTab, "combat.aura_section", true)
     Aura:AddSwitch(T("combat.aura"), false, A.SetKillAura, "aura_enabled")
     Aura:AddSwitch(T("combat.gun_aura"), false, A.SetGunAura, "gun_aura")
-    Aura:AddSlider(T("combat.aura_speed"), 0.01, 0.1, State.AuraDelay, A.SetAuraDelay, 2, "aura_speed")
+    Aura:AddSlider(T("combat.aura_speed"), 0, 0.01, State.AuraDelay, A.SetAuraDelay, 3, "aura_speed")
     Aura:AddSlider(T("combat.range"), 1, 1000, State.AuraRange, A.SetAuraRange, 0, "aura_range")
 
     local Rapid = NewSection(FarmTab, "combat.rapid_section", true)
