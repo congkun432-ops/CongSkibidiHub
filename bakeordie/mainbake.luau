@@ -257,8 +257,11 @@ local function ResetState()
 end
 ResetState()
 
-local Window, PlayerTab, FarmTab, TeleTab, MiscTab, LangTab
-local UI = {}
+local Window
+-- Cầu nối giữa logic và giao diện (ui.luau):
+--   Actions  = hàm callback cho nút      Choices  = danh sách lựa chọn cho dropdown
+--   Defaults = giá trị mặc định           Controls = nút do ui.luau tạo mà logic cần dùng lại
+local Actions, Choices, Defaults, Controls = {}, {}, {}, {}
 local Remotes
 local SafeRemote
 
@@ -1095,30 +1098,24 @@ Module("player", function()
         SetThirdPerson(false)
     end)
 
-    UI.Move:AddSwitch(T("player.speed"), false, function(Enabled) State.SpeedBoost = Enabled end, "speed")
-    UI.Move:AddSlider(T("player.speed_value"), 1, 200, State.SpeedValue, function(Value)
-        State.SpeedValue = math.clamp(Value, 1, 200)
-    end, 0, "speed_value")
-    UI.Move:AddSwitch(T("player.fly"), false, SetFly, "fly")
-    UI.Move:AddSlider(T("player.fly_speed"), 10, 300, State.FlySpeed, function(Value)
-        State.FlySpeed = math.clamp(Value, 10, 300)
-    end, 0, "fly_speed")
-    UI.Move:AddSwitch(T("player.noclip"), false, SetNoclip, "noclip")
-    UI.Move:AddSwitch(T("player.infjump"), false, function(Enabled) State.InfiniteJump = Enabled end, "infinite_jump")
+    Actions.SetSpeedBoost = function(Enabled) State.SpeedBoost = Enabled end
+    Actions.SetSpeedValue = function(Value) State.SpeedValue = math.clamp(Value, 1, 200) end
+    Actions.SetFly = SetFly
+    Actions.SetFlySpeed = function(Value) State.FlySpeed = math.clamp(Value, 10, 300) end
+    Actions.SetNoclip = SetNoclip
+    Actions.SetInfiniteJump = function(Enabled) State.InfiniteJump = Enabled end
 
-    UI.Camera:AddSwitch(T("player.third"), false, SetThirdPerson, "third_person")
-    UI.Camera:AddSlider(T("player.zoom"), 20, 500, State.MaxZoom, function(Value)
-        State.MaxZoom = math.clamp(Value, 20, 500)
-    end, 0, "max_zoom")
+    Actions.SetThirdPerson = SetThirdPerson
+    Actions.SetMaxZoom = function(Value) State.MaxZoom = math.clamp(Value, 20, 500) end
 
-    UI.System:AddSwitch(T("player.instant"), false, SetInstantInteract, "instant_interact")
-    UI.System:AddSwitch(T("vault.auto"), true, function(Enabled)
+    Actions.SetInstantInteract = SetInstantInteract
+    Actions.SetAutoSave = function(Enabled)
         Vault.AutoSave = Enabled
         if not Enabled then task.defer(Vault.FlushSilent) end
-    end, "auto_save")
-    UI.System:AddButton(T("vault.save"), T("vault.save_btn"), function()
+    end
+    Actions.SaveSettings = function()
         pcall(Vault.SaveNow)
-    end)
+    end
 end)
 
 Module("antiafk", function()
@@ -1157,7 +1154,7 @@ Module("antiafk", function()
 
     OnUnload(function() SetAntiAfk(false) end)
 
-    UI.System:AddSwitch(T("afk.enable"), true, SetAntiAfk, "anti_afk")
+    Actions.SetAntiAfk = SetAntiAfk
     SetAntiAfk(true)
 end)
 
@@ -1523,29 +1520,21 @@ Module("combat", function()
         SetRapidMelee(false)
     end)
 
-    UI.Aura:AddSwitch(T("combat.aura"), false, function(Enabled)
+    Actions.SetKillAura = function(Enabled)
         State.KillAura = Enabled
         if Enabled and Remotes then
             pcall(function() Remotes.switchSlot.fire(AuraSlotNow()) end)
         end
-    end, "aura_enabled")
-    UI.Aura:AddSwitch(T("combat.gun_aura"), false, SetGunAura, "gun_aura")
-    UI.Aura:AddSlider(T("combat.aura_speed"), 0.01, 0.1, State.AuraDelay, function(Value)
-        State.AuraDelay = math.clamp(Value, 0.01, 0.1)
-    end, 2, "aura_speed")
-    UI.Aura:AddSlider(T("combat.range"), 1, 1000, State.AuraRange, function(Value)
-        State.AuraRange = math.clamp(Value, 1, 1000)
-    end, 0, "aura_range")
+    end
+    Actions.SetGunAura = SetGunAura
+    Actions.SetAuraDelay = function(Value) State.AuraDelay = math.clamp(Value, 0.01, 0.1) end
+    Actions.SetAuraRange = function(Value) State.AuraRange = math.clamp(Value, 1, 1000) end
 
-    UI.Rapid:AddSwitch(T("combat.rapid_gun"), false, SetRapidGun, "rapid_gun")
-    UI.Rapid:AddSlider(T("combat.fire_rate"), 0, 0.3, State.RapidGunDelay, function(Value)
-        State.RapidGunDelay = math.clamp(Value, 0, 0.3)
-    end, 2, "rapid_gun_delay")
-    UI.Rapid:AddSwitch(T("combat.reload"), false, SetInstantReload, "instant_reload")
-    UI.Rapid:AddSwitch(T("combat.rapid_melee"), false, SetRapidMelee, "rapid_melee")
-    UI.Rapid:AddSlider(T("combat.melee_speed"), 0, 0.3, State.RapidMeleeDelay, function(Value)
-        State.RapidMeleeDelay = math.clamp(Value, 0, 0.3)
-    end, 2, "rapid_melee_delay")
+    Actions.SetRapidGun = SetRapidGun
+    Actions.SetRapidGunDelay = function(Value) State.RapidGunDelay = math.clamp(Value, 0, 0.3) end
+    Actions.SetInstantReload = SetInstantReload
+    Actions.SetRapidMelee = SetRapidMelee
+    Actions.SetRapidMeleeDelay = function(Value) State.RapidMeleeDelay = math.clamp(Value, 0, 0.3) end
 end)
 
 Module("collect", function()
@@ -1660,17 +1649,16 @@ Module("collect", function()
         end
     end)
 
-    UI.Pickup:AddSwitch(T("collect.enable"), false, function(Enabled)
+    Actions.SetCollectEnabled = function(Enabled)
         Collect.Enabled = Enabled
         Collect.Refresh()
-    end, "collect_enabled")
-    UI.Pickup:AddMultiDropdown(T("collect.types"), Labels("cat.", COLLECT_CATEGORIES), function(List)
+    end
+    Choices.Collect = function() return Labels("cat.", COLLECT_CATEGORIES) end
+    Actions.SetCollectTypes = function(List)
         Collect.Selected = LabelsToSet("cat.", COLLECT_CATEGORIES, List)
         Collect.Refresh()
-    end, "collect_types", {})
-    UI.Pickup:AddSlider(T("collect.range"), 1, 2000, State.CollectRange, function(Value)
-        State.CollectRange = math.clamp(Value, 1, 2000)
-    end, 0, "collect_range")
+    end
+    Actions.SetCollectRange = function(Value) State.CollectRange = math.clamp(Value, 1, 2000) end
 
     local GRIND_BUFFER = "0\001"
     local GrindStations = { Material = "BlueprintsTable", Corpse = "Grinder" }
@@ -1860,13 +1848,13 @@ Module("collect", function()
 
     OnUnload(function() SetGrind(false) end)
 
-    UI.Grind:AddSwitch(T("grind.enable"), false, SetGrind, "grind_enabled")
-    UI.Grind:AddMultiDropdown(T("grind.types"), Labels("cat.", GRIND_CATEGORIES), function(List)
+    Actions.SetGrind = SetGrind
+    Choices.Grind = function() return Labels("cat.", GRIND_CATEGORIES) end
+    Actions.SetGrindTypes = function(List)
         Grind.Selected = LabelsToSet("cat.", GRIND_CATEGORIES, List)
-    end, "grind_types", {})
-    UI.Grind:AddSlider(T("grind.speed"), 0.05, 2, Grind.Delay, function(Value)
-        Grind.Delay = math.clamp(Value, 0.05, 2)
-    end, 2, "grind_delay")
+    end
+    Defaults.GrindDelay = Grind.Delay
+    Actions.SetGrindDelay = function(Value) Grind.Delay = math.clamp(Value, 0.05, 2) end
 end)
 
 Module("bring", function()
@@ -1902,13 +1890,13 @@ Module("bring", function()
 
     Every(Bring.Interval, function() return Bring.Enabled end, RunBring)
 
-    UI.Pickup:AddSwitch(T("bring.enable"), false, function(Enabled) Bring.Enabled = Enabled end, "bring_enabled")
-    UI.Pickup:AddDropdown(T("bring.type"), Labels("bring.", BRING_MODES), function(Choice)
+    Actions.SetBringEnabled = function(Enabled) Bring.Enabled = Enabled end
+    Choices.Bring = function() return Labels("bring.", BRING_MODES) end
+    Actions.SetBringMode = function(Choice)
         Bring.Mode = IdFromLabel("bring.", BRING_MODES, Choice) or "All"
-    end, "bring_mode")
-    UI.Pickup:AddSlider(T("bring.delay"), 0, 0.2, Bring.Delay, function(Value)
-        Bring.Delay = math.clamp(Value, 0, 0.2)
-    end, 2, "bring_delay")
+    end
+    Defaults.BringDelay = Bring.Delay
+    Actions.SetBringDelay = function(Value) Bring.Delay = math.clamp(Value, 0, 0.2) end
 end)
 
 Module("acorn", function()
@@ -1916,7 +1904,7 @@ Module("acorn", function()
     local Extension = Fetch("hat_de", true)
     if type(Extension) ~= "function" then return end
     Extension({
-        State = State, UI = UI, T = T, Text = Text,
+        State = State, Text = Text, Actions = Actions,
         HubNotify = HubNotify, OnUnload = OnUnload,
         GetCharacter = GetCharacter, GetObjectPosition = GetObjectPosition,
         GetMonsterPosition = GetMonsterPosition, GetPrompts = GetPrompts,
@@ -2024,7 +2012,7 @@ Module("skipday", function()
 
     OnUnload(function() SetSkipDay(false) end)
 
-    UI.Auto:AddSwitch(T("skip.day"), false, SetSkipDay, "auto_skip_day")
+    Actions.SetSkipDay = SetSkipDay
 end)
 
 Module("civilians", function()
@@ -2333,7 +2321,7 @@ Module("civilians", function()
 
     OnUnload(function() SetRescue(false) end)
 
-    UI.Auto:AddSwitch(T("rescue.auto"), false, SetRescue, "auto_rescue")
+    Actions.SetRescue = SetRescue
 end)
 
 Module("chest", function()
@@ -2418,13 +2406,15 @@ Module("chest", function()
 
     OnUnload(function() SetAutoChest(false) end)
 
-    UI.Chest:AddSwitch(T("chest.auto"), false, SetAutoChest, "auto_chest")
-    UI.Chest:AddMultiDropdown(T("chest.types"), Labels("chest.", CHEST_TYPES), function(List)
+    Actions.SetAutoChest = SetAutoChest
+    Choices.Chest = function() return Labels("chest.", CHEST_TYPES) end
+    Defaults.ChestTypes = function() return { T("chest.Chest"), T("chest.Fridge") } end
+    Actions.SetChestTypes = function(List)
         ChestFilter = LabelsToSet("chest.", CHEST_TYPES, List)
-    end, "chest_types", { T("chest.Chest"), T("chest.Fridge") })
-    UI.Chest:AddButton(T("chest.safe"), T("chest.safe_btn"), function()
+    end
+    Actions.OpenSafe = function()
         pcall(OpenSafe)
-    end)
+    end
 end)
 
 Module("misc", function()
@@ -2728,25 +2718,24 @@ Module("misc", function()
         end
     end
 
-    local CutsceneSwitch
     local function ForceCutsceneOff()
         SetSkipCutscene(false)
-        if CutsceneSwitch then
-            pcall(function() CutsceneSwitch:Set(false) end)
+        if Controls.Cutscene then
+            pcall(function() Controls.Cutscene:Set(false) end)
         end
     end
     State.CutsceneOff = ForceCutsceneOff
-    CutsceneSwitch = UI.Tools:AddSwitch(T("misc.cutscene"), false, function(Enabled)
+    Actions.SetSkipCutscene = function(Enabled)
         if Enabled and State.AcornFarm then
             ForceCutsceneOff()
             return
         end
         SetSkipCutscene(Enabled)
-    end, "skip_cutscene")
-    UI.Tools:AddButton(T("misc.safe_code"), T("misc.code_btn"), ShowBankCode)
-    UI.Tools:AddButton(T("misc.all_codes"), T("misc.scan"), function()
+    end
+    Actions.ShowBankCode = ShowBankCode
+    Actions.ShowAllCodes = function()
         task.spawn(pcall, ShowAllCodes)
-    end)
+    end
 end)
 
 Module("obstacles", function()
@@ -2844,7 +2833,7 @@ Module("obstacles", function()
         RestoreAll()
     end)
 
-    UI.Tools:AddSwitch(T("clear.title"), false, SetObstacles, "remove_obstacles")
+    Actions.SetObstacles = SetObstacles
 end)
 
 Module("fake", function()
@@ -2990,10 +2979,10 @@ Module("fake", function()
 
     local Money = NewSpoof("fake_money", FindMoneyLabel, 1000000)
 
-    UI.Money:AddSwitch(T("fake.money.enable"), false, Money.SetEnabled, "fake_money_enabled")
-    UI.Money:AddSlider(T("fake.money.amount"), 0, 1000000, 1000, function(Value)
+    Actions.SetFakeMoney = Money.SetEnabled
+    Actions.SetFakeMoneyAmount = function(Value)
         Money.SetValue(math.floor(math.clamp(Value, 0, 1000000)) * 1000)
-    end, 0, "fake_money_amount")
+    end
 end)
 
 Module("visuals", function()
@@ -3064,13 +3053,12 @@ Module("visuals", function()
         Release("night")
     end)
 
-    UI.Visual:AddSwitch(T("visual.nofog"), false, SetFog, "no_fog")
-    UI.Visual:AddSwitch(T("visual.night"), false, SetNight, "night_vision")
+    Actions.SetFog = SetFog
+    Actions.SetNight = SetNight
 end)
 
 Module("teleport", function()
     local TeleportMap = {}
-    local TeleportDropdown
     local RefreshQueued = false
     local Gen = Generation
 
@@ -3096,7 +3084,7 @@ Module("teleport", function()
         local Names, Map = BuildTeleportList()
         TeleportMap = Map
         if #Names == 0 then Names = { T("tp.empty") } end
-        if TeleportDropdown then TeleportDropdown:Refresh(Names, true) end
+        if Controls.Teleport then Controls.Teleport:Refresh(Names, true) end
     end
 
     local function QueueRefresh()
@@ -3109,7 +3097,7 @@ Module("teleport", function()
     end
 
     local function TeleportToSelected()
-        local Choice = TeleportDropdown and TeleportDropdown:Get()
+        local Choice = Controls.Teleport and Controls.Teleport:Get()
         local Point = Choice and TeleportMap[Choice]
         local _, _, Root = GetCharacter()
         if not Root then return end
@@ -3123,11 +3111,13 @@ Module("teleport", function()
         end
     end
 
-    local InitialNames
-    InitialNames, TeleportMap = BuildTeleportList()
-    if #InitialNames == 0 then InitialNames = { T("tp.empty") } end
-    TeleportDropdown = TeleTab:AddDropdown(T("tp.location"), InitialNames, function() end, "teleport_point")
-    TeleTab:AddButton(T("tp.button"), T("tp.go"), TeleportToSelected)
+    Actions.TeleportNames = function()
+        local Names, Map = BuildTeleportList()
+        TeleportMap = Map
+        if #Names == 0 then Names = { T("tp.empty") } end
+        return Names
+    end
+    Actions.TeleportToSelected = TeleportToSelected
 
     local Folder = workspace:FindFirstChild("TeleportPoints")
     if Folder then
@@ -3137,17 +3127,20 @@ Module("teleport", function()
 end)
 
 Module("lang", function()
-    local Names = {}
-    for Index, Code in ipairs(LANGS) do Names[Index] = LANG_NAMES[Code] or Code end
-    local LanguageDropdown = LangTab:AddDropdown("Ngôn ngữ / Language / Idioma", Names, function(Choice)
+    Actions.LanguageNames = function()
+        local Names = {}
+        for Index, Code in ipairs(LANGS) do Names[Index] = LANG_NAMES[Code] or Code end
+        return Names
+    end
+    Actions.CurrentLanguage = function() return LANG_NAMES[Lang] or Lang end
+    Actions.ChooseLanguage = function(Choice)
         for _, Code in ipairs(LANGS) do
             if (LANG_NAMES[Code] or Code) == Choice then
                 if Code ~= Lang then ApplyLanguage(Code) end
                 return
             end
         end
-    end)
-    pcall(function() LanguageDropdown:Set(LANG_NAMES[Lang] or Lang) end)
+    end
 end)
 
 local function Instrument(Container)
@@ -3209,46 +3202,27 @@ do
     if Ok then LangConnection = Connection end
 end
 
-do
-    local Before = SnapshotGuis()
-    Window = Library:CreateWindow({
-        HubName = "Monster Hub",
-        AuthorName = "Courier cat",
-        ToggleKey = Enum.KeyCode.RightShift,
-    })
-
-    PlayerTab = Window:CreateTab(T("tab.player"))
-    FarmTab = Window:CreateTab(T("tab.farm"))
-    TeleTab = Window:CreateTab(T("tab.teleport"))
-    MiscTab = Window:CreateTab(T("tab.misc"))
-    LangTab = Window:CreateTab(T("tab.lang"))
-
-    UI.Move = PlayerTab:AddSection(T("player.section.move"), true)
-    UI.Camera = PlayerTab:AddSection(T("player.section.camera"), true)
-    UI.System = PlayerTab:AddSection(T("player.section.system"), true)
-
-    UI.Aura = FarmTab:AddSection(T("combat.aura_section"), true)
-    UI.Rapid = FarmTab:AddSection(T("combat.rapid_section"), true)
-    UI.Pickup = FarmTab:AddSection(T("farm.pickup"), false)
-    UI.Grind = FarmTab:AddSection(T("grind.section"), false)
-    UI.Chest = FarmTab:AddSection(T("chest.section"), false)
-    UI.Auto = FarmTab:AddSection(T("farm.auto"), true)
-
-    UI.Money = MiscTab:AddSection(T("fake.money.section"), true)
-    UI.Tools = MiscTab:AddSection(T("misc.tools"), true)
-    UI.Visual = MiscTab:AddSection(T("visual.section"), true)
-
-    for _, Container in ipairs({ PlayerTab, FarmTab, TeleTab, MiscTab, LangTab }) do Instrument(Container) end
-    for _, Section in pairs(UI) do Instrument(Section) end
-
-    for _, Mod in ipairs(ModuleList) do
-        local Ok, Err = xpcall(Mod.Fn, debug.traceback)
-        if not Ok then
-            warn("[Monster Hub] module " .. Mod.Name .. ": " .. tostring(Err))
-            HubNotify("error", Mod.Name, T("sys.module_error"), 8)
-        end
+for _, Mod in ipairs(ModuleList) do
+    local Ok, Err = xpcall(Mod.Fn, debug.traceback)
+    if not Ok then
+        warn("[Monster Hub] module " .. Mod.Name .. ": " .. tostring(Err))
+        HubNotify("error", Mod.Name, T("sys.module_error"), 8)
     end
+end
 
+-- Giao diện (ui.luau) nhận Hub này để tạo cửa sổ và các nút
+local Hub = {
+    Library = Library, T = T, State = State,
+    Actions = Actions, Choices = Choices, Defaults = Defaults, Controls = Controls,
+    Instrument = Instrument,
+}
+
+function Hub.Prepare()
+    return SnapshotGuis()
+end
+
+function Hub.Finish(NewWindow, Before)
+    Window = NewWindow
     CollectMenuGuis(Before)
     TranslateMenus()
 
@@ -3262,3 +3236,13 @@ do
         Vault.Armed = true
     end)
 end
+
+local BuildUI = Fetch("ui.luau")
+if type(BuildUI) == "function" then
+    local Ok, Err = xpcall(BuildUI, debug.traceback, Hub)
+    if not Ok then warn("[Monster Hub] ui.luau: " .. tostring(Err)) end
+else
+    warn("[Monster Hub] không có giao diện (ui.luau)")
+end
+
+return Hub
