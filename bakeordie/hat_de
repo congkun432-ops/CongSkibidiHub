@@ -55,6 +55,7 @@ end
         Busy = false,
         AuraBackup = nil,
         Tries = setmetatable({}, { __mode = "k" }),
+        LastVisit = setmetatable({}, { __mode = "k" }),
     }
 
     local function GetAcornFolder()
@@ -101,7 +102,7 @@ end
     local function NextAcorn(Folder, RootPosition)
         local Best, BestDistance
         for _, Child in ipairs(Folder:GetChildren()) do
-            if (Acorn.Tries[Child] or 0) < MAX_TRIES then
+            if (Acorn.Tries[Child] or 0) < MAX_TRIES and os.clock() - (Acorn.LastVisit[Child] or -1) >= 0.4 then
                 local Position = GetObjectPosition(Child)
                 if Position then
                     local Distance = (Position - RootPosition).Magnitude
@@ -140,15 +141,8 @@ end
                 FlyToPosition(Hover, function()
                     return not Acorn.Farm or not Child.Parent
                 end)
-                local Until = os.clock() + 1.2
-                while Acorn.Farm and Child.Parent and os.clock() < Until do
-                    local Character, _, Hold = GetCharacter()
-                    if Hold then
-                        Noclip(Character)
-                        HoldAt(Hold, Hover)
-                    end
-                    RunService.Stepped:Wait()
-                end
+                Acorn.LastVisit[Child] = os.clock()
+                RunService.Stepped:Wait()
             end
         end
     end
