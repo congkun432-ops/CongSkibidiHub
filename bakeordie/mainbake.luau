@@ -1920,6 +1920,10 @@ Module("acorn", function()
     LoadExtension("hat_de") -- sự kiện hạt dẻ: xóa file này trên GitHub khi sự kiện hết
 end)
 
+Module("esp", function()
+    LoadExtension("esp.luau") -- ESP bằng Highlight
+end)
+
 Module("skipday", function()
     local HEIGHT = 100000
     local SkipDay = { Enabled = false, Hanging = false, HoverPos = nil, LastPress = 0, Cooldown = 6, Origin = nil }
