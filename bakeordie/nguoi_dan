@@ -1,239 +1,399 @@
 return function(Ctx)
     local State, Actions, HubNotify, OnUnload = Ctx.State, Ctx.Actions, Ctx.HubNotify, Ctx.OnUnload
-    local SetLoop, AutoLock = Ctx.SetLoop, Ctx.AutoLock
-    local GetCharacter, GetObjectPosition, GetMonsterPosition = Ctx.GetCharacter, Ctx.GetObjectPosition, Ctx.GetMonsterPosition
+    local AutoLock = Ctx.AutoLock
+    local GetCharacter, GetMonsterPosition = Ctx.GetCharacter, Ctx.GetMonsterPosition
     local GetPrompts, PressPrompt, GetSafeRemote = Ctx.GetPrompts, Ctx.PressPrompt, Ctx.GetSafeRemote
-    local LocalPlayer = Ctx.LocalPlayer
-    local PromptService = game:GetService("ProximityPromptService")
+    local RunService, HttpService, LocalPlayer = Ctx.RunService, Ctx.HttpService, Ctx.LocalPlayer
 
     local PROMPT_NAME = "RescuedCivilianEscortPrompt"
-    local HOME_POSITION = Vector3.new(-28, 52, 106)
-    local FOLLOW_HEIGHT = 8
-    local HOVER_HEIGHT = 10
-    local CLEAR_RADIUS = 50
-    local CLEAR_TIMEOUT = 120
-    local PROMPT_WAIT = 10
-    local SAFE_INTERVAL = 1
-    local ELEVATOR_STATE_FILE = "rescue_elevator_" .. game.JobId .. ".txt"
-
-    local Rescue = {
-        Enabled = false, Radius = 50, Timeout = 240, Notified = false, Rescued = 0,
-        Done = setmetatable({}, { __mode = "k" }), Retry = setmetatable({}, { __mode = "k" }),
-        Boss = { Seen = false, Killed = false, Assumed = false },
-        Elevator = { Used = false },
+    local CAPTIVE_IDLE_ANIMATION = "rbxassetid://127081006219515"
+    local DOCTOR_TEXT = "Hospital Civilian"
+    local KIND_NAMES = {
+        ["Hospital Civilian"] = "Bác sĩ",
+        ["Bank Civilian"] = "Ngân hàng",
+        ["Church Civilian"] = "Nhà thờ",
+        ["Convenience Store Civilian"] = "Cửa hàng tiện lợi",
+        ["Gas Station Civilian"] = "Trạm xăng",
+        ["Warehouse Civilian"] = "Nhà kho",
     }
 
     local BOSS_NAME = "DoomberryZombie"
-    local BOSS_WAIT_POSITION = Vector3.new(-431, -8, 64)
-    local BOSS_APPEAR_TIMEOUT = 90
-    local BOSS_ASSUME_KILLED = 20
-    local BOSS_FIGHT_TIMEOUT = 600
-    local BOSS_HOVER = 10
+    local BOSS_TRIGGER_POSITION = Vector3.new(-431, -8, 64)
+    local ELEVATOR_TEXT = "Use Elevator"
     local ELEVATOR_PATH = {
         "World", "ScienceLab", "Environment", "BossDoor",
         "CardScanner", "CardScannerBase", "ProximityPrompt",
     }
+    local HOME_POSITION = Vector3.new(-28, 52, 106)
 
-    local KINDS = {
-        ["Hospital Civilian"] = { Name = "Bác sĩ", NeedCode = true, NeedBoss = true },
-        ["Bank Civilian"] = { Name = "Ngân hàng" },
-        ["Church Civilian"] = { Name = "Nhà thờ" },
-        ["Convenience Store Civilian"] = { Name = "Cửa hàng tiện lợi" },
-        ["Gas Station Civilian"] = { Name = "Trạm xăng" },
-        ["Warehouse Civilian"] = { Name = "Nhà kho" },
+    local AURA_DELAY = 0.1
+    local AURA_RANGE = 2000
+    local FLY_SPEED = 260
+    local FLY_TIMEOUT = 60
+    local ARRIVE_DISTANCE = 2
+    local HOVER_OFFSET = 10
+    local BOSS_HOVER = 10
+    local STREAM_SAFE_DISTANCE = 300
+
+    local HOME_RADIUS = 100
+    local CLEAR_RADIUS = 100
+    local CLEAR_TIMEOUT = 120
+    local CLEAR_POLL = 0.25
+    local QUIET_TIME = 1.5
+    local PROMPT_TIMEOUT = 20
+    local PROMPT_MISSING_GRACE = 2
+    local ENABLE_TIMEOUT = 20
+    local CONFIRM_TIMEOUT = 8
+    local PRESS_ATTEMPTS = 3
+    local MAX_ATTEMPTS = 4
+    local MAX_ROUNDS = 4
+    local RETRY_DELAY = 45
+    local LOST_GRACE = 3
+
+    local STARTUP_MIN = 1.5
+    local STARTUP_MAX = 3
+    local SAFE_INTERVAL = 2
+    local LOCK_WAIT = 15
+    local RESPAWN_TIMEOUT = 40
+    local HOME_WAIT_TIMEOUT = 300
+
+    local BOSS_TRIGGER_WAIT = 45
+    local BOSS_TRIGGER_WAIT_SHORT = 20
+    local BOSS_FIGHT_TIMEOUT = 600
+    local ELEVATOR_APPEAR_TIMEOUT = 30
+    local ELEVATOR_READY_TIMEOUT = 20
+    local ELEVATOR_CONFIRM_TIMEOUT = 4
+    local ELEVATOR_SETTLE = 2
+
+    local STATE_FILE = "rescue_state_" .. game.JobId .. ".json"
+
+    local BOSS_TEXT = {
+        Unseen = "chưa xuất hiện",
+        Present = "đang sống",
+        Fighting = "đang chiến đấu",
+        Dead = "đã bị tiêu diệt",
+    }
+    local ELEVATOR_TEXT_STATE = {
+        NotAppeared = "chưa xuất hiện",
+        Appeared = "đã xuất hiện",
+        Gone = "vừa biến mất",
+        Consumed = "đã được tương tác",
     }
 
-    local function CivilianPart(Model)
-        return Model:FindFirstChild("HumanoidRootPart") or Model.PrimaryPart
-            or Model:FindFirstChild("Head") or Model:FindFirstChildWhichIsA("BasePart")
+    local Control = { Enabled = false, Paused = false, Token = nil, HoldsLock = false }
+    local Boss = { State = "Unseen", Model = nil, BoundModel = nil, LastHealth = nil, LastPosition = nil, InferredDead = false, Watching = false, Connections = {} }
+    local Elevator = { State = "NotAppeared", Prompt = nil, Position = nil, PressedByMe = false, Watching = false, Connections = {} }
+    local Records = setmetatable({}, { __mode = "k" })
+    local RescuedUuids = {}
+    local Stats = { Mine = {} }
+    local Aura = { Active = false, Backup = nil, Connection = nil }
+    local Collision = setmetatable({}, { __mode = "k" })
+    local SafeSender = { Token = nil }
+
+    local function Notify(Type, Title, Text, Duration)
+        HubNotify(Type, Title, Text, Duration or 5)
     end
 
-    local function FindPrompt(Model)
-        local Prompt = Model:FindFirstChild(PROMPT_NAME, true)
-        return Prompt and Prompt:IsA("ProximityPrompt") and Prompt or nil
+    local function Disconnect(List)
+        for Index = #List, 1, -1 do
+            local Connection = List[Index]
+            List[Index] = nil
+            pcall(function() Connection:Disconnect() end)
+        end
     end
 
     local function FlatDistance(From, To)
         return Vector3.new(To.X - From.X, 0, To.Z - From.Z).Magnitude
     end
 
-    local function BuildSpot(Model)
-        if not Model:IsA("Model") then return nil end
-        local Prompt = FindPrompt(Model)
-        local Part = Prompt and CivilianPart(Model)
-        if not Part then return nil end
-        local Kind = KINDS[Prompt.ObjectText] or {}
-        local Label = Prompt.ObjectText ~= "" and Prompt.ObjectText or Model.Name
-        return {
-            Name = Kind.Name or Label,
-            Model = Model,
-            Part = Part,
-            Position = Part.Position,
-            NeedCode = Kind.NeedCode,
-            NeedBoss = Kind.NeedBoss,
-        }
+    local function InCutscene()
+        return LocalPlayer:GetAttribute("IsInCutscene") == true
     end
 
-    local function MonstersNear(Position, Radius)
-        local Folder = workspace:FindFirstChild("Monsters")
-        if not Folder then return 0 end
-        local Count = 0
-        for _, Monster in ipairs(Folder:GetChildren()) do
-            local Humanoid = Monster:FindFirstChildOfClass("Humanoid")
-            if not Humanoid or Humanoid.Health > 0 then
-                local MonsterPosition = GetMonsterPosition(Monster)
-                if MonsterPosition and (MonsterPosition - Position).Magnitude <= Radius then
-                    Count += 1
-                end
+    local function SaveState()
+        if typeof(writefile) ~= "function" then return end
+        pcall(function()
+            writefile(STATE_FILE, HttpService:JSONEncode({
+                BossDead = Boss.State == "Dead",
+                ElevatorConsumed = Elevator.State == "Consumed",
+            }))
+        end)
+    end
+
+    local function LoadState()
+        if typeof(isfile) ~= "function" or typeof(readfile) ~= "function" then return end
+        local Ok, Data = pcall(function()
+            if isfile(STATE_FILE) then return HttpService:JSONDecode(readfile(STATE_FILE)) end
+            return nil
+        end)
+        if not (Ok and type(Data) == "table") then return end
+        if Data.BossDead then Boss.State = "Dead" end
+        if Data.ElevatorConsumed then Elevator.State = "Consumed" end
+    end
+
+    local function Noclip(Character)
+        for _, Part in ipairs(Character:GetDescendants()) do
+            if Part:IsA("BasePart") and Part.CanCollide then
+                Collision[Part] = true
+                Part.CanCollide = false
             end
         end
-        return Count
     end
 
-    local function MoveTo(Position, Anchor)
-        local _, _, Root = GetCharacter()
+    local function RestoreCollision()
+        for Part in pairs(Collision) do
+            if Part.Parent then Part.CanCollide = true end
+        end
+        table.clear(Collision)
+    end
+
+    local function HoldStep(Position)
+        local Character, _, Root = GetCharacter()
         if not Root then return false end
-        Root.Anchored = false
-        Root.AssemblyLinearVelocity = Vector3.zero
-        Root.CFrame = CFrame.new(Position)
-        if Anchor then Root.Anchored = true end
+        Noclip(Character)
+        local Velocity = (Position - Root.Position) * 20
+        if Velocity.Magnitude > FLY_SPEED then Velocity = Velocity.Unit * FLY_SPEED end
+        Root.AssemblyLinearVelocity = Velocity
+        Root.AssemblyAngularVelocity = Vector3.zero
         return true
     end
 
-    local function FindClipboard()
-        local World = workspace:FindFirstChild("World")
-        local Hospital = World and World:FindFirstChild("Hospital")
-        return (Hospital and Hospital:FindFirstChild("Clipboard"))
-            or workspace:FindFirstChild("Clipboard")
-            or (World and World:FindFirstChild("Clipboard", true))
-            or workspace:FindFirstChild("Clipboard", true)
-    end
-
-    local function ScanCode(Root)
-        local function Check(Object)
-            local Content
-            if Object:IsA("TextLabel") or Object:IsA("TextButton") or Object:IsA("TextBox") then
-                Content = Object.Text
-            elseif Object:IsA("StringValue") or Object:IsA("IntValue") or Object:IsA("NumberValue") then
-                Content = tostring(Object.Value)
-            end
-            if type(Content) == "string" and string.find(Content, "%d%d%d") then return Content end
-            for _, Value in pairs(Object:GetAttributes()) do
-                Value = tostring(Value)
-                if string.find(Value, "%d%d%d") then return Value end
+    local function Active(Token)
+        if Control.Paused and Control.Enabled and Control.Token == Token then
+            local _, _, Root = GetCharacter()
+            local Anchor = Root and Root.Position
+            while Control.Paused and Control.Enabled and Control.Token == Token do
+                if Anchor then HoldStep(Anchor) end
+                RunService.Stepped:Wait()
             end
         end
-        local Found = Check(Root)
-        if Found then return Found end
-        for _, Object in ipairs(Root:GetDescendants()) do
-            Found = Check(Object)
-            if Found then return Found end
+        return Control.Enabled and Control.Token == Token
+    end
+
+    local function FlyTo(Position, Alive, Timeout)
+        local Start = os.clock()
+        while os.clock() - Start < (Timeout or FLY_TIMEOUT) do
+            if not Alive() then return false end
+            local Character, _, Root = GetCharacter()
+            if not Root then return false end
+            local Delta = Position - Root.Position
+            local Distance = Delta.Magnitude
+            if Distance <= ARRIVE_DISTANCE then
+                Root.AssemblyLinearVelocity = Vector3.zero
+                return true
+            end
+            Noclip(Character)
+            local _, DeltaTime = RunService.Stepped:Wait()
+            Noclip(Character)
+            if Root.Parent then
+                Root.AssemblyLinearVelocity = Delta.Unit * math.min(FLY_SPEED, Distance / math.max(DeltaTime, 1 / 120))
+                Root.AssemblyAngularVelocity = Vector3.zero
+            end
+        end
+        return false
+    end
+
+    local function WaitCharacter(Alive, Timeout)
+        local Start = os.clock()
+        while Alive() and os.clock() - Start < (Timeout or RESPAWN_TIMEOUT) do
+            if GetCharacter() then return true end
+            task.wait(0.5)
+        end
+        return GetCharacter() ~= nil
+    end
+
+    local function HoldFor(Position, Seconds, Alive)
+        local Until = os.clock() + Seconds
+        while os.clock() < Until do
+            if not Alive() then return false end
+            HoldStep(Position)
+            RunService.Stepped:Wait()
+        end
+        return true
+    end
+
+    local function AuraApply()
+        State.KillAura = true
+        State.AuraDelay = AURA_DELAY
+        State.AuraRange = AURA_RANGE
+    end
+
+    local function AuraAcquire()
+        if Aura.Active then return end
+        Aura.Active = true
+        Aura.Backup = { KillAura = State.KillAura, AuraDelay = State.AuraDelay, AuraRange = State.AuraRange }
+        AuraApply()
+        Aura.Connection = RunService.Heartbeat:Connect(function()
+            if State.KillAura ~= true or State.AuraDelay ~= AURA_DELAY or State.AuraRange ~= AURA_RANGE then
+                AuraApply()
+            end
+        end)
+    end
+
+    local function AuraRelease()
+        if not Aura.Active then return end
+        Aura.Active = false
+        if Aura.Connection then
+            Aura.Connection:Disconnect()
+            Aura.Connection = nil
+        end
+        local Backup = Aura.Backup
+        Aura.Backup = nil
+        if Backup then
+            State.KillAura = Backup.KillAura
+            State.AuraDelay = Backup.AuraDelay
+            State.AuraRange = Backup.AuraRange
         end
     end
 
-    local function ReadDoctorCode()
-        local Clipboard = FindClipboard()
-        if not Clipboard then return nil end
-        local Position = GetObjectPosition(Clipboard)
-        if not Position then return nil end
-        MoveTo(Position + Vector3.new(0, 3, 0), false)
-        task.wait(0.4)
-        for _ = 1, 3 do
-            local Prompt = Clipboard:FindFirstChildWhichIsA("ProximityPrompt", true)
-            if Prompt and fireproximityprompt then pcall(fireproximityprompt, Prompt) end
-            local Click = Clipboard:FindFirstChildWhichIsA("ClickDetector", true)
-            if Click and fireclickdetector then pcall(fireclickdetector, Click) end
-            task.wait(0.6)
-            local Code = ScanCode(Clipboard)
-            if Code then return (string.gsub(Code, "%s+", " ")) end
+    local function SendSafe()
+        local Remote = GetSafeRemote()
+        if Remote then
+            pcall(function() Remote:FireServer(buffer.fromstring("G"), {}) end)
+        end
+    end
+
+    local function StartSafe()
+        local Token = {}
+        SafeSender.Token = Token
+        task.spawn(function()
+            for _ = 1, 3 do
+                if SafeSender.Token ~= Token then return end
+                SendSafe()
+                task.wait(0.5)
+            end
+            while SafeSender.Token == Token do
+                task.wait(SAFE_INTERVAL)
+                if SafeSender.Token ~= Token then return end
+                SendSafe()
+            end
+        end)
+    end
+
+    local function PromptPositionOf(Prompt)
+        local Parent = Prompt.Parent
+        if Parent and Parent:IsA("Attachment") then return Parent.WorldPosition end
+        if Parent and Parent:IsA("BasePart") then return Parent.Position end
+        if Parent then
+            local Ok, Position = pcall(function() return Parent:GetPivot().Position end)
+            if Ok then return Position end
         end
         return nil
     end
 
-    local function OpenSafeNow()
-        local SafeRemote = GetSafeRemote()
-        if not SafeRemote then return end
-        pcall(function() SafeRemote:FireServer(buffer.fromstring("G"), {}) end)
-    end
-
-    local function SafeStep()
-        pcall(OpenSafeNow)
-    end
-
-    local function Follow(Target, Home)
-        local Start = os.clock()
-        while Rescue.Enabled and os.clock() - Start < Rescue.Timeout do
-            local _, _, Root = GetCharacter()
-            if not Root then return false end
-            if not (Target.Part and Target.Part.Parent) then return false end
-            local Position = Target.Part.Position
-            if FlatDistance(Position, Home) <= Rescue.Radius then return true end
-            Root.AssemblyLinearVelocity = Vector3.zero
-            Root.CFrame = CFrame.new(Position + Vector3.new(0, FOLLOW_HEIGHT, 0))
-            Root.Anchored = true
-            task.wait(0.1)
-        end
-        return false
-    end
-
-    local function ClearSpot(Spot)
-        local HoverPosition = Spot.Position + Vector3.new(0, HOVER_HEIGHT, 0)
-        local Start, Quiet = os.clock(), nil
-        while Rescue.Enabled and os.clock() - Start < CLEAR_TIMEOUT do
-            local _, _, Root = GetCharacter()
-            if not Root then return false end
-            if not Root.Anchored or (Root.Position - HoverPosition).Magnitude > 3 then
-                MoveTo(HoverPosition, true)
-            end
-            if MonstersNear(Spot.Position, CLEAR_RADIUS) == 0 then
-                Quiet = Quiet or os.clock()
-                if os.clock() - Quiet >= 1.5 then return true end
-            else
-                Quiet = nil
-            end
-            task.wait(0.3)
-        end
-        return false
-    end
-
-    local function HoldAt(Position)
-        local _, _, Root = GetCharacter()
-        if not Root then return false end
-        Root.AssemblyLinearVelocity = Vector3.zero
-        Root.CFrame = CFrame.new(Position)
-        Root.Anchored = true
-        return true
-    end
-
-    local function PromptPosition(Prompt)
-        local Parent = Prompt.Parent
-        if Parent and Parent:IsA("Attachment") then return Parent.WorldPosition end
-        if Parent and Parent:IsA("BasePart") then return Parent.Position end
-        return Parent and GetObjectPosition(Parent) or nil
-    end
-
-    local function FindBoss()
+    local function FindBossModel()
         local Folder = workspace:FindFirstChild("Monsters")
-        local Boss = Folder and Folder:FindFirstChild(BOSS_NAME)
-        return Boss and Boss:IsA("Model") and Boss or nil
+        local Model = Folder and Folder:FindFirstChild(BOSS_NAME)
+        return Model and Model:IsA("Model") and Model or nil
     end
 
-    local function BossAlive(Boss)
-        if not (Boss and Boss.Parent) then return false end
-        local Humanoid = Boss:FindFirstChildOfClass("Humanoid")
-        return not Humanoid or Humanoid.Health > 0
+    local function StopBossWatch()
+        Disconnect(Boss.Connections)
+        Boss.BoundModel = nil
     end
 
-    local function UpdateBossTable()
-        local Record = Rescue.Boss
-        if Record.Killed then return end
-        local Boss = FindBoss()
-        if BossAlive(Boss) then
-            Record.Seen = true
-        elseif Record.Seen or Boss then
-            Record.Killed = true
-            Record.Assumed = false
+    local function MarkBossDead()
+        if Boss.State == "Dead" then return end
+        Boss.State = "Dead"
+        Boss.InferredDead = false
+        StopBossWatch()
+        SaveState()
+    end
+
+    local function RemovalMeansDeath()
+        if not workspace.StreamingEnabled then return true end
+        if Boss.LastHealth ~= nil and Boss.LastHealth <= 0 then return true end
+        local _, _, Root = GetCharacter()
+        if Root and Boss.LastPosition and (Root.Position - Boss.LastPosition).Magnitude <= STREAM_SAFE_DISTANCE then
+            return true
         end
+        return false
+    end
+
+    local BossRefresh
+
+    local function BindBossModel(Model)
+        if Boss.BoundModel == Model then return end
+        Boss.BoundModel = Model
+        local Humanoid = Model:FindFirstChildOfClass("Humanoid")
+        if Humanoid then
+            table.insert(Boss.Connections, Humanoid.HealthChanged:Connect(function() BossRefresh() end))
+            table.insert(Boss.Connections, Humanoid.Died:Connect(function()
+                Boss.LastHealth = 0
+                BossRefresh()
+            end))
+        else
+            table.insert(Boss.Connections, Model.ChildAdded:Connect(function(Child)
+                if Child:IsA("Humanoid") then
+                    Boss.BoundModel = nil
+                    BossRefresh()
+                end
+            end))
+        end
+    end
+
+    BossRefresh = function()
+        if Boss.State == "Dead" then return end
+        local Model = FindBossModel()
+        if Model then
+            Boss.Model = Model
+            BindBossModel(Model)
+            local Humanoid = Model:FindFirstChildOfClass("Humanoid")
+            if Humanoid then
+                Boss.LastHealth = Humanoid.Health
+                if Humanoid.Health <= 0 then
+                    MarkBossDead()
+                    return
+                end
+            end
+            Boss.LastPosition = GetMonsterPosition(Model) or Boss.LastPosition
+            Boss.InferredDead = false
+            if Boss.State == "Unseen" then Boss.State = "Present" end
+        else
+            Boss.Model = nil
+            if (Boss.State == "Present" or Boss.State == "Fighting") and RemovalMeansDeath() then
+                MarkBossDead()
+            end
+        end
+    end
+
+    local function WatchMonstersFolder(Folder)
+        table.insert(Boss.Connections, Folder.ChildAdded:Connect(function(Child)
+            if Child.Name == BOSS_NAME then BossRefresh() end
+        end))
+        table.insert(Boss.Connections, Folder.ChildRemoved:Connect(function(Child)
+            if Child.Name == BOSS_NAME then BossRefresh() end
+        end))
+    end
+
+    local function StartBossWatch()
+        if Boss.State == "Dead" or Boss.Watching then return end
+        Boss.Watching = true
+        local Folder = workspace:FindFirstChild("Monsters")
+        if Folder then
+            WatchMonstersFolder(Folder)
+        else
+            table.insert(Boss.Connections, workspace.ChildAdded:Connect(function(Child)
+                if Child.Name == "Monsters" then
+                    WatchMonstersFolder(Child)
+                    BossRefresh()
+                end
+            end))
+        end
+        BossRefresh()
+    end
+
+    local function BossIsDead()
+        return Boss.State == "Dead" or Boss.InferredDead
+    end
+
+    local function IsElevatorPrompt(Prompt)
+        if Prompt.ObjectText == ELEVATOR_TEXT then return true end
+        local Node = workspace
+        for _, Name in ipairs(ELEVATOR_PATH) do
+            Node = Node and Node:FindFirstChild(Name)
+        end
+        return Node == Prompt
     end
 
     local function FindElevatorPrompt()
@@ -243,220 +403,165 @@ return function(Ctx)
         end
         if Node and Node:IsA("ProximityPrompt") then return Node end
         for Prompt in pairs(GetPrompts()) do
-            if Prompt.ObjectText == "Use Elevator" then return Prompt end
+            if Prompt.ObjectText == ELEVATOR_TEXT and Prompt:IsDescendantOf(workspace) then return Prompt end
         end
         return nil
     end
 
-    local function IsElevatorPrompt(Prompt)
-        return Prompt.ObjectText == "Use Elevator" or Prompt == FindElevatorPrompt()
+    local function MarkElevatorConsumed()
+        if Elevator.State == "Consumed" then return end
+        Elevator.State = "Consumed"
+        Elevator.Prompt = nil
+        Disconnect(Elevator.Connections)
+        SaveState()
     end
 
-    local function LoadElevatorUsed()
-        if typeof(isfile) ~= "function" or typeof(readfile) ~= "function" then return false end
-        local Ok, Used = pcall(function()
-            return isfile(ELEVATOR_STATE_FILE) and readfile(ELEVATOR_STATE_FILE) == "1"
-        end)
-        return Ok and Used == true
+    local function OnElevatorRemoved(Prompt)
+        if Elevator.Prompt ~= Prompt or Elevator.State ~= "Appeared" then return end
+        Elevator.Prompt = nil
+        Elevator.State = "Gone"
+        if not workspace.StreamingEnabled then MarkElevatorConsumed() end
     end
 
-    local function MarkElevatorUsed()
-        Rescue.Elevator.Used = true
-        if typeof(writefile) == "function" then
-            pcall(writefile, ELEVATOR_STATE_FILE, "1")
-        end
+    local function BindElevator(Prompt)
+        if Elevator.State == "Consumed" or Elevator.Prompt == Prompt then return end
+        Elevator.Prompt = Prompt
+        Elevator.Position = PromptPositionOf(Prompt) or Elevator.Position
+        Elevator.State = "Appeared"
+        table.insert(Elevator.Connections, Prompt.AncestryChanged:Connect(function()
+            if not Prompt:IsDescendantOf(workspace) then OnElevatorRemoved(Prompt) end
+        end))
     end
 
-    local function InCutscene()
-        return LocalPlayer:GetAttribute("IsInCutscene") == true
-    end
-
-    local function RefreshWorldState()
-        UpdateBossTable()
-        local Record = Rescue.Boss
-        if Rescue.Elevator.Used and not Record.Killed then
-            Record.Killed = true
-            Record.Assumed = false
-        end
-        if Record.Killed then return end
-        if BossAlive(FindBoss()) then
-            Record.Seen = true
-            return
-        end
+    local function ElevatorRefresh()
+        if Elevator.State == "Consumed" then return end
         local Prompt = FindElevatorPrompt()
-        if Prompt and Prompt.Enabled and not InCutscene() then
-            Record.Killed = true
-            Record.Assumed = true
-        end
+        if Prompt then BindElevator(Prompt) end
     end
 
-    local function HoverAboveBoss(Boss)
-        local Ok, Box, Size = pcall(function() return Boss:GetBoundingBox() end)
-        if Ok and Box and Size then
-            return Box.Position + Vector3.new(0, Size.Y / 2 + BOSS_HOVER, 0), Size.Y
+    local function StartElevatorWatch()
+        if Elevator.State == "Consumed" or Elevator.Watching then return end
+        Elevator.Watching = true
+        table.insert(Elevator.Connections, workspace.DescendantAdded:Connect(function(Object)
+            if Object:IsA("ProximityPrompt") and IsElevatorPrompt(Object) then BindElevator(Object) end
+        end))
+        ElevatorRefresh()
+    end
+
+    local function ElevatorReady()
+        local Prompt = Elevator.Prompt
+        return Elevator.State == "Appeared" and Prompt ~= nil and Prompt.Parent ~= nil and Prompt.Enabled
+    end
+
+    local function VerifyElevatorGone(Alive)
+        if Elevator.State == "Consumed" then return true end
+        if Elevator.State ~= "Gone" then return false end
+        if Elevator.Position then
+            FlyTo(Elevator.Position + Vector3.new(0, 3, 0), Alive, FLY_TIMEOUT)
+            local Until = os.clock() + 3
+            while Alive() and os.clock() < Until do
+                ElevatorRefresh()
+                if Elevator.State == "Appeared" then return false end
+                HoldStep(Elevator.Position + Vector3.new(0, 3, 0))
+                RunService.Stepped:Wait()
+            end
         end
-        local Position = GetMonsterPosition(Boss)
-        if Position then return Position + Vector3.new(0, BOSS_HOVER + 5, 0), 10 end
+        if Elevator.State == "Gone" then
+            MarkElevatorConsumed()
+            return true
+        end
+        return Elevator.State == "Consumed"
+    end
+
+    local function ZombieCount(Position, Radius)
+        local Folder = workspace:FindFirstChild("Monsters")
+        if not Folder then return 0 end
+        local Count = 0
+        for _, Monster in ipairs(Folder:GetChildren()) do
+            if Monster.Name ~= BOSS_NAME then
+                local Humanoid = Monster:FindFirstChildOfClass("Humanoid")
+                if Humanoid and Humanoid.Health > 0 then
+                    local MonsterPosition = GetMonsterPosition(Monster)
+                    if MonsterPosition and (MonsterPosition - Position).Magnitude <= Radius then
+                        Count += 1
+                    end
+                end
+            end
+        end
+        return Count
+    end
+
+    local function CivilianPart(Model)
+        return Model:FindFirstChild("HumanoidRootPart") or Model.PrimaryPart
+            or Model:FindFirstChild("Head") or Model:FindFirstChildWhichIsA("BasePart")
+    end
+
+    local function FindPrompt(Model)
+        local Prompt = Model:FindFirstChild(PROMPT_NAME, true)
+        if Prompt and Prompt:IsA("ProximityPrompt") then return Prompt end
         return nil
     end
 
-    local function DefeatBoss()
-        UpdateBossTable()
-        if Rescue.Boss.Killed then return true end
-
-        local Start, SawCutscene, Boss = os.clock(), false, nil
-        while Rescue.Enabled and os.clock() - Start < BOSS_APPEAR_TIMEOUT do
-            local _, _, Root = GetCharacter()
-            if not Root then return false end
-            if not Root.Anchored or (Root.Position - BOSS_WAIT_POSITION).Magnitude > 3 then
-                HoldAt(BOSS_WAIT_POSITION)
-            end
-            if InCutscene() then SawCutscene = true end
-            Boss = FindBoss()
-            if BossAlive(Boss) then break end
-            UpdateBossTable()
-            if Rescue.Boss.Killed then return true end
-            if not SawCutscene and os.clock() - Start >= BOSS_ASSUME_KILLED then
-                local Prompt = FindElevatorPrompt()
-                if Prompt and Prompt.Enabled then
-                    Rescue.Boss.Killed = true
-                    Rescue.Boss.Assumed = true
-                    return true
-                end
-            end
-            task.wait(0.3)
+    local function PlaysCaptiveIdle(Model)
+        local Humanoid = Model:FindFirstChildOfClass("Humanoid")
+        local Animator = Humanoid and Humanoid:FindFirstChildOfClass("Animator")
+        if not Animator then return false end
+        for _, Track in ipairs(Animator:GetPlayingAnimationTracks()) do
+            local Animation = Track.Animation
+            if Animation and Animation.AnimationId == CAPTIVE_IDLE_ANIMATION then return true end
         end
-        if not BossAlive(Boss) then return false end
-        Rescue.Boss.Seen = true
-
-        local FightStart = os.clock()
-        while Rescue.Enabled and BossAlive(Boss) and os.clock() - FightStart < BOSS_FIGHT_TIMEOUT do
-            local Hover, Height = HoverAboveBoss(Boss)
-            if Hover then
-                State.AuraRange = math.max(State.AuraRange, Height / 2 + BOSS_HOVER + 25)
-                if not HoldAt(Hover) then return false end
-            end
-            task.wait(0.1)
-        end
-        if not Rescue.Enabled or BossAlive(Boss) then return false end
-        Rescue.Boss.Killed = true
-        Rescue.Boss.Assumed = false
-
-        local CutStart = os.clock()
-        while Rescue.Enabled and not InCutscene() and os.clock() - CutStart < 5 do task.wait(0.1) end
-        local CutBegin = os.clock()
-        while Rescue.Enabled and InCutscene() and os.clock() - CutBegin < 90 do task.wait(0.2) end
-        return true
+        return false
     end
 
-    local function UseElevator()
-        local Prompt
-        for _ = 1, 6 do
-            Prompt = FindElevatorPrompt()
-            if Prompt or not Rescue.Enabled then break end
-            task.wait(1)
-        end
-        local Position = Prompt and PromptPosition(Prompt)
-        if not Position then
-            HubNotify("error", "Bác sĩ", "Không tìm thấy nút thang máy", 5)
-            return false
-        end
-        MoveTo(Position + Vector3.new(0, 3, 0), false)
-        task.wait(0.5)
-        local Start = os.clock()
-        while Rescue.Enabled and Prompt.Parent and not Prompt.Enabled and os.clock() - Start < 10 do
-            task.wait(0.5)
-        end
-        if not (Rescue.Enabled and Prompt.Parent and Prompt.Enabled) then return false end
-        PressPrompt(Prompt)
-        MarkElevatorUsed()
-        task.wait(2)
-        return true
+    local function IsCaptive(Model)
+        return FindPrompt(Model) ~= nil or PlaysCaptiveIdle(Model)
     end
 
-    local function RescueSpot(Spot, Home)
-        local Model = Spot.Model
-        local function Fail()
-            Rescue.Retry[Model] = os.clock() + 60
-            return false
+    local function GetRecord(Model)
+        local Record = Records[Model]
+        if not Record then
+            Record = {
+                State = "Undetected", Seen = false, Attempts = 0, RetryAt = 0,
+                Name = nil, Kind = nil, LostSince = nil, Uuid = Model:GetAttribute("NpcUuid"),
+            }
+            Records[Model] = Record
         end
-
-        if Spot.NeedCode then
-            local Code = ReadDoctorCode()
-            if not Code then
-                HubNotify("error", Spot.Name, "Chưa lấy được mã code", 5)
-                return Fail()
-            end
-            HubNotify("success", Spot.Name, "Mã: " .. Code, 10)
-        end
-
-        if Spot.NeedBoss and not Rescue.Elevator.Used then
-            if not DefeatBoss() then
-                HubNotify("error", Spot.Name, "Chưa hạ được boss", 5)
-                return Fail()
-            end
-            if not UseElevator() then
-                if Rescue.Boss.Assumed then
-                    Rescue.Boss.Killed = false
-                    Rescue.Boss.Assumed = false
-                end
-                return Fail()
-            end
-        end
-
-        if not (Model.Parent and CivilianPart(Model)) then return Fail() end
-        Spot.Position = CivilianPart(Model).Position
-
-        if not ClearSpot(Spot) then return Fail() end
-
-        local _, _, Root = GetCharacter()
-        if Root then Root.Anchored = false end
-
-        local Part = Model.Parent and CivilianPart(Model)
-        if not Part then return Fail() end
-        if FlatDistance(Part.Position, Home) <= Rescue.Radius then
-            Rescue.Done[Model] = true
-            return true
-        end
-
-        MoveTo(Part.Position + Vector3.new(0, 3, 0), false)
-        task.wait(0.4)
-
-        local Start = os.clock()
-        local Prompt = FindPrompt(Model)
-        while Rescue.Enabled and os.clock() - Start < PROMPT_WAIT and not (Prompt and Prompt.Enabled) do
-            task.wait(0.5)
-            Prompt = FindPrompt(Model)
-        end
-        if not (Rescue.Enabled and Prompt and Prompt.Enabled) then return Fail() end
-
-        PressPrompt(Prompt)
-        task.wait(0.4)
-        local Success = Follow({ Model = Model, Part = Part }, Home)
-        if Success then
-            Rescue.Done[Model] = true
-            Rescue.Rescued += 1
-            return true
-        end
-        return Fail()
+        return Record
     end
 
-    local function NextSpot(RootPosition)
+    local function MarkRescued(Record)
+        Record.State = "Rescued"
+        if Record.Uuid then RescuedUuids[Record.Uuid] = true end
+    end
+
+    local function NextTarget(From)
         local Folder = workspace:FindFirstChild("Civilians")
         if not Folder then return nil, 0 end
         local Best, BestDistance, Waiting = nil, nil, 0
         for _, Model in ipairs(Folder:GetChildren()) do
-            if not Rescue.Done[Model] then
-                local Spot = BuildSpot(Model)
-                if Spot then
-                    if FlatDistance(Spot.Position, HOME_POSITION) <= Rescue.Radius then
-                        Rescue.Done[Model] = true
-                    elseif os.clock() < (Rescue.Retry[Model] or 0) then
-                        Waiting += 1
-                    else
-                        local Distance = (Spot.Position - RootPosition).Magnitude
-                        if not BestDistance or Distance < BestDistance then
-                            Best, BestDistance = Spot, Distance
+            if Model:IsA("Model") then
+                local Record = GetRecord(Model)
+                local Finished = Record.State == "Rescued" or Record.State == "Failed" or Record.State == "Lost"
+                if not Finished and not (Record.Uuid and RescuedUuids[Record.Uuid]) then
+                    local Part = CivilianPart(Model)
+                    if Part then
+                        if IsCaptive(Model) then
+                            Record.Seen = true
+                            Record.LostSince = nil
+                            if Record.State == "Undetected" then Record.State = "Detected" end
+                            if os.clock() < Record.RetryAt then
+                                Waiting += 1
+                            else
+                                local Distance = (Part.Position - From).Magnitude
+                                if not BestDistance or Distance < BestDistance then
+                                    Best, BestDistance = Model, Distance
+                                end
+                            end
+                        elseif Record.Seen then
+                            Record.LostSince = Record.LostSince or os.clock()
+                            if os.clock() - Record.LostSince >= LOST_GRACE then
+                                MarkRescued(Record)
+                            end
                         end
                     end
                 end
@@ -465,98 +570,585 @@ return function(Ctx)
         return Best, Waiting
     end
 
-    local function StepInner()
-        pcall(UpdateBossTable)
-        if AutoLock.Busy then return end
-        local _, _, Root = GetCharacter()
-        if not Root then return end
-        local Spot, Waiting = NextSpot(Root.Position)
-        if not Spot then
-            if Waiting == 0 and Rescue.Rescued > 0 and not Rescue.Notified then
-                Rescue.Notified = true
-                HubNotify("success", "Người dân", "Đã cứu xong tất cả", 6)
+    local function ClearArea(Model, Alive)
+        local Deadline = os.clock() + CLEAR_TIMEOUT
+        local Quiet, NextCheck = nil, 0
+        while Alive() and os.clock() < Deadline do
+            local Part = Model.Parent and CivilianPart(Model)
+            if not Part then return false, "gone" end
+            local Anchor = Part.Position
+            if not HoldStep(Anchor + Vector3.new(0, HOVER_OFFSET, 0)) then
+                if not WaitCharacter(Alive) then return false, "dead" end
             end
+            if os.clock() >= NextCheck then
+                NextCheck = os.clock() + CLEAR_POLL
+                if ZombieCount(Anchor, CLEAR_RADIUS) == 0 then
+                    Quiet = Quiet or os.clock()
+                    if os.clock() - Quiet >= QUIET_TIME then return true end
+                else
+                    Quiet = nil
+                end
+            end
+            RunService.Stepped:Wait()
+        end
+        return false, "timeout"
+    end
+
+    local function AwaitPrompt(Model, Alive)
+        local Deadline = os.clock() + PROMPT_TIMEOUT
+        local NextCheck = 0
+        while Alive() and os.clock() < Deadline do
+            local Part = Model.Parent and CivilianPart(Model)
+            if not Part then return nil, "gone" end
+            local Prompt = FindPrompt(Model)
+            if Prompt then return Prompt end
+            HoldStep(Part.Position + Vector3.new(0, HOVER_OFFSET, 0))
+            if os.clock() >= NextCheck then
+                NextCheck = os.clock() + CLEAR_POLL
+                if ZombieCount(Part.Position, CLEAR_RADIUS) > 0 then return nil, "zombies" end
+            end
+            RunService.Stepped:Wait()
+        end
+        return nil, "timeout"
+    end
+
+    local function AwaitEnabled(Model, Alive, Timeout)
+        local Deadline = os.clock() + Timeout
+        local MissingSince
+        while Alive() and os.clock() < Deadline do
+            local Part = Model.Parent and CivilianPart(Model)
+            if not Part then return nil, "gone" end
+            local Prompt = FindPrompt(Model)
+            if Prompt and Prompt.Enabled then return Prompt end
+            if Prompt then
+                MissingSince = nil
+            else
+                MissingSince = MissingSince or os.clock()
+                if os.clock() - MissingSince >= PROMPT_MISSING_GRACE and not IsCaptive(Model) then
+                    return nil, "vanished"
+                end
+            end
+            HoldStep(Part.Position + Vector3.new(0, HOVER_OFFSET, 0))
+            RunService.Stepped:Wait()
+        end
+        return nil, "timeout"
+    end
+
+    local function ConfirmRescue(Model, StartPosition, Alive)
+        local Deadline = os.clock() + CONFIRM_TIMEOUT
+        while Alive() and os.clock() < Deadline do
+            local Part = Model.Parent and CivilianPart(Model)
+            if not Part then return "gone" end
+            local Prompt = FindPrompt(Model)
+            local ButtonGone = Prompt == nil or not Prompt.Enabled
+            local Moved = (not Part.Anchored) or (Part.Position - StartPosition).Magnitude > 2
+            if ButtonGone and (Moved or not PlaysCaptiveIdle(Model)) then return "rescued" end
+            HoldStep(Part.Position + Vector3.new(0, 3, 0))
+            RunService.Stepped:Wait()
+        end
+        return "unconfirmed"
+    end
+
+    local function PressAndConfirm(Model, Alive)
+        for _ = 1, PRESS_ATTEMPTS do
+            if not Alive() then return "stopped" end
+            local Prompt, Why = AwaitEnabled(Model, Alive, ENABLE_TIMEOUT)
+            if not Prompt then
+                if Why == "gone" then return "gone" end
+                if Why == "vanished" then return "other" end
+                return "timeout"
+            end
+            local Part = CivilianPart(Model)
+            if not Part then return "gone" end
+            if not FlyTo(Part.Position + Vector3.new(0, 3, 0), Alive, 30) then
+                if not Alive() then return "stopped" end
+            else
+                local StartPosition = Part.Position
+                PressPrompt(Prompt)
+                local Outcome = ConfirmRescue(Model, StartPosition, Alive)
+                if Outcome == "rescued" or Outcome == "gone" then return Outcome end
+            end
+        end
+        return "unconfirmed"
+    end
+
+    local function BossHoverPosition(Model)
+        local Ok, Box, Size = pcall(function() return Model:GetBoundingBox() end)
+        if Ok and Box and Size then
+            return Box.Position + Vector3.new(0, Size.Y / 2 + BOSS_HOVER, 0)
+        end
+        local Position = GetMonsterPosition(Model)
+        if Position then return Position + Vector3.new(0, BOSS_HOVER + 5, 0) end
+        return nil
+    end
+
+    local function WaitCutsceneEnd(Alive)
+        local Start = os.clock()
+        while Alive() and not InCutscene() and os.clock() - Start < 5 do task.wait(0.1) end
+        local Begin = os.clock()
+        while Alive() and InCutscene() and os.clock() - Begin < 90 do task.wait(0.2) end
+    end
+
+    local function FightBoss(Alive)
+        BossRefresh()
+        if Boss.State == "Dead" then return true end
+
+        local SawCutscene = false
+        if not FindBossModel() then
+            if Boss.State ~= "Unseen" and Boss.LastPosition then
+                FlyTo(Boss.LastPosition + Vector3.new(0, BOSS_HOVER + 5, 0), Alive, FLY_TIMEOUT)
+                BossRefresh()
+                if Boss.State == "Dead" then return true end
+            end
+        end
+        if not FindBossModel() then
+            local Wait = ElevatorReady() and BOSS_TRIGGER_WAIT_SHORT or BOSS_TRIGGER_WAIT
+            if not FlyTo(BOSS_TRIGGER_POSITION, Alive, FLY_TIMEOUT) then return false end
+            local Deadline = os.clock() + Wait
+            while Alive() and os.clock() < Deadline do
+                HoldStep(BOSS_TRIGGER_POSITION)
+                if InCutscene() then SawCutscene = true end
+                BossRefresh()
+                if Boss.State == "Dead" then return true end
+                if FindBossModel() then break end
+                RunService.Stepped:Wait()
+            end
+            if not Alive() then return false end
+        end
+
+        BossRefresh()
+        if Boss.State == "Dead" then return true end
+        if not FindBossModel() then
+            if not SawCutscene and ElevatorReady() then
+                Boss.InferredDead = true
+                Notify("warning", "Boss", "Boss không xuất hiện, nút thang máy đã mở: suy ra boss đã chết từ trước", 6)
+                return true
+            end
+            Notify("error", "Boss", "Boss không xuất hiện sau khi chờ tại tọa độ kích hoạt", 5)
+            return false
+        end
+
+        if Boss.State == "Present" then Boss.State = "Fighting" end
+        local FightStart = os.clock()
+        while Alive() and os.clock() - FightStart < BOSS_FIGHT_TIMEOUT do
+            BossRefresh()
+            if Boss.State == "Dead" then break end
+            local Model = FindBossModel()
+            local Hover = Model and BossHoverPosition(Model)
+            if not Hover and Boss.LastPosition then
+                Hover = Boss.LastPosition + Vector3.new(0, BOSS_HOVER + 5, 0)
+            end
+            if Hover and not HoldStep(Hover) then
+                if not WaitCharacter(Alive) then break end
+            end
+            RunService.Stepped:Wait()
+        end
+        if Boss.State ~= "Dead" then
+            if Boss.State == "Fighting" then Boss.State = "Present" end
+            return false
+        end
+        WaitCutsceneEnd(Alive)
+        return Alive()
+    end
+
+    local function UseElevator(Alive)
+        ElevatorRefresh()
+        if Elevator.State == "Consumed" then return "consumed" end
+        if Elevator.State == "Gone" and VerifyElevatorGone(Alive) then return "consumed" end
+
+        local Deadline = os.clock() + ELEVATOR_APPEAR_TIMEOUT
+        local _, _, StartRoot = GetCharacter()
+        local WaitPosition = StartRoot and StartRoot.Position
+        while Alive() and Elevator.State ~= "Appeared" and os.clock() < Deadline do
+            ElevatorRefresh()
+            if Elevator.State == "Consumed" then return "consumed" end
+            if Elevator.State == "Gone" and VerifyElevatorGone(Alive) then return "consumed" end
+            if WaitPosition then HoldStep(WaitPosition) end
+            RunService.Stepped:Wait()
+        end
+        if not Alive() then return "failed" end
+        if Elevator.State ~= "Appeared" or not Elevator.Position then return "missing" end
+
+        local Position = Elevator.Position + Vector3.new(0, 3, 0)
+        if not FlyTo(Position, Alive, FLY_TIMEOUT) then return "failed" end
+
+        for _ = 1, PRESS_ATTEMPTS do
+            local ReadyUntil = os.clock() + ELEVATOR_READY_TIMEOUT
+            while Alive() and os.clock() < ReadyUntil and not ElevatorReady() do
+                ElevatorRefresh()
+                if Elevator.State == "Consumed" then return "consumed" end
+                if Elevator.State == "Gone" and VerifyElevatorGone(Alive) then return "consumed" end
+                HoldStep(Position)
+                RunService.Stepped:Wait()
+            end
+            if not Alive() then return "failed" end
+            local Prompt = Elevator.Prompt
+            if not (Prompt and ElevatorReady()) then return "failed" end
+
+            PressPrompt(Prompt)
+            local ConfirmUntil = os.clock() + ELEVATOR_CONFIRM_TIMEOUT
+            while Alive() and os.clock() < ConfirmUntil do
+                if not Prompt:IsDescendantOf(workspace) or not Prompt.Enabled then
+                    Elevator.PressedByMe = true
+                    MarkElevatorConsumed()
+                    HoldFor(Position, ELEVATOR_SETTLE, Alive)
+                    return "used"
+                end
+                HoldStep(Position)
+                RunService.Stepped:Wait()
+            end
+        end
+        return "failed"
+    end
+
+    local function OpenDoctorGate(Alive)
+        BossRefresh()
+        ElevatorRefresh()
+        if Elevator.State == "Consumed" then return true, "consumed" end
+        if not BossIsDead() then
+            if not FightBoss(Alive) then return false, "boss" end
+        end
+        local Status = UseElevator(Alive)
+        if Status == "failed" then return false, "elevator" end
+        if Status == "missing" then
+            Notify("warning", "Thang máy", "Không thấy nút thang máy, thử cứu thẳng bác sĩ", 5)
+        end
+        return true, Status
+    end
+
+    local function HandleCivilian(Model, Alive)
+        local Record = GetRecord(Model)
+        Record.State = "Processing"
+
+        local function Fail(Reason, NoCount)
+            if not NoCount then Record.Attempts += 1 end
+            if Record.Attempts >= MAX_ATTEMPTS then
+                Record.State = "Failed"
+            else
+                Record.State = "Detected"
+                Record.RetryAt = os.clock() + (NoCount and 0 or RETRY_DELAY)
+            end
+            if Alive() then Notify("error", Record.Name or "Dân làng", Reason, 5) end
+            return false
+        end
+
+        local function Lost()
+            Record.State = "Lost"
+            return false
+        end
+
+        local function Stopped()
+            Record.State = "Detected"
+            return false
+        end
+
+        local Part = CivilianPart(Model)
+        if not Part then return Lost() end
+        if not FlyTo(Part.Position + Vector3.new(0, HOVER_OFFSET, 0), Alive, FLY_TIMEOUT) then
+            if not Alive() then return Stopped() end
+            return Fail("Không bay tới được khu vực", GetCharacter() == nil)
+        end
+
+        local Prompt
+        for _ = 1, MAX_ROUNDS do
+            local Cleared, Why = ClearArea(Model, Alive)
+            if not Cleared then
+                if Why == "gone" then return Lost() end
+                if not Alive() then return Stopped() end
+                if Why == "dead" then return Fail("Nhân vật đã chết", true) end
+                return Fail("Zombie chưa dọn hết")
+            end
+            local Found, WhyPrompt = AwaitPrompt(Model, Alive)
+            if Found then
+                Prompt = Found
+                break
+            end
+            if WhyPrompt == "gone" then return Lost() end
+            if not Alive() then return Stopped() end
+            if WhyPrompt ~= "zombies" then return Fail("Nút cứu chưa xuất hiện") end
+        end
+        if not Prompt then return Fail("Zombie liên tục xuất hiện") end
+
+        local Text = Prompt.ObjectText
+        Record.Name = KIND_NAMES[Text] or (Text ~= "" and Text or "Dân làng")
+        Record.Kind = Text == DOCTOR_TEXT and "Doctor" or "Other"
+        Record.State = "ButtonAppeared"
+
+        if Record.Kind == "Doctor" then
+            BossRefresh()
+            ElevatorRefresh()
+            if not Prompt.Enabled then
+                local Passed, Detail = OpenDoctorGate(Alive)
+                if not Alive() then return Stopped() end
+                if not Passed then
+                    return Fail(Detail == "boss" and "Chưa hạ được boss" or "Chưa bấm được thang máy", not GetCharacter())
+                end
+                local Back = Model.Parent and CivilianPart(Model)
+                if not Back then return Lost() end
+                if not FlyTo(Back.Position + Vector3.new(0, HOVER_OFFSET, 0), Alive, FLY_TIMEOUT) then
+                    if not Alive() then return Stopped() end
+                    return Fail("Không bay lại được chỗ bác sĩ", GetCharacter() == nil)
+                end
+                local Cleared, Why = ClearArea(Model, Alive)
+                if not Cleared then
+                    if Why == "gone" then return Lost() end
+                    if not Alive() then return Stopped() end
+                    return Fail("Zombie chưa dọn hết", Why == "dead")
+                end
+            end
+        end
+
+        Record.State = "Rescuing"
+        local Result = PressAndConfirm(Model, Alive)
+        if Result == "rescued" then
+            MarkRescued(Record)
+            table.insert(Stats.Mine, { Model = Model, Record = Record })
+            Notify("success", Record.Name, "Đã cứu thành công", 4)
+            return true
+        end
+        if Result == "other" then
+            MarkRescued(Record)
+            Notify("warning", Record.Name, "Dân làng này đã được cứu bởi người khác", 4)
+            return true
+        end
+        if Result == "gone" then return Lost() end
+        if Result == "stopped" or not Alive() then return Stopped() end
+        return Fail(Result == "timeout" and "Nút cứu không sáng lên" or "Chưa xác nhận được đã cứu")
+    end
+
+    local function WaitAtHome(Alive)
+        local Hover = HOME_POSITION + Vector3.new(0, HOVER_OFFSET, 0)
+        if not FlyTo(Hover, Alive, FLY_TIMEOUT) then return false end
+        local Deadline = os.clock() + HOME_WAIT_TIMEOUT
+        local NextCheck = 0
+        while Alive() and os.clock() < Deadline do
+            if not HoldStep(Hover) then
+                if not WaitCharacter(Alive) then return false end
+            end
+            if os.clock() >= NextCheck then
+                NextCheck = os.clock() + 0.5
+                local Pending = 0
+                for _, Entry in ipairs(Stats.Mine) do
+                    if Entry.Model.Parent then
+                        local Part = CivilianPart(Entry.Model)
+                        if Part and FlatDistance(Part.Position, HOME_POSITION) > HOME_RADIUS then
+                            Pending += 1
+                        end
+                    else
+                        Entry.Record.State = "Lost"
+                    end
+                end
+                if Pending == 0 then return true end
+            end
+            RunService.Stepped:Wait()
+        end
+        return false
+    end
+
+    local function Summarize()
+        local Folder = workspace:FindFirstChild("Civilians")
+        local Captive, Zombie = 0, 0
+        if Folder then
+            for _, Model in ipairs(Folder:GetChildren()) do
+                if Model:IsA("Model") then
+                    local Record = GetRecord(Model)
+                    local Part = CivilianPart(Model)
+                    local Finished = Record.State == "Rescued" or (Record.Uuid and RescuedUuids[Record.Uuid])
+                    if Part and not Finished and IsCaptive(Model) then
+                        Captive += 1
+                        if ZombieCount(Part.Position, CLEAR_RADIUS) > 0 then Zombie += 1 end
+                    end
+                end
+            end
+        end
+        Notify("info", "Auto Rescue", string.format(
+            "Cần cứu: %d (khu còn zombie: %d) | Boss: %s | Thang máy: %s",
+            Captive, Zombie, BOSS_TEXT[Boss.State] or Boss.State, ELEVATOR_TEXT_STATE[Elevator.State] or Elevator.State
+        ), 7)
+    end
+
+    local function Cleanup()
+        Control.Enabled = false
+        Control.Paused = false
+        Control.Token = nil
+        SafeSender.Token = nil
+        AuraRelease()
+        RestoreCollision()
+        if Control.HoldsLock then
+            Control.HoldsLock = false
+            AutoLock.Busy = false
+        end
+        local _, _, Root = GetCharacter()
+        if Root then
+            Root.AssemblyLinearVelocity = Vector3.zero
+            Root.AssemblyAngularVelocity = Vector3.zero
+            Root.Anchored = false
+        end
+        for _, Record in pairs(Records) do
+            if Record.State == "Processing" or Record.State == "ButtonAppeared" or Record.State == "Rescuing" then
+                Record.State = "Detected"
+            end
+        end
+        if Boss.State == "Fighting" then Boss.State = "Present" end
+        table.clear(Stats.Mine)
+    end
+
+    local function RunProcess(Token)
+        local function Alive() return Active(Token) end
+
+        Notify("info", "Auto Rescue", "Đang kiểm tra", 3)
+        local Until = os.clock() + Random.new():NextNumber(STARTUP_MIN, STARTUP_MAX)
+        while os.clock() < Until do
+            if not Alive() then return end
+            task.wait(0.1)
+        end
+
+        local LockUntil = os.clock() + LOCK_WAIT
+        while AutoLock.Busy and os.clock() < LockUntil do
+            if not Alive() then return end
+            task.wait(0.2)
+        end
+        if AutoLock.Busy then
+            Notify("error", "Auto Rescue", "Một chức năng tự động khác đang chạy, hãy tắt nó rồi bật lại", 6)
+            return
+        end
+        AutoLock.Busy = true
+        Control.HoldsLock = true
+
+        for _, Record in pairs(Records) do
+            if Record.State == "Failed" or Record.State == "Lost" then
+                Record.State = "Detected"
+                Record.Attempts = 0
+                Record.RetryAt = 0
+            end
+        end
+        table.clear(Stats.Mine)
+
+        StartBossWatch()
+        StartElevatorWatch()
+        BossRefresh()
+        ElevatorRefresh()
+        Summarize()
+
+        StartSafe()
+        AuraAcquire()
+
+        local Aborted = false
+        while Alive() do
+            if not WaitCharacter(Alive) then
+                Aborted = true
+                break
+            end
+            local _, _, Root = GetCharacter()
+            if Root then
+                local Model, Waiting = NextTarget(Root.Position)
+                if Model then
+                    HandleCivilian(Model, Alive)
+                elseif Waiting > 0 then
+                    HoldFor(Root.Position, 1, Alive)
+                else
+                    break
+                end
+            end
+        end
+        if not Alive() then return end
+        if Aborted then
+            Notify("error", "Auto Rescue", "Nhân vật không hồi sinh, đã dừng", 6)
             return
         end
 
-        AutoLock.Busy = true
-        local WasAura, OldRange = State.KillAura, State.AuraRange
-        State.KillAura = true
-        State.AuraRange = math.max(State.AuraRange, HOVER_HEIGHT + CLEAR_RADIUS + 5)
+        local Arrived = WaitAtHome(Alive)
+        if not Alive() then return end
 
-        local Success = RescueSpot(Spot, HOME_POSITION)
-
-        State.KillAura, State.AuraRange = WasAura, OldRange
-        AutoLock.Busy = false
-        local _, _, NewRoot = GetCharacter()
-        if NewRoot then
-            NewRoot.Anchored = false
-            NewRoot.AssemblyLinearVelocity = Vector3.zero
+        local Failed = 0
+        local Folder = workspace:FindFirstChild("Civilians")
+        if Folder then
+            for _, Model in ipairs(Folder:GetChildren()) do
+                local Record = Records[Model]
+                if Record and (Record.State == "Failed" or Record.State == "Detected") and Record.Seen then Failed += 1 end
+            end
         end
-        HubNotify(Success and "success" or "error", Spot.Name,
-            Success and "Đã đưa người dân về nhà" or "Chưa cứu được người dân này", 4)
-    end
-
-    local function Step()
-        if not pcall(StepInner) then
-            AutoLock.Busy = false
-            local _, _, Root = GetCharacter()
-            if Root then Root.Anchored = false end
-        end
-    end
-
-    local function ReportWorldState()
-        local BossText = Rescue.Boss.Killed and "đã chết" or "chưa chết"
-        local ElevatorText = Rescue.Elevator.Used and "đã từng bấm" or "chưa bấm"
-        HubNotify("success", "Người dân", "Boss: " .. BossText .. " | Thang máy: " .. ElevatorText, 6)
+        Notify(
+            Failed == 0 and Arrived and "success" or "warning",
+            "Auto Rescue",
+            string.format("Hoàn tất: cứu %d | chưa cứu được %d | %s", #Stats.Mine, Failed, Arrived and "dân đã về điểm hồi sinh" or "chưa xác nhận dân về đủ"),
+            8
+        )
     end
 
     local function SetRescue(Enabled)
-        Rescue.Enabled = Enabled
-        if Enabled then
-            Rescue.Notified = false
-            Rescue.Rescued = 0
-            pcall(RefreshWorldState)
-            ReportWorldState()
-            SafeStep()
-            SetLoop("auto_safe", true, SAFE_INTERVAL, SafeStep)
-            SetLoop("auto_rescue", true, 1, Step)
+        if not Enabled then
+            if Control.Enabled then Cleanup() end
             return
         end
-        SetLoop("auto_rescue", false)
-        SetLoop("auto_safe", false)
-        AutoLock.Busy = false
-        table.clear(Rescue.Done)
-        table.clear(Rescue.Retry)
-        local _, _, Root = GetCharacter()
-        if Root then Root.Anchored = false end
+        if Control.Enabled then return end
+        if State.AcornFarm then
+            Notify("warning", "Auto Rescue", "Hãy tắt Auto hạt dẻ trước khi bật cứu dân", 6)
+            return
+        end
+        if State.Fly and Actions.SetFly then pcall(Actions.SetFly, false) end
+
+        Control.Enabled = true
+        Control.Paused = false
+        local Token = {}
+        Control.Token = Token
+        task.spawn(function()
+            local Ok, Err = xpcall(RunProcess, debug.traceback, Token)
+            if not Ok then
+                warn("[Monster Hub] nguoi_dan: " .. tostring(Err))
+                Notify("error", "Auto Rescue", "Lỗi: quy trình đã dừng", 6)
+            end
+            if Control.Token == Token then Cleanup() end
+        end)
     end
 
-    local function ResetWorldState()
-        Rescue.Boss.Seen = false
-        Rescue.Boss.Killed = false
-        Rescue.Boss.Assumed = false
-        Rescue.Elevator.Used = false
+    local function ResetRescueState()
+        StopBossWatch()
+        Disconnect(Elevator.Connections)
+        Boss.State = "Unseen"
+        Boss.Model = nil
+        Boss.LastHealth = nil
+        Boss.LastPosition = nil
+        Boss.InferredDead = false
+        Boss.Watching = false
+        Elevator.State = "NotAppeared"
+        Elevator.Prompt = nil
+        Elevator.Position = nil
+        Elevator.PressedByMe = false
+        Elevator.Watching = false
+        table.clear(RescuedUuids)
+        for _, Record in pairs(Records) do
+            Record.State = "Undetected"
+            Record.Seen = false
+            Record.Attempts = 0
+            Record.RetryAt = 0
+            Record.LostSince = nil
+        end
         if typeof(delfile) == "function" and typeof(isfile) == "function" then
             pcall(function()
-                if isfile(ELEVATOR_STATE_FILE) then delfile(ELEVATOR_STATE_FILE) end
+                if isfile(STATE_FILE) then delfile(STATE_FILE) end
             end)
         end
+        StartBossWatch()
+        StartElevatorWatch()
     end
 
-    Rescue.Elevator.Used = LoadElevatorUsed()
-
-    local PromptConnection = PromptService.PromptTriggered:Connect(function(Prompt, Player)
-        if Player == LocalPlayer and not Rescue.Elevator.Used and IsElevatorPrompt(Prompt) then
-            MarkElevatorUsed()
-        end
-    end)
+    LoadState()
+    StartBossWatch()
+    StartElevatorWatch()
 
     OnUnload(function()
         SetRescue(false)
-        PromptConnection:Disconnect()
+        StopBossWatch()
+        Disconnect(Elevator.Connections)
     end)
 
     Actions.SetRescue = SetRescue
-    Actions.ResetRescueState = ResetWorldState
+    Actions.PauseRescue = function()
+        if Control.Enabled then Control.Paused = true end
+    end
+    Actions.ResumeRescue = function()
+        Control.Paused = false
+    end
+    Actions.ResetRescueState = ResetRescueState
 end
