@@ -1,15 +1,34 @@
---[[ esp.luau : chỉ chứa ESP. Được mainbake.luau tải và gọi với Env. ]]
+--[[ esp.luau : ESP chỉ dùng Highlight (không còn chữ tên / khoảng cách).
+     mainbake.luau tải file này qua LoadExtension("esp.luau").
+     File này chỉ lo logic và đăng ký Actions.SetEsp...; các nút nằm trong ui.luau. ]]
 
-return function(Env)
-    local Players, LocalPlayer, Window = Env.Players, Env.LocalPlayer, Env.Window
-    local SetLoop, OnUnload, GetCharacter, T = Env.SetLoop, Env.OnUnload, Env.GetCharacter, Env.T
+return function(Ctx)
+    local SetLoop, OnUnload, GetCharacter = Ctx.SetLoop, Ctx.OnUnload, Ctx.GetCharacter
+    local Actions, Text, LocalPlayer = Ctx.Actions, Ctx.Text, Ctx.LocalPlayer
+    local Players = game:GetService("Players")
+
+    -- chuỗi dịch dự phòng nếu lang.luau chưa có
+    local FALLBACK_TEXT = {
+        ["tab.esp"] = { "ESP", "ESP", "ESP" },
+        ["esp.player"] = { "ESP người chơi", "Player ESP", "ESP de jogadores" },
+        ["esp.zombie"] = { "ESP quái", "Monster ESP", "ESP de monstros" },
+        ["esp.item"] = { "ESP vật phẩm", "Item ESP", "ESP de itens" },
+        ["esp.body"] = { "ESP xác", "Body ESP", "ESP de corpos" },
+        ["esp.chest"] = { "ESP rương", "Chest ESP", "ESP de baús" },
+        ["esp.settings"] = { "Cài đặt ESP", "ESP settings", "Configurações do ESP" },
+        ["esp.range"] = { "Tầm nhìn ESP (studs)", "ESP range (studs)", "Alcance do ESP (studs)" },
+    }
+    for Key, Entry in pairs(FALLBACK_TEXT) do
+        if Text[Key] == nil then Text[Key] = Entry end
+    end
 
     local ESP = {
         Player = false, Zombie = false, Item = false, Body = false, Chest = false,
-        Names = true, Distance = true, Highlight = true, MaxDistance = 1000,
+        MaxDistance = 1000,
     }
 
     local ESP_INTERVAL = 0.25
+    -- Roblox chỉ vẽ tối đa ~31 Highlight cùng lúc, nên chỉ highlight những mục gần nhất
     local MAX_HIGHLIGHTS = 30
 
     local ESPColors = {
@@ -20,7 +39,7 @@ return function(Env)
         Chest = Color3.fromRGB(255, 215, 0),
     }
 
-    local ESPHolder
+    local Holder
     do
         local Ok, Result = pcall(function()
             local Folder = Instance.new("Folder")
@@ -29,22 +48,21 @@ return function(Env)
             return Folder
         end)
         if Ok then
-            ESPHolder = Result
+            Holder = Result
         else
-            ESPHolder = Instance.new("Folder")
-            ESPHolder.Name = "MonsterHubESP"
-            ESPHolder.Parent = LocalPlayer:WaitForChild("PlayerGui")
+            Holder = Instance.new("Folder")
+            Holder.Name = "MonsterHubESP"
+            Holder.Parent = LocalPlayer:WaitForChild("PlayerGui")
         end
     end
 
-    local ESPEntries = {}
+    local Entries = {}
 
     local function DestroyEntry(Object)
-        local Entry = ESPEntries[Object]
+        local Entry = Entries[Object]
         if not Entry then return end
-        ESPEntries[Object] = nil
-        if Entry.Billboard then Entry.Billboard:Destroy() end
-        if Entry.Highlight then Entry.Highlight:Destroy() end
+        Entries[Object] = nil
+        Entry.Highlight:Destroy()
     end
 
     local function GetESPPart(Object)
@@ -56,59 +74,36 @@ return function(Env)
     end
 
     local function EnsureEntry(Object, Part, Color)
-        local Entry = ESPEntries[Object]
-        if Entry and Entry.Part == Part and Entry.Billboard.Parent then return Entry end
+        local Adornee = Object:IsA("Model") and Object or Part
+        local Entry = Entries[Object]
+        if Entry and Entry.Adornee == Adornee and Entry.Highlight.Parent then return Entry end
         DestroyEntry(Object)
-
-        local Billboard = Instance.new("BillboardGui")
-        Billboard.Name = "ESPText"
-        Billboard.Adornee = Part
-        Billboard.Size = UDim2.new(0, 200, 0, 40)
-        Billboard.StudsOffset = Vector3.new(0, 3, 0)
-        Billboard.AlwaysOnTop = true
-        Billboard.Parent = ESPHolder
-
-        local Label = Instance.new("TextLabel")
-        Label.Size = UDim2.new(1, 0, 1, 0)
-        Label.BackgroundTransparency = 1
-        Label.TextColor3 = Color
-        Label.TextSize = 14
-        Label.Font = Enum.Font.GothamBold
-        Label.TextStrokeTransparency = 0
-        Label.TextStrokeColor3 = Color3.new(0, 0, 0)
-        Label.Parent = Billboard
 
         local Highlight = Instance.new("Highlight")
         Highlight.Name = "ESPHighlight"
-        Highlight.Adornee = Object:IsA("Model") and Object or Part
+        Highlight.Adornee = Adornee
         Highlight.FillColor = Color
-        Highlight.OutlineColor = Color3.new(1, 1, 1)
-        Highlight.FillTransparency = 0.4
+        Highlight.OutlineColor = Color
+        Highlight.FillTransparency = 0.5
         Highlight.OutlineTransparency = 0
         Highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-        Highlight.Enabled = false
-        Highlight.Parent = ESPHolder
+        Highlight.Parent = Holder
 
-        Entry = { Part = Part, Billboard = Billboard, Label = Label, Highlight = Highlight }
-        ESPEntries[Object] = Entry
+        Entry = { Highlight = Highlight, Adornee = Adornee }
+        Entries[Object] = Entry
         return Entry
     end
 
-    local function CollectESPTargets(Root)
+    local function CollectTargets(Root)
         local Targets = {}
 
-        local function Add(Object, Kind, Name)
+        local function Add(Object, Kind)
             local Part = GetESPPart(Object)
             if not Part then return end
             local Distance = (Part.Position - Root.Position).Magnitude
             if Distance > ESP.MaxDistance then return end
             table.insert(Targets, {
-                Object = Object,
-                Part = Part,
-                Color = ESPColors[Kind],
-                Kind = Kind,
-                Name = Name,
-                Distance = Distance,
+                Object = Object, Part = Part, Color = ESPColors[Kind], Distance = Distance,
             })
         end
 
@@ -117,7 +112,7 @@ return function(Env)
                 local Character = Other ~= LocalPlayer and Other.Character
                 local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
                 if Character and (not Humanoid or Humanoid.Health > 0) then
-                    Add(Character, "Player", Other.DisplayName)
+                    Add(Character, "Player")
                 end
             end
         end
@@ -129,7 +124,7 @@ return function(Env)
                     if Monster:IsA("Model") then
                         local Humanoid = Monster:FindFirstChildOfClass("Humanoid")
                         if not Humanoid or Humanoid.Health > 0 then
-                            Add(Monster, "Zombie", Monster.Name)
+                            Add(Monster, "Zombie")
                         end
                     end
                 end
@@ -144,9 +139,9 @@ return function(Env)
                         and not Object:FindFirstChild("ProductPriceTag") then
                         local IsBody = Object:FindFirstChild("HumanoidRootPart") ~= nil
                         if IsBody and ESP.Body then
-                            Add(Object, "Body", Object.Name)
+                            Add(Object, "Body")
                         elseif not IsBody and ESP.Item then
-                            Add(Object, "Item", Object.Name)
+                            Add(Object, "Item")
                         end
                     end
                 end
@@ -158,7 +153,7 @@ return function(Env)
             if Containers then
                 for _, Container in ipairs(Containers:GetChildren()) do
                     if Container:IsA("Model") or Container:IsA("BasePart") then
-                        Add(Container, "Chest", Container.Name)
+                        Add(Container, "Chest")
                     end
                 end
             end
@@ -168,7 +163,7 @@ return function(Env)
     end
 
     local function ClearAll()
-        for Object in pairs(ESPEntries) do DestroyEntry(Object) end
+        for Object in pairs(Entries) do DestroyEntry(Object) end
     end
 
     local function UpdateESP()
@@ -179,35 +174,25 @@ return function(Env)
             return
         end
 
-        local Targets = CollectESPTargets(Root)
-        table.sort(Targets, function(A, B) return A.Distance < B.Distance end)
-
-        local Seen = {}
-        for Index, Target in ipairs(Targets) do
-            Seen[Target.Object] = true
-            local Entry = EnsureEntry(Target.Object, Target.Part, Target.Color)
-
-            local Label = T("esp.tag." .. Target.Kind, Target.Name)
-            local Studs = T("esp.studs", math.floor(Target.Distance))
-            local Content
-            if ESP.Names and ESP.Distance then
-                Content = Label .. "\n" .. Studs
-            elseif ESP.Names then
-                Content = Label
-            elseif ESP.Distance then
-                Content = Studs
-            end
-            Entry.Billboard.Enabled = Content ~= nil
-            Entry.Label.Text = Content or ""
-            Entry.Highlight.Enabled = ESP.Highlight and Index <= MAX_HIGHLIGHTS
+        local Targets = CollectTargets(Root)
+        -- chỉ cần sắp xếp khi nhiều hơn số Highlight được phép
+        if #Targets > MAX_HIGHLIGHTS then
+            table.sort(Targets, function(A, B) return A.Distance < B.Distance end)
         end
 
-        for Object in pairs(ESPEntries) do
+        local Seen = {}
+        for Index = 1, math.min(#Targets, MAX_HIGHLIGHTS) do
+            local Target = Targets[Index]
+            Seen[Target.Object] = true
+            EnsureEntry(Target.Object, Target.Part, Target.Color)
+        end
+
+        for Object in pairs(Entries) do
             if not Seen[Object] then DestroyEntry(Object) end
         end
     end
 
-    local function RefreshESP()
+    local function Refresh()
         local Any = ESP.Player or ESP.Zombie or ESP.Item or ESP.Body or ESP.Chest
         SetLoop("esp", Any, ESP_INTERVAL, UpdateESP)
         if not Any then ClearAll() end
@@ -216,27 +201,21 @@ return function(Env)
     OnUnload(function()
         SetLoop("esp", false)
         ClearAll()
-        if ESPHolder then ESPHolder:Destroy() end
+        if Holder then Holder:Destroy() end
     end)
 
-    local ESPTab = Window:CreateTab(T("tab.esp"))
-    local function Toggle(Key, Name, Flag)
-        ESPTab:AddSwitch(T(Name), false, function(Enabled)
+    local function KindSetter(Key)
+        return function(Enabled)
             ESP[Key] = Enabled
-            RefreshESP()
-        end, Flag)
+            Refresh()
+        end
     end
-    Toggle("Player", "esp.player", "esp_player")
-    Toggle("Zombie", "esp.zombie", "esp_zombie")
-    Toggle("Item", "esp.item", "esp_item")
-    Toggle("Body", "esp.body", "esp_body")
-    Toggle("Chest", "esp.chest", "esp_chest")
 
-    local ESPSettings = ESPTab:AddSection(T("esp.settings"), false)
-    ESPSettings:AddSwitch(T("esp.names"), true, function(Enabled) ESP.Names = Enabled end, "esp_names")
-    ESPSettings:AddSwitch(T("esp.distance"), true, function(Enabled) ESP.Distance = Enabled end, "esp_distance")
-    ESPSettings:AddSwitch(T("esp.highlight"), true, function(Enabled) ESP.Highlight = Enabled end, "esp_highlight")
-    ESPSettings:AddSlider(T("esp.range"), 50, 3000, ESP.MaxDistance, function(Value)
-        ESP.MaxDistance = math.clamp(Value, 50, 3000)
-    end, 0, "esp_range")
+    -- Các nút nằm trong ui.luau (chỉ hiện khi file này tải được)
+    Actions.SetEspPlayer = KindSetter("Player")
+    Actions.SetEspZombie = KindSetter("Zombie")
+    Actions.SetEspItem = KindSetter("Item")
+    Actions.SetEspBody = KindSetter("Body")
+    Actions.SetEspChest = KindSetter("Chest")
+    Actions.SetEspRange = function(Value) ESP.MaxDistance = math.clamp(Value, 50, 3000) end
 end
