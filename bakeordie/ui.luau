@@ -28,6 +28,8 @@ return function(Hub)
     -- Thứ tự tab = thứ tự dòng NewTab bên dưới
     local PlayerTab = NewTab("tab.player")
     local FarmTab = NewTab("tab.farm")
+    -- Tab ESP chỉ có khi file esp.luau tải được
+    local EspTab = A.SetEspPlayer and NewTab("tab.esp") or nil
     local TeleTab = NewTab("tab.teleport")
     local MiscTab = NewTab("tab.misc")
     local LangTab = NewTab("tab.lang")
@@ -95,6 +97,20 @@ return function(Hub)
     Auto:AddSwitch(T("skip.day"), false, A.SetSkipDay, "auto_skip_day")
     if A.SetRescue then
         Auto:AddSwitch(T("rescue.auto"), false, A.SetRescue, "auto_rescue")
+    end
+
+    ------------------------------------------------------------------
+    -- TAB: ESP (Highlight)
+    ------------------------------------------------------------------
+    if EspTab then
+        EspTab:AddSwitch(T("esp.player"), false, A.SetEspPlayer, "esp_player")
+        EspTab:AddSwitch(T("esp.zombie"), false, A.SetEspZombie, "esp_zombie")
+        EspTab:AddSwitch(T("esp.item"), false, A.SetEspItem, "esp_item")
+        EspTab:AddSwitch(T("esp.body"), false, A.SetEspBody, "esp_body")
+        EspTab:AddSwitch(T("esp.chest"), false, A.SetEspChest, "esp_chest")
+
+        local EspSettings = NewSection(EspTab, "esp.settings", false)
+        EspSettings:AddSlider(T("esp.range"), 50, 3000, 1000, A.SetEspRange, 0, "esp_range")
     end
 
     ------------------------------------------------------------------
