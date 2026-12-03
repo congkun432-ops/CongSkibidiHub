@@ -2101,15 +2101,30 @@ function Library:CreateWindow(config)
         local ARROW_OPEN_X   = 3
         local ARROW_CLOSED_X = DOCK_W - ARROW_W
         local panelOpen      = false
-        local termConn       = nil
         local slideInfo      = TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 
-        local LINE_H        = 11
-        local TERM_CPS      = 150
-        local TERM_PAUSE    = 1.8
-        local TERM_MAX_KIDS = 40
-        local TERM_GREEN    = Color3.fromRGB(80, 220, 120)
-        local LINES         = math.max(8, math.floor((FULL_H - 34) / LINE_H))
+        local ROW_H   = 13
+        local OK_COL  = Color3.fromRGB(80, 220, 120)
+        local BAD_COL = Color3.fromRGB(255, 80, 80)
+        local FUNCS = {
+            "getgenv", "getrenv", "getfenv", "setfenv", "getgc", "getinstances", "getnilinstances",
+            "getloadedmodules", "getscripts", "getrunningscripts", "getsenv", "getscriptbytecode",
+            "getscripthash", "getscriptclosure", "decompile", "loadstring", "hookfunction",
+            "hookmetamethod", "newcclosure", "iscclosure", "islclosure", "clonefunction", "checkcaller",
+            "getrawmetatable", "setrawmetatable", "setreadonly", "isreadonly", "getnamecallmethod",
+            "setnamecallmethod", "getcallingscript", "fireclickdetector", "fireproximityprompt",
+            "firetouchinterest", "firesignal", "getconnections", "sethiddenproperty",
+            "gethiddenproperty", "isnetworkowner", "cloneref", "compareinstances", "gethui",
+            "request", "http_request", "syn.request", "http.request", "readfile", "writefile",
+            "appendfile", "isfile", "isfolder", "makefolder", "listfiles", "delfile", "delfolder",
+            "loadfile", "dofile", "getcustomasset", "setclipboard", "toclipboard", "queue_on_teleport",
+            "identifyexecutor", "getexecutorname", "setfpscap", "getfpscap", "mouse1click",
+            "mousemoverel", "keypress", "keyrelease", "debug.getinfo", "debug.getupvalue",
+            "debug.getupvalues", "debug.setupvalue", "debug.getconstants", "debug.getconstant",
+            "debug.getproto", "debug.getprotos", "debug.getstack", "debug.setstack", "crypt.base64encode",
+            "crypt.base64decode", "crypt.hash", "Drawing", "WebSocket", "base64_encode", "base64_decode",
+            "lz4compress", "lz4decompress", "messagebox", "rconsoleprint", "printidentity"
+        }
 
         local Dock = New("Frame", {
             Name = "TerminalDock",
@@ -2131,29 +2146,32 @@ function Library:CreateWindow(config)
         Corner(Panel, UDim.new(0, 10))
         table.insert(borderTargets, Stroke(Panel, ACCENT, 1.5))
 
-        New("TextLabel", {
-            Size = UDim2.new(1, -64, 0, 18),
+        local TitleLbl = New("TextLabel", {
+            Size = UDim2.new(1, -40, 0, 18),
             Position = UDim2.new(0, 8, 0, 4),
             BackgroundTransparency = 1,
             Font = Enum.Font.Code,
-            TextSize = 11,
+            TextSize = 10,
             TextColor3 = ACCENT,
             TextXAlignment = Enum.TextXAlignment.Left,
-            Text = "> terminal",
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Text = "> functions",
             ZIndex = 3
         }, Panel)
 
-        local CountLbl = New("TextLabel", {
-            Size = UDim2.new(0, 52, 0, 18),
-            Position = UDim2.new(1, -58, 0, 4),
-            BackgroundTransparency = 1,
+        local CopyBtn = New("TextButton", {
+            Size = UDim2.new(0, 28, 0, 16),
+            Position = UDim2.new(1, -33, 0, 5),
+            BackgroundColor3 = BG_MAIN,
             Font = Enum.Font.Code,
-            TextSize = 10,
-            TextColor3 = TEXT_DIM,
-            TextXAlignment = Enum.TextXAlignment.Right,
-            Text = "0",
-            ZIndex = 3
+            TextSize = 9,
+            TextColor3 = ACCENT,
+            Text = "copy",
+            AutoButtonColor = false,
+            ZIndex = 4
         }, Panel)
+        Corner(CopyBtn, UDim.new(0, 5))
+        table.insert(borderTargets, Stroke(CopyBtn, ACCENT, 1))
 
         New("Frame", {
             Size = UDim2.new(1, -16, 0, 1),
@@ -2162,184 +2180,95 @@ function Library:CreateWindow(config)
             ZIndex = 3
         }, Panel)
 
-        local Screen = New("Frame", {
+        local Screen = New("ScrollingFrame", {
             Size = UDim2.new(1, -12, 1, -34),
             Position = UDim2.new(0, 6, 0, 29),
             BackgroundTransparency = 1,
-            ClipsDescendants = true,
+            BorderSizePixel = 0,
+            ScrollBarThickness = 2,
+            ScrollBarImageColor3 = ACCENT,
+            ScrollingDirection = Enum.ScrollingDirection.Y,
+            CanvasSize = UDim2.new(0, 0, 0, #FUNCS * ROW_H),
             ZIndex = 3
         }, Panel)
 
-        local labels = {}
-        for i = 1, LINES do
-            local age = (i - 1) / (LINES - 1)
-            labels[i] = New("TextLabel", {
-                Size = UDim2.new(1, 0, 0, LINE_H),
-                Position = UDim2.new(0, 0, 0, (i - 1) * LINE_H),
+        local marks = {}
+        for i, name in ipairs(FUNCS) do
+            New("TextLabel", {
+                Size = UDim2.new(1, -18, 0, ROW_H),
+                Position = UDim2.new(0, 0, 0, (i - 1) * ROW_H),
                 BackgroundTransparency = 1,
                 Font = Enum.Font.Code,
                 TextSize = 9,
                 TextXAlignment = Enum.TextXAlignment.Left,
                 TextTruncate = Enum.TextTruncate.AtEnd,
-                TextColor3 = (i == LINES) and TEXT_MAIN or TERM_GREEN,
-                TextTransparency = 0.85 * (1 - age),
+                TextColor3 = TEXT_MAIN,
+                Text = name .. ":",
+                ZIndex = 4
+            }, Screen)
+            marks[i] = New("TextLabel", {
+                Size = UDim2.new(0, 16, 0, ROW_H),
+                Position = UDim2.new(1, -16, 0, (i - 1) * ROW_H),
+                BackgroundTransparency = 1,
+                Font = Enum.Font.Code,
+                TextSize = 9,
+                TextXAlignment = Enum.TextXAlignment.Right,
+                TextColor3 = TEXT_DIM,
                 Text = "",
                 ZIndex = 4
             }, Screen)
         end
 
-        local okCg, coreGui = pcall(function() return game:GetService("CoreGui") end)
-
-        local function SafeChildren(inst)
-            local ok, kids = pcall(function() return inst:GetChildren() end)
-            return (ok and kids) or {}
-        end
-
-        local function SafeName(inst)
-            local ok, n = pcall(function() return inst.Name end)
-            return ok and (tostring(n):gsub("%c", " ")) or "?"
-        end
-
-        local function SafeClass(inst)
-            local ok, c = pcall(function() return inst.ClassName end)
-            return ok and tostring(c) or "?"
-        end
-
-        local function Describe(inst, depth)
-            local prefix = (depth == 0) and "/" or (string.rep(" ", math.min(depth, 8)) .. "|- ")
-            return prefix .. SafeName(inst) .. " <" .. SafeClass(inst) .. ">"
-        end
-
-        local scan = nil
-
-        local function StartScan()
-            local roots = {}
-            for _, svc in ipairs(SafeChildren(game)) do
-                if not (okCg and svc == coreGui) then table.insert(roots, svc) end
+        local function Resolve(path)
+            local ok, base = pcall(getfenv)
+            if not ok or type(base) ~= "table" then return nil end
+            local v = base
+            for part in string.gmatch(path, "[^%.]+") do
+                if type(v) ~= "table" and type(v) ~= "userdata" then return nil end
+                local okIdx, r = pcall(function() return v[part] end)
+                if not okIdx then return nil end
+                v = r
             end
-            scan = {
-                stack = { { kids = roots, i = 0, depth = 0 } },
-                queue = { "$ scan /game" },
-                count = 0,
-                reported = false
-            }
+            return v
         end
 
-        local function NextLine()
-            if not scan then StartScan() end
-            if #scan.queue > 0 then return table.remove(scan.queue, 1) end
+        local report = ""
 
-            local stack = scan.stack
-            while #stack > 0 do
-                local top = stack[#stack]
-                top.i = top.i + 1
-                local inst = top.kids[top.i]
-                if top.i > TERM_MAX_KIDS then
-                    local rest = #top.kids - TERM_MAX_KIDS
-                    table.remove(stack)
-                    if rest > 0 then
-                        return string.rep(" ", math.min(top.depth, 8)) .. "... +" .. rest
-                    end
-                elseif inst == nil then
-                    table.remove(stack)
-                elseif inst ~= ScreenGui and inst ~= NotifyGui then
-                    scan.count = scan.count + 1
-                    local kids = SafeChildren(inst)
-                    if #kids > 0 then
-                        table.insert(stack, { kids = kids, i = 0, depth = top.depth + 1 })
-                    end
-                    return Describe(inst, top.depth)
-                end
+        local function RunCheck()
+            local supported = 0
+            local lines = {}
+            for i, name in ipairs(FUNCS) do
+                local ok = Resolve(name) ~= nil
+                if ok then supported = supported + 1 end
+                marks[i].Text = ok and "✅" or "❌"
+                marks[i].TextColor3 = ok and OK_COL or BAD_COL
+                lines[i] = name .. ": " .. (ok and "✅" or "❌")
             end
-
-            if not scan.reported then
-                scan.reported = true
-                return "[done] " .. scan.count .. " objects"
-            end
-            return nil
+            TitleLbl.Text = "> " .. supported .. "/" .. #FUNCS
+            local okEx, exName = pcall(function()
+                if identifyexecutor then return (identifyexecutor()) end
+                if getexecutorname then return getexecutorname() end
+                return "unknown"
+            end)
+            report = "Executor: " .. tostring(okEx and exName or "unknown")
+                .. "\nSupported: " .. supported .. "/" .. #FUNCS
+                .. "\n" .. table.concat(lines, "\n")
         end
 
-        local function Prefix(str, n)
-            local len = utf8.len(str)
-            if not len then return str:sub(1, n) end
-            if n >= len then return str end
-            local off = utf8.offset(str, n + 1)
-            return off and str:sub(1, off - 1) or str
-        end
-
-        local history = {}
-        local target  = nil
-        local targetLen = 0
-        local typedF  = 0
-        local pause   = 0
-
-        local function Render()
-            local base = #history - (LINES - 1)
-            for i = 1, LINES - 1 do
-                local line = history[base + i] or ""
-                if labels[i].Text ~= line then labels[i].Text = line end
-            end
-        end
-
-        local function PushLine(line)
-            table.insert(history, line)
-            while #history > LINES + 8 do table.remove(history, 1) end
-            Render()
-            CountLbl.Text = tostring(scan and scan.count or 0)
-        end
-
-        local function ResetTerm()
-            history = {}
-            target = nil
-            typedF = 0
-            scan = nil
-            Render()
-            labels[LINES].Text = ""
-            CountLbl.Text = "0"
-        end
-
-        local function Step(dt)
-            if pause > 0 then
-                pause = pause - dt
-                if pause <= 0 then ResetTerm() end
-                return
-            end
-
-            if not target then
-                target = NextLine()
-                typedF = 0
-                if not target then
-                    labels[LINES].Text = ""
-                    pause = TERM_PAUSE
-                    return
-                end
-                targetLen = utf8.len(target) or #target
-            end
-
-            typedF = typedF + dt * TERM_CPS
-            local n = math.floor(typedF)
-            if n >= targetLen then
-                PushLine(target)
-                target = nil
-                labels[LINES].Text = ""
-                return
-            end
-
-            local cursor = (os.clock() % 0.6 < 0.3) and "_" or " "
-            labels[LINES].Text = Prefix(target, n) .. cursor
-        end
-
-        local function StartTerm()
-            if termConn then return end
-            termConn = Track(RunService.Heartbeat:Connect(Step))
-        end
-
-        local function StopTerm()
-            if termConn then
-                termConn:Disconnect()
-                termConn = nil
-            end
-        end
+        local copyBusy = false
+        CopyBtn.MouseButton1Click:Connect(function()
+            if copyBusy then return end
+            copyBusy = true
+            if report == "" then RunCheck() end
+            local fn = setclipboard or toclipboard or (Clipboard and Clipboard.set)
+            local ok = false
+            if fn then ok = pcall(fn, report) end
+            CopyBtn.Text = ok and "ok" or "no"
+            task.delay(1.2, function()
+                CopyBtn.Text = "copy"
+                copyBusy = false
+            end)
+        end)
 
         local Arrow = New("TextButton", {
             Name = "TerminalArrow",
@@ -2362,7 +2291,7 @@ function Library:CreateWindow(config)
             Arrow.Text = open and ">" or "<"
             Tween(Panel, slideInfo, { Position = UDim2.new(0, open and OPEN_X or CLOSED_X, 0, PAD) })
             Tween(Arrow, slideInfo, { Position = UDim2.new(0, open and ARROW_OPEN_X or ARROW_CLOSED_X, 0.5, 0) })
-            if open then StartTerm() else StopTerm() end
+            if open then RunCheck() end
         end
 
         Arrow.MouseButton1Click:Connect(function()
@@ -2375,9 +2304,6 @@ function Library:CreateWindow(config)
             if Dock.Visible ~= ready then Dock.Visible = ready end
             if ready then
                 Dock.Position = UDim2.new(pos.X.Scale, pos.X.Offset - DOCK_W, pos.Y.Scale, pos.Y.Offset - PAD)
-                if panelOpen then StartTerm() end
-            else
-                StopTerm()
             end
         end
 
