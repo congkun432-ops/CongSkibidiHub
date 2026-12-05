@@ -11,11 +11,9 @@ local UILibrary = SafeLoad("https://raw.githubusercontent.com/congkun432-ops/Con
 local ESP = SafeLoad("https://raw.githubusercontent.com/congkun432-ops/CongSkibidiHub/refs/heads/main/doors/esplbri_v2")
 if not UILibrary or not ESP then warn("[CourierCat] Dừng script vì thiếu thư viện UI/ESP (mạng hoặc executor không hỗ trợ HttpGet)."); return end
 
--- ===== Nạp module từ xa (executor không có ModuleScript cục bộ) =====
--- Có thể ghi đè nguồn bằng getgenv().CourierCatModuleBase (đường dẫn kết thúc bằng "/") khi thử nghiệm/self-host.
 local ModuleBase = (getgenv and getgenv().CourierCatModuleBase)
     or "https://raw.githubusercontent.com/congkun432-ops/CongSkibidiHub/refs/heads/main/doors/"
--- Api = phiên bản giao diện mà script chính yêu cầu; module trả Api khác sẽ bị từ chối (tránh lệch phiên bản)
+
 local ModuleManifest = {
     ObjectHandler = { File = "Modules/ObjectHandler.lua", Api = 1 },
 }
@@ -218,35 +216,32 @@ function Functions.IsCrouching()
     if Floor == "Fools" or Floor == "OldHotel" then return Character and Character:GetAttribute("Crouching") end
     return CollisionPart.CollisionGroup == "PlayerCrouching"
 end
--- ===== Anti Rush / Ambush =====
--- Rush/Ambush chỉ gây sát thương dựa trên vị trí dọc của HumanoidRootPart + trạng thái cúi mà server nhận.
--- Cơ chế hạ thấp lấy từ log chẩn đoán của script tham chiếu (một lần, không ghi vị trí/CFrame mỗi khung):
---   1) Humanoid.HipHeight 2.775 -> 0.0001            (root hạ xuống sát sàn)
---   2) LowerTorso.RootRigAttachment.Position.Y -0.574 -> -2.300 (dịch thân người lên so với root 1.726 => thân/chân gần như giữ nguyên, chỉ root chìm)
---   3) Collision / CollisionCrouch / CollisionPart bị làm dẹt: (5.5,3,3)->(1,0.001,5), (3,3,3)->(1,1,3), (1,1,1)->(1,0.001,5)
--- Kết quả: thân + phần lớn chân vẫn trên sàn, chỉ bàn chân/nửa dưới cẳng chân chìm; hộp va chạm dẹt nên tường/gờ không đẩy nhân vật lên.
+
 local AntiRushCfg = {
     Hold = 0.3,
     SinkHip = 0.0001,
-    RefHip = 2.775,        -- HipHeight của rig trong log; dịch attachment được co giãn theo HipHeight thực tế
-    AttachShift = 1.726,   -- -0.574 -> -2.300
-    Sizes = {              -- theo tên part
+    RefHip = 2.775,
+    AttachShift = 1.726,
+    Sizes = {
         Collision = Vector3.new(1, 0.001, 5), CollisionPart = Vector3.new(1, 0.001, 5), CollisionCrouch = Vector3.new(1, 1, 3),
     },
-    -- Nhận diện theo tên chính xác của Model ngay dưới Workspace (không dùng khoảng cách)
+
     Entities = { RushMoving = "Rush", GlitchRush = "Rush", BackdoorRush = "Rush", A60 = "Rush",
                  AmbushMoving = "Ambush", GlitchAmbush = "Ambush", A120 = "Ambush" },
+    RangeMul = 3,
+    Ranges = { RushMoving = 85, AmbushMoving = 150, GlitchRush = 90, GlitchAmbush = 175, BackdoorRush = 85, A60 = 85, A120 = 150 },
 }
 
-local RushActive = {} -- [Model] = "Rush" | "Ambush"
+local RushActive = {}
+local RushTrack = setmetatable({}, { __mode = "k" })
 local function RegisterRushEntity(E)
     local Kind = AntiRushCfg.Entities[E.Name]
-    if Kind and E:IsA("Model") and E.Parent == Workspace then RushActive[E] = Kind end
+    if Kind and E.Parent == Workspace then RushActive[E] = Kind end
 end
 for _, E in Workspace:GetChildren() do RegisterRushEntity(E) end
 Connections.RushAdded = Workspace.ChildAdded:Connect(RegisterRushEntity)
-Connections.RushRemoved = Workspace.ChildRemoved:Connect(function(E) RushActive[E] = nil end)
--- Bật/tắt trạng thái hạ thấp. Chỉ chạy khi đổi trạng thái (không lặp mỗi khung) nên không gây giật.
+Connections.RushRemoved = Workspace.ChildRemoved:Connect(function(E) RushActive[E] = nil; RushTrack[E] = nil end)
+
 function Functions.SetAntiRushSink(On)
     local AR = Globals.AntiRush
     if not AR or not Humanoid or not Character then return end
@@ -290,15 +285,35 @@ function Functions.SetAntiRushSink(On)
     end
 end
 
--- Có Rush/Ambush đang tồn tại hay không (không tính khoảng cách). Trả về (Model, "Rush"/"Ambush").
 function Functions.GetActiveRushEntity()
-    for Entity, Kind in RushActive do
-        if Entity.Parent == Workspace then return Entity, Kind end
-        RushActive[Entity] = nil
+
+    for Name in AntiRushCfg.Entities do
+        local E = Workspace:FindFirstChild(Name)
+        if E then RegisterRushEntity(E) end
     end
+    local Found, FoundKind = nil, nil
+    for Entity, Kind in RushActive do
+        if Entity.Parent ~= Workspace then
+            RushActive[Entity] = nil
+        else
+            local Range = (AntiRushCfg.Ranges[Entity.Name] or 0) * AntiRushCfg.RangeMul
+            local Part = Entity:IsA("BasePart") and Entity or Entity:IsA("Model") and (Entity.PrimaryPart or Entity:FindFirstChildWhichIsA("BasePart", true)) or nil
+            if Part then
+                local Dist = LocalPlayer:DistanceFromCharacter(Part.Position)
+                local T = RushTrack[Entity]
+                if not T then T = { Dist = Dist, Away = 0 }; RushTrack[Entity] = T end
+                if Dist > T.Dist + 0.02 then T.Away += 1
+                elseif Dist < T.Dist - 0.02 then T.Away = 0 end
+                T.Dist = Dist
+
+                local Passed = T.Away >= 8 and Dist > 8
+                if Dist < Range and not Passed and not Found then Found, FoundKind = Entity, Kind end
+            end
+        end
+    end
+    return Found, FoundKind
 end
 
--- Dò bậc thang/chỗ cao phía trước (cao 0.8–5 studs, mặt trên đi được). Thảm mỏng (<0.8) bị bỏ qua.
 function Functions.DetectStepAhead()
     local AR = Globals.AntiRush
     if not AR or not Humanoid or not RootPart or not Character then return false end
@@ -317,12 +332,12 @@ function Functions.DetectStepAhead()
     local Org = RootPart.Position
     local Down = Workspace:Raycast(Org + Vector3.new(0, 4, 0), Vector3.new(0, -16, 0), P)
     if not Down then return false end
-    -- đang đứng trên mặt nghiêng (dốc) -> luôn đứng lên để không bị kẹt/giật
+
     if Down.Normal.Y < 0.97 then return true end
     local FeetY = Down.Position.Y
     local Low = Workspace:Raycast(Vector3.new(Org.X, FeetY + 0.2, Org.Z), Dir * 3.5, P)
     if not Low then return false end
-    -- phía trước là mặt nghiêng (chân dốc) -> đứng lên trước khi chạm
+
     if Low.Normal.Y > 0.15 and Low.Normal.Y < 0.97 then return true end
     local Top = Workspace:Raycast(Low.Position + Dir * 0.3 + Vector3.new(0, 5.5, 0), Vector3.new(0, -7, 0), P)
     if not Top or Top.Normal.Y < 0.7 then return false end
@@ -367,7 +382,6 @@ do
     end
 end
 
--- Thông báo dùng hệ thống có sẵn của thư viện UI (UILibrary:Notify), không tạo hệ thống riêng
 function Functions.Notify(Title, Body, Kind)
     if Globals.MuteNotify then return end
     pcall(function()
@@ -545,7 +559,7 @@ local ItemNames = {
 }
 
 local ESPTaken, ESPWatch = {}, {}
--- Vật phẩm quan trọng: hiện trước N phòng phía trước (giống ESP cửa)
+
 local ESPLookAhead = 3
 local LookAheadNames = { FuseObtain = true, GeneratorFuse = true, Key = true, KeyObtain = true, ElectricalKeyObtain = true }
 
@@ -847,7 +861,6 @@ WrapTab = function(Tab, TabName)
     Wrap("AddSlider", 4, 5)
     Wrap("AddTextBox", 2, 3)
 
-    -- Multi dropdown: lưu danh sách mục đã chọn vào SettingsData và khôi phục lần sau
     local OrigMulti = Tab.AddMultiDropdown
     if type(OrigMulti) == "function" then
         Tab.AddMultiDropdown = function(self, ...)
@@ -884,7 +897,7 @@ WrapTab = function(Tab, TabName)
             if SettingsData.Enabled then Saved = SettingsData.Values[Key] end
             if type(Saved) ~= "table" then Saved = nil end
             local Initial = Saved or (type(Args[5]) == "table" and Args[5]) or {}
-            -- giữ cả những mục đã lưu nhưng chưa có trong danh sách (vd. item phát hiện ở lần chơi trước)
+
             for _, N in ipairs(Initial) do
                 if type(N) == "string" then AddOpt(N) end
             end
@@ -908,7 +921,7 @@ WrapTab = function(Tab, TabName)
 
             local Obj = OrigMulti(self, table.unpack(Args, 1, Args.n))
             if type(Obj) == "table" then
-                -- thêm 1 lựa chọn mới vào danh sách đang có (giữ nguyên các mục đang chọn)
+
                 function Obj.AddOption(_, Raw)
                     if type(Raw) ~= "string" or Map[Raw] then return end
                     AddOpt(Raw)
@@ -1123,7 +1136,6 @@ local function SetWidget(Id, Enabled, Title, YOffset, Getter, Toggle)
     Widgets[Id] = { Button = Btn, Title = Title, Raw = Raw, Getter = Getter }
     RefreshWidget(Id)
 
-    -- khôi phục trạng thái bật/tắt của nút nổi đã lưu (chỉ một lần khi script khởi động)
     local StateKey = "Utility/WidgetState_" .. Id
     if not WidgetRestored[Id] then
         WidgetRestored[Id] = true
@@ -1343,7 +1355,6 @@ SecInteract:AddSlider("Tầm mở cửa", 1, 75, 75, function(V)
     State.DoorReachDistance = V
 end)
 
--- ===== Tương tác nhanh theo vật phẩm =====
 local InstantItemExtras = {
     { "Key", "Chìa khoá" }, { "KeyBackdoor", "Chìa khoá Backdoor" }, { "KeyElectrical", "Chìa khoá điện" },
     { "KeyIron", "Chìa khoá sắt" }, { "GeneratorFuse", "Cầu chì máy phát" }, { "LiveHintBook", "Sách thư viện" }, { "LeverForGate", "Cần gạt" },
@@ -1355,7 +1366,7 @@ Functions.LabelToItem = LabelToItem
 
 local InstantItemOptions = {}
 local InstantItemLabels = {}
--- vật phẩm luôn tương tác nhanh theo mặc định (người dùng vẫn bỏ chọn được; cài đặt đã lưu sẽ ưu tiên hơn)
+
 local InstantItemDefaultCodes = {
     "FuseObtain", "GeneratorFuse", "LiveHintBook", "Crucifix", "Bandage", "Battery", "LiveBreakerPolePickup", "LeverForGate",
 }
@@ -1383,7 +1394,6 @@ for _, Code in ipairs(InstantItemDefaultCodes) do
     end
 end
 
--- prompt nhặt vật phẩm -> tên item (nil nếu không phải item)
 function Functions.GetPromptItemName(Prompt)
     local P = Prompt and Prompt.Parent
     if not P then return nil end
@@ -1408,7 +1418,6 @@ function Functions.ApplyInstantItems()
     end
 end
 
--- item mới gặp trong game (chưa có trong danh sách) sẽ tự được thêm vào dropdown
 function Functions.RegisterInstantItem(Name)
     if InstantItemKnown[Name] then return end
     InstantItemKnown[Name] = true
@@ -1665,7 +1674,6 @@ SecFun:AddSwitch("Xoá A-90", false, function(S)
     SetEntityModules({ { "A90", "A90" } }, S)
 end)
 
-
 local function UpdateBeamVisibility(BeamTable, Visible)
     local Vis = Visible and 0 or 1
     local Seq = NumberSequence.new({ NumberSequenceKeypoint.new(0, Vis), NumberSequenceKeypoint.new(1, Vis) })
@@ -1683,7 +1691,6 @@ local SecFloorBypass = MakeSection(Tabs.Floors, "Bypass", false)
 SecFloorBypass:AddSwitch("Hồi sinh vô hạn (Fools/OldHotel)", false, function(S)
     State.AutoRevive = S
 end)
-
 
 SecSeek:AddSwitch("Đường Seek", false, function(S) State.ShowSeekPath = S; UpdateBeamVisibility(Objects.SeekHighlights, S) end)
 
@@ -1769,10 +1776,6 @@ SecFigure:AddSwitch("Tự giải cầu giao", false, function(S)
     end
 end)
 
--- ============================================================
--- ESP: ESPApply[Key](S) bật/tắt thật sự; ESPWanted[Key]: người dùng muốn bật hay không
--- Tiện ích "Tắt ESP đã chọn" (tab Tiện ích) có thể tạm tắt một số loại ESP
--- ============================================================
 local ESPApply, ESPWanted = {}, {}
 Globals.ESPMuteOn = false
 Globals.ESPMuteSel = {}
@@ -1780,7 +1783,7 @@ local ESPApplied = {}
 
 ESPApply.Door = function(S)
     State.DoorESP = S
-    State.LadderESP = S -- ESP Cửa & Thang gộp làm một
+    State.LadderESP = S
     for _, O in Objects.Doors do
         if S then Functions.AddESP({ Object = O, Text = "Cửa " .. Functions.GetDoorNumber(O), Color = State.DoorColor, Priority = 100 }, true)
         else Functions.RemoveESP(O) end
@@ -1870,7 +1873,6 @@ local function IsESPMuted(Key)
     return Globals.ESPMuteOn == true and Globals.ESPMuteSel[Key] == true
 end
 
--- đồng bộ ESP thật sự với: người dùng có muốn bật không và có đang bị tiện ích tắt không
 local function SyncESP(Key)
     local Want = ESPWanted[Key] == true and not IsESPMuted(Key)
     if Want ~= (ESPApplied[Key] == true) then
@@ -1902,8 +1904,6 @@ BindESPSwitch("ESP Rương", "Chest")
 BindESPSwitch("ESP Chỗ trốn", "Hiding")
 BindESPSwitch("ESP Vàng", "Gold")
 
--- Tiện ích (tab Tiện ích): bật công tắc chính thì tắt các loại ESP đã chọn, tắt công tắc thì bật lại
--- những ESP mà bạn đã bật từ trước
 local SecUtilESP = MakeSection(Tabs.Utility, "Tắt ESP tạm thời", false)
 local ESPTitles = {
     Door = "ESP Cửa & Thang", Entity = "ESP Thực thể", Item = "ESP Vật phẩm", Player = "ESP Người",
@@ -1915,7 +1915,6 @@ local function SetESPMute(On)
     for _, Key in ipairs(ESPOrder) do SyncESP(Key) end
 end
 
--- Freecam: tạm tắt toàn bộ ESP khi bật, tắt Freecam thì ESP đã bật từ trước tự bật lại
 function Functions.SetFreecamESPOff(On)
     Globals.FreecamESPOff = On and true or false
     for _, Key in ipairs(ESPOrder) do SyncESP(Key) end
@@ -1925,7 +1924,7 @@ SecUtilESP:AddSwitch("Nút tắt ESP", false, function(S)
     SetWidget("ESPMute", S, "Tắt ESP", 132,
         function() return Globals.ESPMuteOn end,
         function() SetESPMute(not Globals.ESPMuteOn) end)
-    -- ẩn nút thì trả ESP về bình thường để không bị kẹt ở trạng thái đang tắt
+
     if not S and Globals.ESPMuteOn then
         SetESPMute(false)
         SettingsData.Values["Utility/WidgetState_ESPMute"] = false
@@ -1956,7 +1955,6 @@ Tabs.Visuals:AddSwitch("Đường Kẻ", false, function(S)
     ESP.TracerSize = 0.75
     ESP:SetTracers(S)
 end)
-
 
 Tabs.Visuals:AddTextBox("Cỡ chữ ESP", "20", function(T)
     local V = tonumber(T) or 20
@@ -2260,7 +2258,7 @@ end)
 
 Tabs.Camera:AddSlider("Độ sáng Night Vision", 0, 100, 35, function(V)
     State.NightVisionLevel = V
-    -- 0 = tối, 100 = sáng tối đa; tăng tuyến tính, màu được làm mượt trong RenderStepped nên không bị giật
+
     local T = V / 100
     State.AmbientColor = Color3.fromRGB(0, 0, 0):Lerp(Color3.fromRGB(150, 155, 175), T)
 end)
@@ -2403,7 +2401,6 @@ do
         if Gfx.On then Connect(); Revert(); ApplyAll() else Disconnect(); Revert() end
     end
 
-    -- Dropdown được tạo bằng thư viện UI nên không có API ẩn/hiện: ta đối chiếu các GuiObject mới sinh ra để ẩn/hiện chúng
     local function SnapshotHub()
         local Set_ = {}
         for _, G in ipairs(HubGuis) do
@@ -2415,16 +2412,12 @@ do
         Gfx.On = S
         Refresh()
         Functions.SetGfxDropdownVisible(S)
-        Functions.Notify("Tối ưu đồ hoạ", S and ("Đã bật — mức " .. Gfx.Preset) or "Đã tắt — đã khôi phục đồ hoạ gốc", "info")
     end)
     local Mark = SnapshotHub()
     local Dropdown = Section:AddDropdown("Mức đồ hoạ", PresetNames, function(V)
         if not Presets[V] or V == Gfx.Preset then return end
         Gfx.Preset = V
-        if Gfx.On then
-            Refresh()
-            Functions.Notify("Tối ưu đồ hoạ", "Đã bật — mức " .. V, "info")
-        end
+        if Gfx.On then Refresh() end
     end)
     local Roots = {}
     for _, G in ipairs(HubGuis) do
@@ -2527,7 +2520,6 @@ local function PackFull(Pack)
     return D ~= nil and M ~= nil and D >= M
 end
 
--- Prompt nằm trong JeffShop_Hotel (kiểm tra theo ancestry tại thời điểm tương tác nên cũng áp dụng cho object thêm động)
 local function InJeffShopHotel(Prompt)
     return Prompt:FindFirstAncestor("JeffShop_Hotel") ~= nil
 end
@@ -2631,16 +2623,8 @@ Connections.AutoInteract = RunService.Heartbeat:Connect(function()
     end
 end)
 
--- ===== Tự hoàn thành Dam Seek (Mines): nút bấm 1 lần, dịch tới và vặn từng van nước hiện có rồi tự dừng =====
 function Functions.RunAutoDam()
-    if Globals.AutoDamRunning then
-        Functions.Notify("Dam Seek", "Đang chạy — vui lòng đợi", "info")
-        return
-    end
-    if Floor ~= "Mines" then
-        Functions.Notify("Dam Seek", "Chỉ dùng được ở Mines", "info")
-        return
-    end
+    if Globals.AutoDamRunning or Floor ~= "Mines" then return end
     Globals.AutoDamRunning = true
     Globals.AutoDamCancel = false
     task.spawn(function()
@@ -2648,7 +2632,7 @@ function Functions.RunAutoDam()
         local CutUntil = 0
         local Cut = RemotesFolder:FindFirstChild("Cutscene")
         local CutConn = Cut and Cut.OnClientEvent:Connect(function() CutUntil = tick() + 7 end)
-        local Visited, Done = {}, 0
+        local Visited = {}
         local Deadline = tick() + 180
 
         local function Aborted()
@@ -2656,7 +2640,6 @@ function Functions.RunAutoDam()
                 or Humanoid.Health <= 0 or tick() > Deadline
         end
 
-        -- Mỗi van chỉ được xử lý đúng 1 lần (Visited) nên không bao giờ quay lại cùng một mục tiêu
         local function GetNextPump()
             local Highest, Obj = -69420, nil
             for _, O in Objects.Objectives do
@@ -2678,27 +2661,18 @@ function Functions.RunAutoDam()
                 local PumpStart = tick()
                 while not Aborted() and Pump.Parent and Pump:GetAttribute("Abysall_Completed") ~= true do
                     task.wait(0.1)
-                    if tick() - PumpStart > 40 then break end -- van không phản hồi: bỏ qua, không quay lại
+                    if tick() - PumpStart > 40 then break end
                     if tick() < CutUntil or not Character then continue end
                     pcall(function() Character:PivotTo(Pump:GetPivot()) end)
                     local Prompt = Pump:FindFirstChild("ValvePrompt", true)
                     if Prompt then Functions.ForceFirePrompt(Prompt) end
                 end
-                if Pump:GetAttribute("Abysall_Completed") == true then Done += 1 end
                 task.wait(0.1)
             end
         end)
 
         if CutConn then CutConn:Disconnect() end
-        local Interrupted = Aborted()
         Globals.AutoDamRunning = false
-        if Interrupted then
-            Functions.Notify("Dam Seek", "Đã dừng giữa chừng", "info")
-        elseif Done == 0 then
-            Functions.Notify("Dam Seek", "Không tìm thấy van nước", "info")
-        else
-            Functions.Notify("Dam Seek", "Đã hoàn thành Dam Seek", "success")
-        end
     end)
 end
 
@@ -2767,7 +2741,7 @@ function Functions.HandleCharacter(NewChar)
         if not Character or not Humanoid or not RootPart or not Collision then return end
 
         if State.SpeedBoost and not State.Freecam and Humanoid.WalkSpeed ~= State.SpeedValue then Humanoid.WalkSpeed = State.SpeedValue end
-        -- ===== Anti Rush / Ambush =====
+
         local AR = Globals.AntiRush
         local IsFools = Floor == "Fools" or Floor == "OldHotel"
         local InMinecart = Functions.GetMinecart()
@@ -2778,14 +2752,13 @@ function Functions.HandleCharacter(NewChar)
             elseif AR.Hold > tick() + AntiRushCfg.Hold then AR.Hold = tick() + AntiRushCfg.Hold end
         end
         AR.Wants = State.AntiRush == true and Safe and tick() < AR.Hold
-        -- Gặp bậc thang/chỗ cao: tạm đứng lên + cho phép nhảy để leo lên được, rồi hạ lại sau 0.9s (tránh giật lên/xuống liên tục trên dốc)
+
         if AR.Wants and not IsFools and Functions.DetectStepAhead() then AR.StepHold = tick() + 0.9 end
         local StepUp = AR.StepHold ~= nil and tick() < AR.StepHold
         Functions.SetAntiRushSink(AR.Wants and not IsFools and not StepUp)
         local Drop = (AR.Sunk and AR.OldHip) and math.max(0, AR.OldHip - Humanoid.HipHeight) or 0
         AR.Drop = Drop
 
-        -- Khoá nhảy khi Anti Rush đang hạ thấp: tránh auto-jump (đi qua thảm/bậc thấp) làm nhân vật bật lên và bị Rush giết
         if (AR.Wants or AR.Drop > 0.05) and not StepUp then
             if AR.OldAutoJump == nil then AR.OldAutoJump = Humanoid.AutoJumpEnabled end
             if Humanoid.AutoJumpEnabled then Humanoid.AutoJumpEnabled = false end
@@ -2811,8 +2784,6 @@ function Functions.HandleCharacter(NewChar)
         end
         Globals.WallPassPrev = State.WallPass and true or false
         local NoCol = State.WallPass or Globals.WallPassLinger == true
-
-        -- ===== Tắt va chạm các part của nhân vật (đi qua vật cản thấp khi cúi; va chạm thật do CollisionClone đảm nhiệm) =====
 
         if IsFools then
             local SpoofOffset = (AR.Wants and 200) or 0
@@ -2861,7 +2832,7 @@ function Functions.HandleCharacter(NewChar)
                 Globals.WallPassY = RootPart.Position.Y
                 Globals.WallPassPrevDrop = Drop
             end
-            -- Anti Rush hạ root: kéo mốc độ cao theo để hai tính năng không tranh chấp
+
             Globals.WallPassY = Globals.WallPassY - (Drop - Globals.WallPassPrevDrop)
             Globals.WallPassPrevDrop = Drop
             local Dir = Vector3.zero
@@ -2944,7 +2915,6 @@ end)
     end)
 end
 
--- ===== Module ObjectHandler (Modules/ObjectHandler.lua): đăng ký đối tượng + ESP + khoá part Seek =====
 do
     local Ok, Err = pcall(Modules.ObjectHandler.Init, {
         State = State, Functions = Functions, Objects = Objects, Connections = Connections, ObjConns = ObjConns,
