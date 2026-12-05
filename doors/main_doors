@@ -10,6 +10,28 @@ end
 local UILibrary = SafeLoad("https://raw.githubusercontent.com/congkun432-ops/CongSkibidiHub/refs/heads/main/menu_raw")
 local ESP = SafeLoad("https://raw.githubusercontent.com/congkun432-ops/CongSkibidiHub/refs/heads/main/doors/esplbri_v2")
 if not UILibrary or not ESP then warn("[CourierCat] Dừng script vì thiếu thư viện UI/ESP (mạng hoặc executor không hỗ trợ HttpGet)."); return end
+
+-- ===== Nạp module từ xa (executor không có ModuleScript cục bộ) =====
+-- Có thể ghi đè nguồn bằng getgenv().CourierCatModuleBase (đường dẫn kết thúc bằng "/") khi thử nghiệm/self-host.
+local ModuleBase = (getgenv and getgenv().CourierCatModuleBase)
+    or "https://raw.githubusercontent.com/congkun432-ops/CongSkibidiHub/refs/heads/main/doors/"
+-- Api = phiên bản giao diện mà script chính yêu cầu; module trả Api khác sẽ bị từ chối (tránh lệch phiên bản)
+local ModuleManifest = {
+    ObjectHandler = { File = "Modules/ObjectHandler.lua", Api = 1 },
+}
+local Modules = {}
+for Name, Info in pairs(ModuleManifest) do
+    local Mod = SafeLoad(ModuleBase .. Info.File)
+    if type(Mod) ~= "table" or type(Mod.Init) ~= "function" then
+        warn("[CourierCat] Dừng script: module bắt buộc '" .. Name .. "' không tải được hoặc không hợp lệ.")
+        return
+    end
+    if Mod.ApiVersion ~= Info.Api then
+        warn(("[CourierCat] Dừng script: module '%s' phiên bản API %s, script chính cần %s."):format(Name, tostring(Mod.ApiVersion), tostring(Info.Api)))
+        return
+    end
+    Modules[Name] = Mod
+end
 local CloneRef = cloneref or function(O) return O end
 local Players = CloneRef(game:GetService("Players"))
 local Workspace = CloneRef(workspace)
@@ -58,9 +80,10 @@ FakeEvents.Surge_Real   = RemotesFolder and RemotesFolder:FindFirstChild("SurgeR
 local ModuleRefs = { Screech = nil, GlitchScreech = nil, Shade = nil, A90 = nil, Dread = nil, SpiderJumpscare = nil }
 local JumpscareModules = {}
 
-local Services = setmetatable({}, { __index = function(_, n) return CloneRef(game:GetService(n)) end })
+local Services = setmetatable({}, { __index = function(T, n) local S = CloneRef(game:GetService(n)); rawset(T, n, S); return S end })
 
-local Connections, ESPConnections, Functions = {}, {}, {}
+local Connections, Functions = {}, {}
+local ObjConns = setmetatable({}, { __mode = "k" })
 Connections.FloorTracker = GameData.Floor:GetPropertyChangedSignal("Value"):Connect(function() Floor = GameData.Floor.Value end)
 local FakePrompts = {}
 
@@ -70,6 +93,22 @@ local Objects = {
     Obstructions = {}, EventTriggers = {}, SeekObstructions = {}, SeekHighlights = {},
     EyestalkHighlights = {}, SeekNodes = {}, SeekDuckBoards = {}, SeekBridges = {}, PathLights = {}, Traps = {},
 }
+
+local ObjSet = {}
+for _, K in { "Items", "Chests", "Gold", "Doors" } do ObjSet[K] = setmetatable({}, { __mode = "k" }) end
+local function Reg(Name, Obj) table.insert(Objects[Name], Obj); ObjSet[Name][Obj] = true end
+
+local GetRemote
+do
+    local Cache = {}
+    GetRemote = function(Name)
+        local R = Cache[Name]
+        if R and R.Parent then return R end
+        R = RemotesFolder and RemotesFolder:FindFirstChild(Name) or nil
+        Cache[Name] = R
+        return R
+    end
+end
 
 local function _RandStr()
     local chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -151,10 +190,11 @@ local AllowedNames = {
     Rooms_Locker=true, Toolbox=true, Toolbox_Locked=true, Locker_Small_Locked=true,
     GiggleCeiling=true, GloomPile=true, DoorFake=true, FakeDoor=true, SideroomSpace=true,
     ScaryWall=true, BananaPeel=true, Seek_Arm=true, ChandelierObstruction=true, SeekFloodline=true, TriggerEventCollision=true,
-    LeverForGate=true, LiveHintBook=true,
+    LeverForGate=true, LiveHintBook=true, LotusPetalPickup=true,
     PathLights=true, SeekMovingNewClone=true, RunnerNodes=true, DuckBoard=true, Bridge=true,
     Padlock=true, GoldPile=true,
     ElevatorBreaker = true,
+    WaterPump = true,
         ElevatorCar     = true,
     MinesAnchor     = true,
 }
@@ -180,20 +220,114 @@ function Functions.IsCrouching()
 end
 -- ===== Anti Rush / Ambush =====
 -- Rush/Ambush chỉ gây sát thương dựa trên vị trí dọc của HumanoidRootPart + trạng thái cúi mà server nhận.
+-- Cơ chế hạ thấp lấy từ log chẩn đoán của script tham chiếu (một lần, không ghi vị trí/CFrame mỗi khung):
+--   1) Humanoid.HipHeight 2.775 -> 0.0001            (root hạ xuống sát sàn)
+--   2) LowerTorso.RootRigAttachment.Position.Y -0.574 -> -2.300 (dịch thân người lên so với root 1.726 => thân/chân gần như giữ nguyên, chỉ root chìm)
+--   3) Collision / CollisionCrouch / CollisionPart bị làm dẹt: (5.5,3,3)->(1,0.001,5), (3,3,3)->(1,1,3), (1,1,1)->(1,0.001,5)
+-- Kết quả: thân + phần lớn chân vẫn trên sàn, chỉ bàn chân/nửa dưới cẳng chân chìm; hộp va chạm dẹt nên tường/gờ không đẩy nhân vật lên.
 local AntiRushCfg = {
-    Ramp = 30, Hold = 0.6, MinHip = -3, -- MinHip âm: cho phép hạ sâu hơn mức HipHeight gốc
-    Ranges = { RushMoving = 85, AmbushMoving = 150, GlitchRush = 90, GlitchAmbush = 175, BackdoorRush = 85 },
+    Hold = 0.3,
+    SinkHip = 0.0001,
+    RefHip = 2.775,        -- HipHeight của rig trong log; dịch attachment được co giãn theo HipHeight thực tế
+    AttachShift = 1.726,   -- -0.574 -> -2.300
+    Sizes = {              -- theo tên part
+        Collision = Vector3.new(1, 0.001, 5), CollisionPart = Vector3.new(1, 0.001, 5), CollisionCrouch = Vector3.new(1, 1, 3),
+    },
+    -- Nhận diện theo tên chính xác của Model ngay dưới Workspace (không dùng khoảng cách)
+    Entities = { RushMoving = "Rush", GlitchRush = "Rush", BackdoorRush = "Rush", A60 = "Rush",
+                 AmbushMoving = "Ambush", GlitchAmbush = "Ambush", A120 = "Ambush" },
 }
 
-function Functions.GetNearestRushEntity()
-    for _, Entity in Workspace:GetChildren() do
-        local Range = AntiRushCfg.Ranges[Entity.Name]
-        if Range then
-            local Part = Entity.PrimaryPart or Entity:FindFirstChildWhichIsA("BasePart", true)
-            if Part and LocalPlayer:DistanceFromCharacter(Part.Position) < Range then return Entity end
+local RushActive = {} -- [Model] = "Rush" | "Ambush"
+local function RegisterRushEntity(E)
+    local Kind = AntiRushCfg.Entities[E.Name]
+    if Kind and E:IsA("Model") and E.Parent == Workspace then RushActive[E] = Kind end
+end
+for _, E in Workspace:GetChildren() do RegisterRushEntity(E) end
+Connections.RushAdded = Workspace.ChildAdded:Connect(RegisterRushEntity)
+Connections.RushRemoved = Workspace.ChildRemoved:Connect(function(E) RushActive[E] = nil end)
+-- Bật/tắt trạng thái hạ thấp. Chỉ chạy khi đổi trạng thái (không lặp mỗi khung) nên không gây giật.
+function Functions.SetAntiRushSink(On)
+    local AR = Globals.AntiRush
+    if not AR or not Humanoid or not Character then return end
+    if On == (AR.Sunk == true) then return end
+    if On then
+        AR.Sunk = true
+        local Saved = { Sizes = {}, Hip = Humanoid.HipHeight }
+        AR.Saved = Saved
+        AR.OldHip = Saved.Hip
+        local Torso = Character:FindFirstChild("LowerTorso")
+        local Att = Torso and Torso:FindFirstChild("RootRigAttachment")
+        if Att then
+            Saved.Att, Saved.AttPos = Att, Att.Position
+            local Scale = Saved.Hip > 0 and (Saved.Hip / AntiRushCfg.RefHip) or 1
+            Att.Position = Att.Position - Vector3.new(0, AntiRushCfg.AttachShift * Scale, 0)
+        end
+        local Targets = { Collision, CollisionPart, CollisionClone, CollisionPartClone }
+        for _, P in { Collision, CollisionClone } do
+            local Crouch = P and P:FindFirstChild("CollisionCrouch")
+            if Crouch then table.insert(Targets, Crouch) end
+        end
+        for _, P in Targets do
+            if P and P.Parent and Saved.Sizes[P] == nil then
+                local Base = P.Name:gsub("Clone$", "")
+                local New = AntiRushCfg.Sizes[Base]
+                if New then Saved.Sizes[P] = P.Size; P.Size = New end
+            end
+        end
+        Humanoid.HipHeight = AntiRushCfg.SinkHip
+    else
+        local Saved = AR.Saved
+        AR.Sunk = false
+        AR.Saved = nil
+        AR.OldHip = nil
+        if not Saved then return end
+        if Humanoid.Parent then Humanoid.HipHeight = Saved.Hip end
+        if Saved.Att and Saved.Att.Parent then Saved.Att.Position = Saved.AttPos end
+        for P, Size in Saved.Sizes do
+            if P.Parent then P.Size = Size end
         end
     end
-    return nil
+end
+
+-- Có Rush/Ambush đang tồn tại hay không (không tính khoảng cách). Trả về (Model, "Rush"/"Ambush").
+function Functions.GetActiveRushEntity()
+    for Entity, Kind in RushActive do
+        if Entity.Parent == Workspace then return Entity, Kind end
+        RushActive[Entity] = nil
+    end
+end
+
+-- Dò bậc thang/chỗ cao phía trước (cao 0.8–5 studs, mặt trên đi được). Thảm mỏng (<0.8) bị bỏ qua.
+function Functions.DetectStepAhead()
+    local AR = Globals.AntiRush
+    if not AR or not Humanoid or not RootPart or not Character then return false end
+    local M = Humanoid.MoveDirection
+    local Dir = Vector3.new(M.X, 0, M.Z)
+    if Dir.Magnitude < 0.1 then return false end
+    Dir = Dir.Unit
+    local P = AR.RayParams
+    if not P then
+        P = RaycastParams.new()
+        P.FilterType = Enum.RaycastFilterType.Exclude
+        P.RespectCanCollide = true
+        AR.RayParams = P
+    end
+    P.FilterDescendantsInstances = { Character }
+    local Org = RootPart.Position
+    local Down = Workspace:Raycast(Org + Vector3.new(0, 4, 0), Vector3.new(0, -16, 0), P)
+    if not Down then return false end
+    -- đang đứng trên mặt nghiêng (dốc) -> luôn đứng lên để không bị kẹt/giật
+    if Down.Normal.Y < 0.97 then return true end
+    local FeetY = Down.Position.Y
+    local Low = Workspace:Raycast(Vector3.new(Org.X, FeetY + 0.2, Org.Z), Dir * 3.5, P)
+    if not Low then return false end
+    -- phía trước là mặt nghiêng (chân dốc) -> đứng lên trước khi chạm
+    if Low.Normal.Y > 0.15 and Low.Normal.Y < 0.97 then return true end
+    local Top = Workspace:Raycast(Low.Position + Dir * 0.3 + Vector3.new(0, 5.5, 0), Vector3.new(0, -7, 0), P)
+    if not Top or Top.Normal.Y < 0.7 then return false end
+    local H = Top.Position.Y - FeetY
+    return H >= 0.8 and H <= 5
 end
 
 function Functions.IsCrouchForced()
@@ -334,8 +468,12 @@ function Functions.GetNearestDuckBoard()
     return Nearest.Object
 end
 
-local DoorReachConnections = {}
 local DoorReachTargets     = {}
+local DoorReachState       = {
+    Last    = setmetatable({}, { __mode = "k" }),
+    Done    = setmetatable({}, { __mode = "k" }),
+    Watched = setmetatable({}, { __mode = "k" }),
+}
 local DoorReachEnabled     = false
 local DoorReachDistance    = 75
 local DoorReachCooldown    = 1.5
@@ -347,58 +485,40 @@ local function IsDoorObject(obj)
 end
 
 function Functions.SetupDoorReach(DoorObject)
-    if not DoorObject or DoorReachConnections[DoorObject] then return end
+    if not DoorObject or DoorReachState.Watched[DoorObject] then return end
     if not IsDoorObject(DoorObject) then return end
-
-    local lastFire = tick()
-
-    local conn
-    conn = RunService.Heartbeat:Connect(function()
-        if not DoorObject or not DoorObject.Parent then
-            conn:Disconnect()
-            DoorReachConnections[DoorObject] = nil
-            return
-        end
-
-        local DoorPart   = DoorObject:FindFirstChild("Door")
-        local ClientOpen = DoorObject:FindFirstChild("ClientOpen")
-        if DoorPart and ClientOpen then
-            if LocalPlayer:DistanceFromCharacter(DoorPart.Position) < DoorReachDistance
-                and tick() - lastFire > DoorReachCooldown
-                and (DoorReachEnabled or Functions.GetMinecart())
-            then
-                ClientOpen:FireServer()
-                lastFire = tick()
-                Globals.LastDoorFire = tick()
-            end
-        end
-    end)
-
-    DoorReachConnections[DoorObject] = conn
-
+    DoorReachState.Watched[DoorObject] = true
+    DoorReachState.Last[DoorObject] = tick()
+    table.insert(DoorReachTargets, DoorObject)
     task.spawn(function()
-        local OpenSound = DoorObject:WaitForChild("Door"):WaitForChild("Open")
-        OpenSound.Played:Once(function()
-            conn:Disconnect()
-        end)
-    end)
-
-    DoorObject.Destroying:Connect(function()
-        local c = DoorReachConnections[DoorObject]
-        if c then c:Disconnect(); DoorReachConnections[DoorObject] = nil end
+        local DoorPart = DoorObject:WaitForChild("Door", 30)
+        local OpenSound = DoorPart and DoorPart:WaitForChild("Open", 30)
+        if OpenSound then
+            OpenSound.Played:Once(function() DoorReachState.Done[DoorObject] = true end)
+        end
     end)
 end
 
 function Functions.ScanAllDoors()
-    for _, obj in ipairs(Workspace:GetDescendants()) do
-        if IsDoorObject(obj) then
-            task.spawn(Functions.SetupDoorReach, obj)
-        end
+    for _, obj in ipairs(CurrentRooms:GetDescendants()) do
+        if IsDoorObject(obj) then Functions.SetupDoorReach(obj) end
     end
 end
-Connections.DoorReachDetection = Workspace.DescendantAdded:Connect(function(obj)
-    if DoorReachEnabled and IsDoorObject(obj) then
-        task.spawn(Functions.SetupDoorReach, obj)
+
+Connections.DoorReachLoop = RunService.Heartbeat:Connect(function()
+    if #DoorReachTargets == 0 then return end
+    if not (DoorReachEnabled or Functions.GetMinecart()) then return end
+    local Now = tick()
+    local Last, Done = DoorReachState.Last, DoorReachState.Done
+    for _, Door in DoorReachTargets do
+        if Done[Door] or not Door.Parent or Now - Last[Door] <= DoorReachCooldown then continue end
+        local DoorPart = Door:FindFirstChild("Door")
+        local ClientOpen = Door:FindFirstChild("ClientOpen")
+        if DoorPart and ClientOpen and LocalPlayer:DistanceFromCharacter(DoorPart.Position) < DoorReachDistance then
+            ClientOpen:FireServer()
+            Last[Door] = Now
+            Globals.LastDoorFire = Now
+        end
     end
 end)
 
@@ -424,10 +544,95 @@ local ItemNames = {
 ["FuseObtain"] = "Cầu chì",
 }
 
+local ESPTaken, ESPWatch = {}, {}
+-- Vật phẩm quan trọng: hiện trước N phòng phía trước (giống ESP cửa)
+local ESPLookAhead = 3
+local LookAheadNames = { FuseObtain = true, GeneratorFuse = true, Key = true, KeyObtain = true, ElectricalKeyObtain = true }
+
+function Functions.IsChestVine(Name)
+    return (string.lower(Name):gsub("[%s_]", "")) == "chestvine"
+end
+
+function Functions.WatchTaken(Orig, Obj, Opt, RoomBased)
+    local Rec = ESPWatch[Obj]
+    if Rec then Rec.Opt = Opt; Rec.RoomBased = RoomBased; return end
+    local Prompts = {}
+    for _, D in Orig:GetDescendants() do
+        if D:IsA("ProximityPrompt") then table.insert(Prompts, D) end
+    end
+    if #Prompts == 0 then return end
+    Rec = { Opt = Opt, RoomBased = RoomBased, Hidden = false, Pending = false }
+    ESPWatch[Obj] = Rec
+    local Conns = {}
+    local function Cleanup()
+        for _, C in Conns do C:Disconnect() end
+        table.clear(Conns)
+    end
+    local function Check()
+        Rec.Pending = false
+        if ESPTaken[Obj] or not Obj.Parent then return end
+        local Existing, Alive = false, false
+        for _, P in Prompts do
+            if P.Parent and P:IsDescendantOf(Orig) then
+                Existing = true
+                if P.Enabled then Alive = true; break end
+            end
+        end
+        if not Existing then
+            ESPTaken[Obj] = true; Rec.Hidden = true
+            Functions.RemoveESP(Obj)
+            Cleanup()
+        elseif not Alive then
+            if not Rec.Hidden then Rec.Hidden = true; Functions.RemoveESP(Obj) end
+        elseif Rec.Hidden then
+            Rec.Hidden = false
+            Functions.AddESP(Rec.Opt, Rec.RoomBased)
+        end
+    end
+    local function Schedule()
+        if Rec.Pending then return end
+        Rec.Pending = true
+        task.delay(0.3, Check)
+    end
+    for _, P in Prompts do
+        table.insert(Conns, P.Destroying:Connect(Schedule))
+        table.insert(Conns, P.AncestryChanged:Connect(Schedule))
+        table.insert(Conns, P:GetPropertyChangedSignal("Enabled"):Connect(Schedule))
+    end
+    Obj.Destroying:Once(function()
+        Cleanup()
+        ESPWatch[Obj] = nil; ESPTaken[Obj] = nil
+    end)
+end
+
+local RoomESP = {}
+local RoomESPHooked = setmetatable({}, { __mode = "k" })
+
+local function RoomVisible(Obj, Ahead, CR)
+    local OR = tonumber(Obj:GetAttribute("ParentRoom"))
+    if OR == nil then return false end
+    return OR == CR or (OR == CR + 1 and ObjSet.Doors[Obj] == true) or (Ahead > 0 and OR >= CR and OR <= CR + Ahead)
+end
+
+Connections.RoomESPHandler = LocalPlayer:GetAttributeChangedSignal("CurrentRoom"):Connect(function()
+    local CR = tonumber(LocalPlayer:GetAttribute("CurrentRoom")) or 0
+    for Obj, Rec in RoomESP do
+        if not Obj.Parent then
+            RoomESP[Obj] = nil
+            ESP:RemoveESP(Obj)
+        else
+            local Opt = Rec.Opt
+            if ESP.ColorTable[Obj] then Opt.Color = ESP.ColorTable[Obj] end
+            if RoomVisible(Obj, Rec.Ahead, CR) then ESP:AddESP(Opt) else ESP:RemoveESP(Obj) end
+        end
+    end
+end)
+
 function Functions.AddESP(Opt, RoomBased)
     local Obj = Opt.Object; if not Obj then return end
+    local Orig = Obj
     if type(Opt.Text) == "string" then Opt.Text = I18N.Tr(Opt.Text) end
-    if table.find(ESPBlacklist, Obj) then return end
+    if ESPBlacklist[Obj] then return end
     if not Obj:IsA("BasePart") and not Obj:IsA("Model") then
         local Found = nil
         for _, Desc in Obj:GetDescendants() do
@@ -435,21 +640,26 @@ function Functions.AddESP(Opt, RoomBased)
         end
         if Found then Opt.Object = Found; Obj = Found else return end
     end
+    if ESPTaken[Obj] then return end
+    local Rec = ESPWatch[Obj]
+    if Rec and Rec.Hidden then Rec.Opt = Opt; Rec.RoomBased = RoomBased; return end
+    if not Rec and (ObjSet.Items[Orig] or ObjSet.Chests[Orig] or ObjSet.Gold[Orig]) then
+        Functions.WatchTaken(Orig, Obj, Opt, RoomBased)
+    end
     if RoomBased then
         local CR = tonumber(LocalPlayer:GetAttribute("CurrentRoom")) or 0
-        local OR = tonumber(Obj:GetAttribute("ParentRoom"))
-        if OR == CR or (table.find(Objects.Doors, Obj) and OR == CR + 1) then ESP:AddESP(Opt) end
-        local Conn = LocalPlayer:GetAttributeChangedSignal("CurrentRoom"):Connect(function()
-            if ESP.ColorTable[Obj] then Opt.Color = ESP.ColorTable[Obj] end
-            local NR = tonumber(LocalPlayer:GetAttribute("CurrentRoom")) or 0
-            local NOR = tonumber(Obj:GetAttribute("ParentRoom"))
-            if NOR == NR or (table.find(Objects.Doors, Obj) and NOR == NR + 1) then ESP:AddESP(Opt) else ESP:RemoveESP(Obj) end
-        end)
-        table.insert(Connections, Conn); ESPConnections[Obj] = Conn
-        Obj.Destroying:Once(function()
-            Conn:Disconnect(); ESP:RemoveESP(Obj)
-            local P = table.find(Connections, Conn); if P then table.remove(Connections, P) end
-        end)
+        local Ahead = LookAheadNames[Orig.Name] and ESPLookAhead or 0
+        local Existing = RoomESP[Obj]
+        if Existing then
+            Existing.Opt = Opt; Existing.Ahead = Ahead
+        else
+            RoomESP[Obj] = { Opt = Opt, Ahead = Ahead }
+        end
+        if not RoomESPHooked[Obj] then
+            RoomESPHooked[Obj] = true
+            Obj.Destroying:Once(function() RoomESP[Obj] = nil; ESP:RemoveESP(Obj) end)
+        end
+        if RoomVisible(Obj, Ahead, CR) then ESP:AddESP(Opt) end
     else
         ESP:AddESP(Opt)
     end
@@ -464,33 +674,16 @@ function Functions.RemoveESP(Obj)
         end
         if Found then Obj = Found end
     end
-    local C = ESPConnections[Obj]
-    if C then C:Disconnect(); ESPConnections[Obj] = nil; local P = table.find(Connections, C); if P then table.remove(Connections, P) end end
+    RoomESP[Obj] = nil
     ESP:RemoveESP(Obj)
 end
 
-function Functions.BlacklistESP(Obj) table.insert(ESPBlacklist, Obj) end
+function Functions.BlacklistESP(Obj) ESPBlacklist[Obj] = true end
 
 function Functions.GetEntityText(Obj)
     if not (State and State.EntityNameESP) then return "" end
     local Data = Entities[Obj.Name]
     return Data and I18N.Tr(Data.Alias) or Obj.Name
-end
-
-local FigureNames = { FigureRig = true, FigureRagdoll = true, Figure = true }
-
-function Functions.GetNearestFigure()
-    local Nearest = { Distance = math.huge, Object = nil }
-    for _, Object in ipairs(Objects.Entities) do
-        if Object and Object:IsA("Model") and Object.PrimaryPart and FigureNames[Object.Name] then
-            local D = LocalPlayer:DistanceFromCharacter(Object.PrimaryPart.Position)
-            if D < Nearest.Distance and D < 25 then
-                Nearest.Distance = D
-                Nearest.Object = Object
-            end
-        end
-    end
-    return Nearest.Object
 end
 
 function Functions.GetLibraryCode()
@@ -523,270 +716,39 @@ function Functions.GetLibraryCode()
     return Floor == "Fools" and "__________" or "_____"
 end
 
--- ============================================================
--- MÃ HOÁ FILE CÀI ĐẶT
--- PBKDF2-HMAC-SHA256 (tạo khoá) + ChaCha20 (mã hoá) + HMAC-SHA256 (chống sửa file)
--- Viết bằng Luau thuần, không phụ thuộc executor.
--- ============================================================
-local Crypto = {}
-do
-    local band, bor, bxor, bnot = bit32.band, bit32.bor, bit32.bxor, bit32.bnot
-    local rrot, lrot, rshift = bit32.rrotate, bit32.lrotate, bit32.rshift
-    local MOD = 4294967296
-    local K = {
-        0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
-        0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
-        0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
-        0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
-        0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
-        0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
-        0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
-        0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2,
-    }
-
-    local function sha256(msg)
-        local h1, h2, h3, h4 = 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a
-        local h5, h6, h7, h8 = 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
-        local len = #msg
-        msg = msg .. "\128" .. string.rep("\0", (55 - len) % 64) .. "\0\0\0\0" .. string.pack(">I4", len * 8)
-        local w = table.create(64, 0)
-        for chunk = 1, #msg, 64 do
-            for i = 1, 16 do
-                w[i] = (string.unpack(">I4", msg, chunk + (i - 1) * 4))
-            end
-            for i = 17, 64 do
-                local a, b = w[i - 15], w[i - 2]
-                local s0 = bxor(rrot(a, 7), rrot(a, 18), rshift(a, 3))
-                local s1 = bxor(rrot(b, 17), rrot(b, 19), rshift(b, 10))
-                w[i] = (w[i - 16] + s0 + w[i - 7] + s1) % MOD
-            end
-            local a, b, c, d, e, f, g, h = h1, h2, h3, h4, h5, h6, h7, h8
-            for i = 1, 64 do
-                local S1 = bxor(rrot(e, 6), rrot(e, 11), rrot(e, 25))
-                local ch = bxor(band(e, f), band(bnot(e), g))
-                local t1 = (h + S1 + ch + K[i] + w[i]) % MOD
-                local S0 = bxor(rrot(a, 2), rrot(a, 13), rrot(a, 22))
-                local maj = bxor(band(a, b), band(a, c), band(b, c))
-                local t2 = (S0 + maj) % MOD
-                h = g; g = f; f = e
-                e = (d + t1) % MOD
-                d = c; c = b; b = a
-                a = (t1 + t2) % MOD
-            end
-            h1 = (h1 + a) % MOD; h2 = (h2 + b) % MOD; h3 = (h3 + c) % MOD; h4 = (h4 + d) % MOD
-            h5 = (h5 + e) % MOD; h6 = (h6 + f) % MOD; h7 = (h7 + g) % MOD; h8 = (h8 + h) % MOD
-        end
-        return string.pack(">I4I4I4I4I4I4I4I4", h1, h2, h3, h4, h5, h6, h7, h8)
-    end
-
-    local function xorstr(a, b)
-        local t = table.create(#a)
-        for i = 1, #a do t[i] = string.char(bxor(string.byte(a, i), string.byte(b, i))) end
-        return table.concat(t)
-    end
-
-    local function hmac(key, msg)
-        if #key > 64 then key = sha256(key) end
-        key = key .. string.rep("\0", 64 - #key)
-        local ik = xorstr(key, string.rep("\54", 64))
-        local ok = xorstr(key, string.rep("\92", 64))
-        return sha256(ok .. sha256(ik .. msg))
-    end
-    Crypto.hmac = hmac
-    Crypto.sha256 = sha256
-
-    function Crypto.pbkdf2(password, salt, iters, blocks)
-        local out = {}
-        for i = 1, blocks do
-            local u = hmac(password, salt .. string.pack(">I4", i))
-            local t = u
-            for _ = 2, iters do
-                u = hmac(password, u)
-                t = xorstr(t, u)
-            end
-            out[i] = t
-        end
-        return table.concat(out)
-    end
-
-    local function qr(s, a, b, c, d)
-        s[a] = (s[a] + s[b]) % MOD; s[d] = lrot(bxor(s[d], s[a]), 16)
-        s[c] = (s[c] + s[d]) % MOD; s[b] = lrot(bxor(s[b], s[c]), 12)
-        s[a] = (s[a] + s[b]) % MOD; s[d] = lrot(bxor(s[d], s[a]), 8)
-        s[c] = (s[c] + s[d]) % MOD; s[b] = lrot(bxor(s[b], s[c]), 7)
-    end
-
-    local function chachaBlock(key, counter, nonce)
-        local init = { 0x61707865, 0x3320646e, 0x79622d32, 0x6b206574 }
-        for i = 0, 7 do init[5 + i] = (string.unpack("<I4", key, i * 4 + 1)) end
-        init[13] = counter
-        for i = 0, 2 do init[14 + i] = (string.unpack("<I4", nonce, i * 4 + 1)) end
-        local s = table.clone(init)
-        for _ = 1, 10 do
-            qr(s, 1, 5, 9, 13); qr(s, 2, 6, 10, 14); qr(s, 3, 7, 11, 15); qr(s, 4, 8, 12, 16)
-            qr(s, 1, 6, 11, 16); qr(s, 2, 7, 12, 13); qr(s, 3, 8, 9, 14); qr(s, 4, 5, 10, 15)
-        end
-        local out = table.create(16)
-        for i = 1, 16 do out[i] = string.pack("<I4", (s[i] + init[i]) % MOD) end
-        return table.concat(out)
-    end
-
-    -- mã hoá và giải mã dùng chung một hàm (stream cipher)
-    function Crypto.chacha20(key, nonce, data)
-        local out = {}
-        local counter = 1
-        for pos = 1, #data, 64 do
-            local blk = string.sub(data, pos, pos + 63)
-            local ks = chachaBlock(key, counter, nonce)
-            out[#out + 1] = xorstr(blk, string.sub(ks, 1, #blk))
-            counter = counter + 1
-        end
-        return table.concat(out)
-    end
-
-    function Crypto.tohex(s)
-        return (string.gsub(s, ".", function(c) return string.format("%02x", string.byte(c)) end))
-    end
-
-    function Crypto.fromhex(h)
-        if #h % 2 ~= 0 or string.find(h, "[^0-9a-fA-F]") then return nil end
-        return (string.gsub(h, "%x%x", function(x) return string.char(tonumber(x, 16)) end))
-    end
-
-    -- so sánh không rò rỉ thời gian
-    function Crypto.equal(a, b)
-        if #a ~= #b then return false end
-        local diff = 0
-        for i = 1, #a do diff = bor(diff, bxor(string.byte(a, i), string.byte(b, i))) end
-        return diff == 0
-    end
-
-    local RandCounter = 0
-    function Crypto.randomBytes(n)
-        local rng = Random.new()
-        local pool = { tostring(tick()), tostring(os.clock()), tostring(os.time()) }
-        for _ = 1, 8 do pool[#pool + 1] = tostring(rng:NextNumber()) end
-        pcall(function() pool[#pool + 1] = game:GetService("HttpService"):GenerateGUID(false) end)
-        pcall(function() pool[#pool + 1] = game:GetService("HttpService"):GenerateGUID(false) end)
-        pcall(function()
-            if typeof(crypt) == "table" and typeof(crypt.generatebytes) == "function" then
-                pool[#pool + 1] = tostring(crypt.generatebytes(32))
-            end
-        end)
-        RandCounter = RandCounter + 1
-        pool[#pool + 1] = tostring(RandCounter)
-        local seed = sha256(table.concat(pool, "|"))
-        local out, i = {}, 0
-        while #table.concat(out) < n do
-            i = i + 1
-            out[#out + 1] = hmac(seed, string.pack(">I4", i))
-        end
-        return string.sub(table.concat(out), 1, n)
-    end
-end
-
-local HubFolder      = "CourierCatHub"
-local SettingsFile   = HubFolder .. "/Settings.dat"
-local KeyFile        = HubFolder .. "/Key.dat"
--- tên file cũ nằm ngoài thư mục, chỉ dùng để chuyển vào trong thư mục
-local OldRootFiles   = {
-    { "CongSkibidiHub_DoorsTest_Settings.dat", SettingsFile },
-    { "CongSkibidiHub_DoorsTest_Key.dat",      KeyFile },
-    { "SetChauPhiHub/Settings.dat", SettingsFile },
-    { "SetChauPhiHub/Key.dat",      KeyFile },
-}
-local LegacyFile     = "CongSkibidiHub_DoorsTest_Settings.json"
-local SettingsMagic  = "CSH2"
-local SettingsHttp   = game:GetService("HttpService")
-local SettingsData   = { Enabled = false, Values = {} }
-local PendingApply   = {}
-local SettingsCrypto = { Salt = nil, EncKey = nil, MacKey = nil }
+local HubFolder    = "CourierCatHub"
+local SettingsFile = HubFolder .. "/Settings.json"
+local LegacyFile   = "CongSkibidiHub_DoorsTest_Settings.json"
+local SettingsHttp = game:GetService("HttpService")
+local SettingsData = { Enabled = false, Values = {} }
+local PendingApply = {}
 
 local function SettingsFSReady()
     return typeof(isfile) == "function" and typeof(readfile) == "function" and typeof(writefile) == "function"
 end
 
--- tạo thư mục CourierCatHub và chuyển file cũ (nếu có) vào trong
 if SettingsFSReady() then
+    local FolderOk = false
     pcall(function()
-        if typeof(makefolder) == "function" and typeof(isfolder) == "function" and not isfolder(HubFolder) then
-            makefolder(HubFolder)
+        if typeof(makefolder) == "function" and typeof(isfolder) == "function" then
+            if not isfolder(HubFolder) then makefolder(HubFolder) end
+            FolderOk = isfolder(HubFolder)
         end
     end)
-    local FolderOk = false
-    pcall(function() FolderOk = typeof(isfolder) == "function" and isfolder(HubFolder) end)
-    if FolderOk then
-        for _, Pair in ipairs(OldRootFiles) do
-            pcall(function()
-                local Old, New = Pair[1], Pair[2]
-                if isfile(Old) and not isfile(New) then writefile(New, readfile(Old)) end
-                if isfile(Old) and isfile(New) and typeof(delfile) == "function" then delfile(Old) end
-            end)
-        end
-    else
-        -- executor không hỗ trợ thư mục: dùng tên file phẳng như cũ để không mất cài đặt
-        SettingsFile = OldRootFiles[1][1]
-        KeyFile      = OldRootFiles[2][1]
+    if not FolderOk then
+        SettingsFile = "CourierCatHub_Settings.json"
         I18N.File    = "CourierCatHub_Lang.dat"
     end
 end
 I18N.Load()
 
--- khoá gốc: 32 byte ngẫu nhiên tạo một lần cho mỗi máy, lưu ở file riêng, trộn thêm UserId
-local function GetMasterSecret()
-    local Master
-    pcall(function()
-        if isfile(KeyFile) then
-            local Raw = Crypto.fromhex((string.gsub(readfile(KeyFile), "%s", "")))
-            if Raw and #Raw == 32 then Master = Raw end
-        end
-    end)
-    if not Master then
-        Master = Crypto.randomBytes(32)
-        pcall(function() writefile(KeyFile, Crypto.tohex(Master)) end)
-    end
-    return Master .. "|" .. tostring(LocalPlayer and LocalPlayer.UserId or 0) .. "|CongSkibidiHub"
-end
-
-local function DeriveSettingsKeys(Salt)
-    local Keys = Crypto.pbkdf2(GetMasterSecret(), Salt, 1000, 2)
-    SettingsCrypto.Salt   = Salt
-    SettingsCrypto.EncKey = string.sub(Keys, 1, 32)
-    SettingsCrypto.MacKey = string.sub(Keys, 33, 64)
-end
-
-local function EncryptSettings(Plain)
-    if not SettingsCrypto.EncKey then DeriveSettingsKeys(Crypto.randomBytes(16)) end
-    local Nonce  = Crypto.randomBytes(12)
-    local Cipher = Crypto.chacha20(SettingsCrypto.EncKey, Nonce, Plain)
-    local Body   = SettingsMagic .. SettingsCrypto.Salt .. Nonce .. Cipher
-    return Crypto.tohex(Body .. Crypto.hmac(SettingsCrypto.MacKey, Body))
-end
-
--- trả về nil nếu file sai định dạng, bị sửa, hoặc không đúng khoá
-local function DecryptSettings(Raw)
-    local Bin = Crypto.fromhex((string.gsub(Raw, "%s", "")))
-    if not Bin or #Bin < 64 or string.sub(Bin, 1, 4) ~= SettingsMagic then return nil end
-    local Salt   = string.sub(Bin, 5, 20)
-    local Nonce  = string.sub(Bin, 21, 32)
-    local Tag    = string.sub(Bin, #Bin - 31)
-    local Cipher = string.sub(Bin, 33, #Bin - 32)
-    if SettingsCrypto.Salt ~= Salt then DeriveSettingsKeys(Salt) end
-    local Expected = Crypto.hmac(SettingsCrypto.MacKey, string.sub(Bin, 1, #Bin - 32))
-    if not Crypto.equal(Expected, Tag) then
-        SettingsCrypto.Salt, SettingsCrypto.EncKey, SettingsCrypto.MacKey = nil, nil, nil
-        return nil
-    end
-    return Crypto.chacha20(SettingsCrypto.EncKey, Nonce, Cipher)
-end
-
 local function SaveSettingsNow()
     if not SettingsFSReady() then return end
     pcall(function()
-        writefile(SettingsFile, EncryptSettings(SettingsHttp:JSONEncode({
+        writefile(SettingsFile, SettingsHttp:JSONEncode({
             Enabled = SettingsData.Enabled,
             Values  = SettingsData.Enabled and SettingsData.Values or {},
-        })))
+        }))
     end)
 end
 
@@ -799,15 +761,14 @@ end
 
 if SettingsFSReady() then
     pcall(function()
-        local Plain, Migrate
+        local Raw, Migrate
         if isfile(SettingsFile) then
-            Plain = DecryptSettings(readfile(SettingsFile))
+            Raw = readfile(SettingsFile)
         elseif isfile(LegacyFile) then
-            -- file cũ chưa mã hoá: đọc một lần, mã hoá lại rồi xoá bản cũ
-            Plain, Migrate = readfile(LegacyFile), true
+            Raw, Migrate = readfile(LegacyFile), true
         end
-        if Plain then
-            local D = SettingsHttp:JSONDecode(Plain)
+        if Raw then
+            local D = SettingsHttp:JSONDecode(Raw)
             if type(D) == "table" then
                 SettingsData.Enabled = D.Enabled == true
                 SettingsData.Values = type(D.Values) == "table" and D.Values or {}
@@ -1050,17 +1011,15 @@ RemoveSurge=false, RemoveFootstepSounds=false, DisableEntityJumpscares=false,
 NoScreechDamage=false, NoHaltDamage=false,
 NoA90Damage=false, NoSurgeDamage=false,
 
-    AntiRush=false, AntiRushDepth=3,
+    AntiRush=false,
     WallPass=false, WallPassSpeed=2.25,
 
-FigureGodmode = false,
-RemoveFigure=false,
 AutoUnlockPadlock = false, AutoUnlockDistance = 10,
 AutoHeartbeatMinigame = false,
 AutoBreakerBox = false,
 
 Ambient=false,
-AmbientColor = Color3.fromRGB(255, 255, 255),
+AmbientColor = Color3.fromRGB(53, 55, 62), NightVisionLevel = 35,
 FieldOfView=70,
 ThirdPerson=false, ThirdPersonX=1.5, ThirdPersonY=1, ThirdPersonZ=5, ThirdPersonWallCheck=false,
 FOVEnabled=false, RemoveCutscenes=false, RemoveFog=false, RemoveCameraShake=false, RemoveCameraBobbing=false,
@@ -1078,6 +1037,7 @@ ChestESP=false,
 ChestColor = Color3.fromRGB(255, 255, 0),
 ItemESP=false,
 ItemColor = Color3.fromRGB(170, 0, 255),
+LotusColor = Color3.fromRGB(190, 70, 255),
 LadderESP=false,
 LadderColor = Color3.fromRGB(255, 255, 255),
 GoldESP=false,
@@ -1550,7 +1510,7 @@ SecCh2:AddSwitch("Anti Giggle", false, function(S)
                         D.CanTouch = false
                     end
                 end)
-                table.insert(Connections, HC)
+                ObjConns[HC] = true
             end
         end
     end
@@ -1724,6 +1684,7 @@ SecFloorBypass:AddSwitch("Hồi sinh vô hạn (Fools/OldHotel)", false, functio
     State.AutoRevive = S
 end)
 
+
 SecSeek:AddSwitch("Đường Seek", false, function(S) State.ShowSeekPath = S; UpdateBeamVisibility(Objects.SeekHighlights, S) end)
 
 Globals.ColorChoices = { ["Hồng"] = Color3.fromRGB(255, 105, 180), ["Xanh lá"] = Color3.fromRGB(0, 255, 0), ["Xanh biển"] = Color3.fromRGB(0, 120, 255), ["Đen"] = Color3.fromRGB(0, 0, 0) }
@@ -1741,6 +1702,10 @@ SecEye:AddDropdown("Màu Eyestalk", { "Xanh biển", "Hồng", "Xanh lá", "Đen
 end)
 
 SecSeek:AddSwitch("Tự lái Minecart", false, function(S) State.AutoSteerMinecart = S end)
+
+SecSeek:AddButton("Tự hoàn thành Dam Seek", "Bấm", function()
+    Functions.RunAutoDam()
+end)
 
 SecSeek:AddSwitch("Bỏ chướng ngại", false, function(S)
     State.BypassSeekObstructions = S
@@ -1773,28 +1738,8 @@ SecSeek:AddSwitch("Xoá trigger Seek", false, function(S)
     end
 end)
 
-SecFigure:AddSwitch("Figure Godmode", false, function(S)
-    State.FigureGodmode = S
-end)
-
 SecFigure:AddSwitch("Auto Minigame(beta)", false, function(S)
     State.AutoHeartbeatMinigame = S
-end)
-
-SecFigure:AddSwitch("Xoá Figure", false, function(S)
-    State.RemoveFigure = S
-    if S then
-        for _, O in ipairs(Objects.Entities) do
-            if FigureNames[O.Name] then
-                for _, P in O:GetDescendants() do
-                    if P:IsA("BasePart") then
-                        P.CanCollide = false
-                        pcall(function() P.Position = Vector3.new(-49999, -49999, -49999) end)
-                    end
-                end
-            end
-        end
-    end
 end)
 
 SecFigure:AddSwitch("Tự mở khoá thư viện", false, function(S)
@@ -1835,9 +1780,16 @@ local ESPApplied = {}
 
 ESPApply.Door = function(S)
     State.DoorESP = S
+    State.LadderESP = S -- ESP Cửa & Thang gộp làm một
     for _, O in Objects.Doors do
         if S then Functions.AddESP({ Object = O, Text = "Cửa " .. Functions.GetDoorNumber(O), Color = State.DoorColor, Priority = 100 }, true)
         else Functions.RemoveESP(O) end
+    end
+    for _, O in Objects.Ladders do
+        if O.Name == "Ladder" then
+            if S then Functions.AddESP({ Object = O, Text = "Thang", Color = State.LadderColor }, true)
+            else Functions.RemoveESP(O) end
+        end
     end
 end
 
@@ -1869,6 +1821,7 @@ ESPApply.Item = function(S)
             local Label = O:GetAttribute("ESP_Label") or ItemNames[O.Name] or O.Name
             local Col = State.ItemColor
             if O.Name == "Key" then Col = Color3.fromRGB(255, 215, 0) end
+            if O.Name == "LotusPetalPickup" then Col = State.LotusColor end
             Functions.AddESP({ Object = O, Text = Label, Color = Col }, O:GetAttribute("ParentRoom") ~= nil)
         else
             Functions.RemoveESP(O)
@@ -1889,7 +1842,7 @@ end
 ESPApply.Chest = function(S)
     State.ChestESP = S
     for _, O in Objects.Chests do
-        if S then Functions.AddESP({ Object = O, Text = "Rương", Color = State.ChestColor }, true)
+        if S then Functions.AddESP({ Object = O, Text = Functions.IsChestVine(O.Name) and "Rương rêu" or "Rương", Color = State.ChestColor }, (not Functions.IsChestVine(O.Name)) or O:GetAttribute("ParentRoom") ~= nil)
         else Functions.RemoveESP(O) end
     end
 end
@@ -1910,17 +1863,7 @@ ESPApply.Gold = function(S)
     end
 end
 
-ESPApply.Ladder = function(S)
-    State.LadderESP = S
-    for _, O in Objects.Ladders do
-        if O.Name == "Ladder" then
-            if S then Functions.AddESP({ Object = O, Text = "Thang", Color = State.LadderColor }, true)
-            else Functions.RemoveESP(O) end
-        end
-    end
-end
-
-local ESPOrder = { "Door", "Entity", "Item", "Player", "Chest", "Hiding", "Ladder", "Gold" }
+local ESPOrder = { "Door", "Entity", "Item", "Player", "Chest", "Hiding", "Gold" }
 
 local function IsESPMuted(Key)
     if Globals.FreecamESPOff == true then return true end
@@ -1943,7 +1886,7 @@ local function BindESPSwitch(Title, Key)
     end)
 end
 
-BindESPSwitch("ESP Cửa", "Door")
+BindESPSwitch("ESP Cửa & Thang", "Door")
 BindESPSwitch("ESP Thực thể", "Entity")
 
 Tabs.Visuals:AddSwitch("Hiện tên quái vật", false, function(S)
@@ -1957,15 +1900,14 @@ BindESPSwitch("ESP Vật phẩm", "Item")
 BindESPSwitch("ESP Người", "Player")
 BindESPSwitch("ESP Rương", "Chest")
 BindESPSwitch("ESP Chỗ trốn", "Hiding")
-BindESPSwitch("ESP Thang", "Ladder")
 BindESPSwitch("ESP Vàng", "Gold")
 
 -- Tiện ích (tab Tiện ích): bật công tắc chính thì tắt các loại ESP đã chọn, tắt công tắc thì bật lại
 -- những ESP mà bạn đã bật từ trước
 local SecUtilESP = MakeSection(Tabs.Utility, "Tắt ESP tạm thời", false)
 local ESPTitles = {
-    Door = "ESP Cửa", Entity = "ESP Thực thể", Item = "ESP Vật phẩm", Player = "ESP Người",
-    Chest = "ESP Rương", Hiding = "ESP Chỗ trốn", Ladder = "ESP Thang", Gold = "ESP Vàng",
+    Door = "ESP Cửa & Thang", Entity = "ESP Thực thể", Item = "ESP Vật phẩm", Player = "ESP Người",
+    Chest = "ESP Rương", Hiding = "ESP Chỗ trốn", Gold = "ESP Vàng",
 }
 
 local function SetESPMute(On)
@@ -2024,12 +1966,12 @@ end)
 
 Tabs.Visuals:AddSwitch("Bỏ Cutscene", false, function(S)
     State.RemoveCutscenes = S
-    local CutsceneNames = {"Figure","FigureEnd","FigureHotelEnd","FigureHotelFire","SeekIntroFools","SeekIntroHotel","SeekIntroMines","SewerSeekLower","GrumbleNestEnd","EyestalkIntro"}
+    local CutsceneNames = {"Figure","FigureEnd","FigureHotelEnd","FigureHotelFire","SeekIntroFools","SeekIntroHotel","SeekIntroMines","SewerSeekLower","GrumbleNestEnd","EyestalkIntro","_SeekCutscene"}
     local Cutscenes = Functions.GetCutscenes(); if not Cutscenes then return end
     for _, O in Cutscenes:GetChildren() do
         if O:IsA("ModuleScript") then
             local Orig = O:GetAttribute("OriginalName") or O.Name
-            if table.find(CutsceneNames, Orig) then
+            if table.find(CutsceneNames, Orig) or Orig:find("SeekCutscene", 1, true) then
                 O:SetAttribute("OriginalName", Orig)
                 O.Name = S and (Orig .. "_Disabled") or Orig
             end
@@ -2316,11 +2258,200 @@ Tabs.Camera:AddSwitch("Night Vision", false, function(S)
     end
 end)
 
+Tabs.Camera:AddSlider("Độ sáng Night Vision", 0, 100, 35, function(V)
+    State.NightVisionLevel = V
+    -- 0 = tối, 100 = sáng tối đa; tăng tuyến tính, màu được làm mượt trong RenderStepped nên không bị giật
+    local T = V / 100
+    State.AmbientColor = Color3.fromRGB(0, 0, 0):Lerp(Color3.fromRGB(150, 155, 175), T)
+end)
+
 Tabs.Camera:AddSwitch("Xoá sương mù", false, function(S)
     State.RemoveFog = S
     Lighting.FogEnd = S and 10000000 or OldFog
     for _, Object in FogInstances do Object.Density = S and 0 or (Object:GetAttribute("Density_Old") or 0) end
 end)
+
+do
+    local Section = MakeSection(Tabs.Camera, "Tối ưu đồ hoạ", false)
+    local PresetNames = { "Nhẹ", "Mượt", "Siêu mượt" }
+    local PostFx = { BloomEffect = "Bloom", SunRaysEffect = "SunRays", DepthOfFieldEffect = "DoF", BlurEffect = "Blur" }
+    local SkipMaterials = { [Enum.Material.Neon] = true, [Enum.Material.Glass] = true, [Enum.Material.ForceField] = true }
+    local Presets = {
+        ["Nhẹ"] = {
+            Quality = 5, ParticleScale = 0.4, SimpleFx = true,
+            PostFx = { Bloom = true, SunRays = true },
+        },
+        ["Mượt"] = {
+            Quality = 3, ParticlesOff = true, SimpleFx = true, Trails = true, NoShadows = true, EnvScale = true,
+            PostFx = { Bloom = true, SunRays = true, DoF = true, Blur = true },
+        },
+        ["Siêu mượt"] = {
+            Quality = 1, ParticlesOff = true, SimpleFx = true, Trails = true, NoShadows = true, EnvScale = true,
+            Materials = true, Water = true,
+            PostFx = { Bloom = true, SunRays = true, DoF = true, Blur = true },
+        },
+    }
+
+    local Gfx = { On = false, Preset = "Nhẹ", Gen = 0, OrigQuality = nil }
+    local Orig = setmetatable({}, { __mode = "k" })
+    local Done = setmetatable({}, { __mode = "k" })
+
+    local function Set(Inst, Prop, Value)
+        local Ok, Cur = pcall(function() return Inst[Prop] end)
+        if not Ok or Cur == Value then return end
+        local Rec = Orig[Inst]
+        if not Rec then Rec = {}; Orig[Inst] = Rec end
+        if not Rec[Prop] then Rec[Prop] = { Old = Cur } end
+        Rec[Prop].New = Value
+        pcall(function() Inst[Prop] = Value end)
+    end
+
+    local function ApplyInstance(I, C)
+        if Done[I] == C then return end
+        Done[I] = C
+        if I:IsA("ParticleEmitter") then
+            if C.ParticlesOff then Set(I, "Enabled", false)
+            elseif C.ParticleScale then Set(I, "Rate", I.Rate * C.ParticleScale) end
+        elseif C.SimpleFx and (I:IsA("Fire") or I:IsA("Smoke") or I:IsA("Sparkles")) then
+            Set(I, "Enabled", false)
+        elseif I:IsA("Trail") then
+            if C.Trails then Set(I, "Enabled", false) end
+        elseif I:IsA("PostEffect") then
+            local Key = PostFx[I.ClassName]
+            if Key and C.PostFx[Key] then Set(I, "Enabled", false) end
+        elseif I:IsA("Light") then
+            if C.NoShadows then Set(I, "Shadows", false) end
+        elseif I:IsA("BasePart") and not I:IsA("Terrain") then
+            if C.NoShadows then Set(I, "CastShadow", false) end
+            if C.Materials and not (Character and I:IsDescendantOf(Character)) then
+                if not SkipMaterials[I.Material] then Set(I, "Material", Enum.Material.SmoothPlastic) end
+                if I.Reflectance ~= 0 then Set(I, "Reflectance", 0) end
+                if I:IsA("MeshPart") then Set(I, "RenderFidelity", Enum.RenderFidelity.Performance) end
+            end
+        end
+    end
+
+    local function ApplyEnvironment(C)
+        if C.NoShadows then Set(Lighting, "GlobalShadows", false) end
+        if C.EnvScale then
+            Set(Lighting, "EnvironmentDiffuseScale", 0)
+            Set(Lighting, "EnvironmentSpecularScale", 0)
+        end
+        if C.Water then
+            local Terrain = Workspace:FindFirstChildOfClass("Terrain")
+            if Terrain then
+                Set(Terrain, "WaterWaveSize", 0)
+                Set(Terrain, "WaterWaveSpeed", 0)
+                Set(Terrain, "WaterReflectance", 0)
+            end
+        end
+        pcall(function()
+            local Rendering = settings().Rendering
+            if not Gfx.OrigQuality then Gfx.OrigQuality = Rendering.QualityLevel end
+            local Target = C.Quality
+            if Gfx.OrigQuality.Value > 0 then Target = math.min(Gfx.OrigQuality.Value, Target) end
+            Rendering.QualityLevel = Enum.QualityLevel:FromValue(Target)
+        end)
+    end
+
+    local function Revert()
+        Gfx.Gen += 1
+        for Inst, Rec in pairs(Orig) do
+            for Prop, V in pairs(Rec) do
+                pcall(function() if Inst[Prop] == V.New then Inst[Prop] = V.Old end end)
+            end
+        end
+        table.clear(Orig)
+        table.clear(Done)
+        if Gfx.OrigQuality then
+            pcall(function() settings().Rendering.QualityLevel = Gfx.OrigQuality end)
+            Gfx.OrigQuality = nil
+        end
+    end
+
+    local function ApplyAll()
+        Gfx.Gen += 1
+        local My, C = Gfx.Gen, Presets[Gfx.Preset]
+        ApplyEnvironment(C)
+        task.spawn(function()
+            local N = 0
+            for _, Root in { Lighting, Workspace } do
+                for _, I in Root:GetDescendants() do
+                    if My ~= Gfx.Gen then return end
+                    ApplyInstance(I, C)
+                    N += 1
+                    if N % 400 == 0 then task.wait() end
+                end
+            end
+        end)
+    end
+
+    local function Connect()
+        if Connections.GfxWorkspace then return end
+        local function OnAdded(I) ApplyInstance(I, Presets[Gfx.Preset]) end
+        Connections.GfxWorkspace = Workspace.DescendantAdded:Connect(OnAdded)
+        Connections.GfxLighting = Lighting.DescendantAdded:Connect(OnAdded)
+    end
+
+    local function Disconnect()
+        for _, Key in { "GfxWorkspace", "GfxLighting" } do
+            if Connections[Key] then Connections[Key]:Disconnect(); Connections[Key] = nil end
+        end
+    end
+
+    local function Refresh()
+        if Gfx.On then Connect(); Revert(); ApplyAll() else Disconnect(); Revert() end
+    end
+
+    -- Dropdown được tạo bằng thư viện UI nên không có API ẩn/hiện: ta đối chiếu các GuiObject mới sinh ra để ẩn/hiện chúng
+    local function SnapshotHub()
+        local Set_ = {}
+        for _, G in ipairs(HubGuis) do
+            if G.Parent then for _, D in ipairs(G:GetDescendants()) do Set_[D] = true end end
+        end
+        return Set_
+    end
+    Section:AddSwitch("Tối ưu đồ hoạ", false, function(S)
+        Gfx.On = S
+        Refresh()
+        Functions.SetGfxDropdownVisible(S)
+        Functions.Notify("Tối ưu đồ hoạ", S and ("Đã bật — mức " .. Gfx.Preset) or "Đã tắt — đã khôi phục đồ hoạ gốc", "info")
+    end)
+    local Mark = SnapshotHub()
+    local Dropdown = Section:AddDropdown("Mức đồ hoạ", PresetNames, function(V)
+        if not Presets[V] or V == Gfx.Preset then return end
+        Gfx.Preset = V
+        if Gfx.On then
+            Refresh()
+            Functions.Notify("Tối ưu đồ hoạ", "Đã bật — mức " .. V, "info")
+        end
+    end)
+    local Roots = {}
+    for _, G in ipairs(HubGuis) do
+        for _, D in ipairs(G:GetDescendants()) do
+            if not Mark[D] and D:IsA("GuiObject") and not (D.Parent and not Mark[D.Parent] and D.Parent:IsA("GuiObject")) then
+                table.insert(Roots, D)
+            end
+        end
+    end
+    function Functions.SetGfxDropdownVisible(Show)
+        for _, R in ipairs(Roots) do pcall(function() R.Visible = Show end) end
+    end
+    for _, R in ipairs(Roots) do
+        pcall(function()
+            R:GetPropertyChangedSignal("Visible"):Connect(function()
+                if not Gfx.On and R.Visible then R.Visible = false end
+            end)
+        end)
+    end
+    Functions.SetGfxDropdownVisible(false)
+
+    function Functions.UnloadGraphics()
+        Gfx.On = false
+        Disconnect()
+        Revert()
+    end
+end
 
 do
     local SecFly = MakeSection(Tabs.Camera, "Freecam", false)
@@ -2385,13 +2516,25 @@ local AutoInteractBlacklist = {
     ToolEventPrompt=true, Prompt=true, PropPrompt=true, SeatPrompt=true
 }
 
+local LockPromptNames = { UnlockPrompt=true, SkullPrompt=true, LockPrompt=true, ThingToEnable=true, FusesPrompt=true }
+local KeyItems = { "Key","GeneratorFuse","KeyBackdoor","KeyElectrical","KeyIron","Lockpick","SkeletonKey","Shears","Multitool" }
+local OffhandKeyItems = { "Key","GeneratorFuse","KeyElectrical","KeyIron" }
+local ToolNames = { "Lockpick","Shears","SkeletonKey","Key","GeneratorFuse","KeyElectrical","KeyBackdoor","KeyIron", "Multitool" }
+local AnimateToolNames = { "Lockpick","Shears","SkeletonKey","Key","KeyElectrical","KeyBackdoor","KeyIron", "Multitool" }
+
 local function PackFull(Pack)
     local D, M = Pack:GetAttribute("Durability"), Pack:GetAttribute("DurabilityMax")
     return D ~= nil and M ~= nil and D >= M
 end
 
+-- Prompt nằm trong JeffShop_Hotel (kiểm tra theo ancestry tại thời điểm tương tác nên cũng áp dụng cho object thêm động)
+local function InJeffShopHotel(Prompt)
+    return Prompt:FindFirstAncestor("JeffShop_Hotel") ~= nil
+end
+
 function Functions.TriggerPrompt(Prompt)
     if not Prompt or not Prompt.Parent then return end
+    if InJeffShopHotel(Prompt) then return end
     if AutoInteractBlacklist[Prompt.Name] then return end
 
     local Last = PromptLastFire[Prompt]
@@ -2402,13 +2545,10 @@ function Functions.TriggerPrompt(Prompt)
     local ParentItem = Functions.HasItem(ParentName)
     if ParentItem and ParentItem:GetAttribute("Durability") and ParentItem:GetAttribute("DurabilityMax")
         and ParentItem:GetAttribute("Durability") >= ParentItem:GetAttribute("DurabilityMax") then return end
-    local LockPromptNames = { UnlockPrompt=true, SkullPrompt=true, LockPrompt=true, ThingToEnable=true, FusesPrompt=true }
     local IsLockPrompt = LockPromptNames[Prompt.Name] or Parent:GetAttribute("Locked") == true
         or (GrandParent and GrandParent.Name == "Locker_Small_Locked" and Prompt.Name == "ActivateEventPrompt")
     if IsLockPrompt then
         if State.AutoInteractIgnore["Locks"] then return end
-        local KeyItems = { "Key","GeneratorFuse","KeyBackdoor","KeyElectrical","KeyIron","Lockpick","SkeletonKey","Shears","Multitool" }
-        local OffhandKeyItems = { "Key","GeneratorFuse","KeyElectrical","KeyIron" }
         local HasKey = false
         for _, K in KeyItems do if Functions.HasItem(K, true) then HasKey = true; break end end
         for _, K in OffhandKeyItems do if Functions.HasItem(K) then HasKey = true; break end end
@@ -2469,22 +2609,98 @@ end
 
 Connections.AutoInteract = RunService.Heartbeat:Connect(function()
     if not State.AutoInteract then return end
-    if tick() - LastAutoInteractFire < 1/60 then return end
+    local Now = tick()
+    local CurrentRoom = tonumber(LocalPlayer:GetAttribute("CurrentRoom"))
+    local Cooldown = State.InteractCooldown
     for _, Prompt in Objects.Prompts do
-        if not Prompt or not Prompt.Parent then continue end
+        local Parent = Prompt.Parent
+        if not Parent or AutoInteractBlacklist[Prompt.Name] then continue end
+        local Last = PromptLastFire[Prompt]
+        if Last and Now - Last < Cooldown then continue end
         local PRoom = Prompt:GetAttribute("ParentRoom")
-        if PRoom and tonumber(PRoom) ~= tonumber(LocalPlayer:GetAttribute("CurrentRoom")) then continue end
-        local Parent = Prompt.Parent; local Distance
-        if Parent:IsA("BasePart") then Distance = LocalPlayer:DistanceFromCharacter(Parent.Position)
-        elseif Parent:IsA("Model") and Parent.PrimaryPart then Distance = LocalPlayer:DistanceFromCharacter(Parent.PrimaryPart.Position)
+        if PRoom and tonumber(PRoom) ~= CurrentRoom then continue end
+        local Pos
+        if Parent:IsA("BasePart") then Pos = Parent.Position
+        elseif Parent:IsA("Model") and Parent.PrimaryPart then Pos = Parent.PrimaryPart.Position
         else continue end
-        if Distance and Distance <= Prompt.MaxActivationDistance
-            and (Prompt.Enabled or Prompt.Name == "LongPushPrompt" or Prompt.Name == "BigPropPrompt") then
+        if (Prompt.Enabled or Prompt.Name == "LongPushPrompt" or Prompt.Name == "BigPropPrompt")
+            and LocalPlayer:DistanceFromCharacter(Pos) <= Prompt.MaxActivationDistance
+            and not InJeffShopHotel(Prompt) then
             task.spawn(Functions.TriggerPrompt, Prompt)
         end
     end
-    LastAutoInteractFire = tick()
 end)
+
+-- ===== Tự hoàn thành Dam Seek (Mines): nút bấm 1 lần, dịch tới và vặn từng van nước hiện có rồi tự dừng =====
+function Functions.RunAutoDam()
+    if Globals.AutoDamRunning then
+        Functions.Notify("Dam Seek", "Đang chạy — vui lòng đợi", "info")
+        return
+    end
+    if Floor ~= "Mines" then
+        Functions.Notify("Dam Seek", "Chỉ dùng được ở Mines", "info")
+        return
+    end
+    Globals.AutoDamRunning = true
+    Globals.AutoDamCancel = false
+    task.spawn(function()
+        local StartChar = Character
+        local CutUntil = 0
+        local Cut = RemotesFolder:FindFirstChild("Cutscene")
+        local CutConn = Cut and Cut.OnClientEvent:Connect(function() CutUntil = tick() + 7 end)
+        local Visited, Done = {}, 0
+        local Deadline = tick() + 180
+
+        local function Aborted()
+            return Globals.AutoDamCancel or Character ~= StartChar or not Humanoid
+                or Humanoid.Health <= 0 or tick() > Deadline
+        end
+
+        -- Mỗi van chỉ được xử lý đúng 1 lần (Visited) nên không bao giờ quay lại cùng một mục tiêu
+        local function GetNextPump()
+            local Highest, Obj = -69420, nil
+            for _, O in Objects.Objectives do
+                if O and O.Parent and O.Name == "WaterPump" and not Visited[O] and O:GetAttribute("Abysall_Completed") ~= true then
+                    local Ok, Pos = pcall(function() return (O.PrimaryPart and O.PrimaryPart.Position) or O:GetPivot().Position end)
+                    if Ok and Pos.X == Pos.X and Pos.Y == Pos.Y and Pos.Z == Pos.Z and Pos.Magnitude < 1e5 and Pos.Y > Highest then
+                        Highest, Obj = Pos.Y, O
+                    end
+                end
+            end
+            return Obj
+        end
+
+        pcall(function()
+            while not Aborted() do
+                local Pump = GetNextPump()
+                if not Pump then break end
+                Visited[Pump] = true
+                local PumpStart = tick()
+                while not Aborted() and Pump.Parent and Pump:GetAttribute("Abysall_Completed") ~= true do
+                    task.wait(0.1)
+                    if tick() - PumpStart > 40 then break end -- van không phản hồi: bỏ qua, không quay lại
+                    if tick() < CutUntil or not Character then continue end
+                    pcall(function() Character:PivotTo(Pump:GetPivot()) end)
+                    local Prompt = Pump:FindFirstChild("ValvePrompt", true)
+                    if Prompt then Functions.ForceFirePrompt(Prompt) end
+                end
+                if Pump:GetAttribute("Abysall_Completed") == true then Done += 1 end
+                task.wait(0.1)
+            end
+        end)
+
+        if CutConn then CutConn:Disconnect() end
+        local Interrupted = Aborted()
+        Globals.AutoDamRunning = false
+        if Interrupted then
+            Functions.Notify("Dam Seek", "Đã dừng giữa chừng", "info")
+        elseif Done == 0 then
+            Functions.Notify("Dam Seek", "Không tìm thấy van nước", "info")
+        else
+            Functions.Notify("Dam Seek", "Đã hoàn thành Dam Seek", "success")
+        end
+    end)
+end
 
 function Functions.HandleCharacter(NewChar)
     if Connections.MainHandler then Connections.MainHandler:Disconnect() end
@@ -2557,22 +2773,34 @@ function Functions.HandleCharacter(NewChar)
         local InMinecart = Functions.GetMinecart()
         local Safe = not State.Freecam and Humanoid.Health > 0 and not RootPart.Anchored
             and Character:GetAttribute("Hiding") ~= true and not InMinecart
-        if State.AntiRush and Safe and Functions.GetNearestRushEntity() then
-            AR.Hold = tick() + AntiRushCfg.Hold
+        if State.AntiRush and Safe then
+            if Functions.GetActiveRushEntity() then AR.Hold = tick() + AntiRushCfg.Hold
+            elseif AR.Hold > tick() + AntiRushCfg.Hold then AR.Hold = tick() + AntiRushCfg.Hold end
         end
         AR.Wants = State.AntiRush == true and Safe and tick() < AR.Hold
-        local Target = (AR.Wants and not IsFools) and (State.AntiRushDepth or 3) or 0
-        local Step = AntiRushCfg.Ramp * (dt or 0.016)
-        if AR.Drop < Target then AR.Drop = math.min(Target, AR.Drop + Step)
-        else AR.Drop = math.max(Target, AR.Drop - Step) end
-        if AR.Drop > 0 then
-            if AR.OldHip == nil then AR.OldHip = Humanoid.HipHeight end
-            Humanoid.HipHeight = math.max(AntiRushCfg.MinHip, AR.OldHip - AR.Drop)
-        elseif AR.OldHip ~= nil then
-            Humanoid.HipHeight = AR.OldHip
-            AR.OldHip = nil
+        -- Gặp bậc thang/chỗ cao: tạm đứng lên + cho phép nhảy để leo lên được, rồi hạ lại sau 0.9s (tránh giật lên/xuống liên tục trên dốc)
+        if AR.Wants and not IsFools and Functions.DetectStepAhead() then AR.StepHold = tick() + 0.9 end
+        local StepUp = AR.StepHold ~= nil and tick() < AR.StepHold
+        Functions.SetAntiRushSink(AR.Wants and not IsFools and not StepUp)
+        local Drop = (AR.Sunk and AR.OldHip) and math.max(0, AR.OldHip - Humanoid.HipHeight) or 0
+        AR.Drop = Drop
+
+        -- Khoá nhảy khi Anti Rush đang hạ thấp: tránh auto-jump (đi qua thảm/bậc thấp) làm nhân vật bật lên và bị Rush giết
+        if (AR.Wants or AR.Drop > 0.05) and not StepUp then
+            if AR.OldAutoJump == nil then AR.OldAutoJump = Humanoid.AutoJumpEnabled end
+            if Humanoid.AutoJumpEnabled then Humanoid.AutoJumpEnabled = false end
+            if not AR.JumpLocked then
+                AR.JumpLocked = true
+                Humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
+            end
+            if Humanoid.Jump then Humanoid.Jump = false end
+        elseif AR.JumpLocked or AR.OldAutoJump ~= nil then
+            if AR.OldAutoJump ~= nil then Humanoid.AutoJumpEnabled = AR.OldAutoJump; AR.OldAutoJump = nil end
+            if AR.JumpLocked then
+                AR.JumpLocked = false
+                Humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+            end
         end
-        local Drop = AR.OldHip and (AR.OldHip - Humanoid.HipHeight) or 0
 
         if State.WallPass then
             Globals.WallPassLinger = false
@@ -2587,8 +2815,7 @@ function Functions.HandleCharacter(NewChar)
         -- ===== Tắt va chạm các part của nhân vật (đi qua vật cản thấp khi cúi; va chạm thật do CollisionClone đảm nhiệm) =====
 
         if IsFools then
-            local GodmodeSpoof = State.FigureGodmode and Functions.GetNearestFigure() ~= nil
-            local SpoofOffset = (AR.Wants and 200) or (GodmodeSpoof and 200) or 0
+            local SpoofOffset = (AR.Wants and 200) or 0
             Globals.SpoofOffset = SpoofOffset
             Collision.Position = RootPart.Position + Vector3.new(0, SpoofOffset, 0)
             Collision.CanCollide = false
@@ -2607,19 +2834,6 @@ function Functions.HandleCharacter(NewChar)
                 CollisionClone.CollisionCrouch.CanCollide = not (NoCol or not IsCrouch)
             else
                 RootPart.CanCollide = not NoCol
-            end
-
-            if Drop > 0.001 then
-                local Rp = RootPart.Position
-                Collision.Position = Rp + Vector3.new(0, 0.18 + Drop, 0)
-                if CollisionPart then CollisionPart.Position = Rp + Vector3.new(0, 0.18 + Drop, 0) end
-                if CC and CollisionClone and CollisionClone:FindFirstChild("CollisionCrouch") then
-                    CC.Position = Rp + Vector3.new(0, -0.982 + Drop, 0)
-                    CollisionClone.CollisionCrouch.Position = Rp + Vector3.new(0, -0.982 + Drop, 0)
-                end
-                if CollisionClone then
-                    CollisionClone.Position = Rp + Vector3.new(0, 0.18 + Drop, 0)
-                end
             end
         end
 
@@ -2703,6 +2917,7 @@ end)
         JumpButtonConnection = JumpButton.MouseButton1Down:Connect(function()
             if not State.InfiniteJumps or State.Freecam then return end
             if not Humanoid or Humanoid.Health <= 0 then return end
+            if Functions.IsCrouchForced() then return end
             Humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
         end)
     end)
@@ -2729,579 +2944,51 @@ end)
     end)
 end
 
-function Functions.StartSeekTrigger(Object)
-    if not Object or Object:GetAttribute("_SeekTriggerRunning") then return end
-    if typeof(firetouchinterest) ~= "function" then return end
-    if not (Floor == "Fools" or Floor == "OldHotel") then return end
-    Object:SetAttribute("_SeekTriggerRunning", true)
-    task.spawn(function()
-        while State.RemoveSeekTrigger and Object:IsDescendantOf(game) do
-            for _, Part in Object:GetChildren() do
-                if Part:IsA("BasePart") and RootPart then
-                    firetouchinterest(RootPart, Part, 0)
-                    task.wait()
-                    firetouchinterest(RootPart, Part, 1)
-                end
-            end
-            task.wait()
-        end
-        pcall(function() Object:SetAttribute("_SeekTriggerRunning", nil) end)
-    end)
-end
-
-function Functions.HandleObject(Object)
-
-    for _, Room in CurrentRooms:GetChildren() do
-        if Object:IsDescendantOf(Room) then Object:SetAttribute("ParentRoom", tonumber(Room.Name)); break end
-    end
-    local Name = Object.Name
-
-    if Name == "Door" and Object.Parent and tonumber(Object.Parent.Name) then
-        local DoorParts = {}
-        for _, C in Object:GetChildren() do
-            if C.Name == "Door" and C:IsA("BasePart") then table.insert(DoorParts, C) end
-        end
-        if #DoorParts == 0 then
-            local T0 = os.clock()
-            repeat
-                task.wait(0.05)
-                for _, C in Object:GetChildren() do
-                    if C.Name == "Door" and C:IsA("BasePart") then table.insert(DoorParts, C) end
-                end
-            until #DoorParts >= 1 or os.clock() - T0 > 5 or not Object:IsDescendantOf(Workspace)
-        end
-        if #DoorParts >= 1 and Object:IsDescendantOf(Workspace) then
-
-            local Model = Instance.new("Model", Object)
-            Model.Name = "ESPModel"; Instance.new("Humanoid", Model).Name = "ESPHumanoid"
-            Model:SetAttribute("ParentRoom", tonumber(Object.Parent.Name))
-            for _, D in DoorParts do
-                local HP = Instance.new("Part", Model)
-                HP.Transparency = 0.999; HP.Size = D.Size; HP.CanCollide = false; HP.CFrame = D.CFrame
-                HP:SetAttribute("ParentRoom", tonumber(Object.Parent.Name))
-                local W = Instance.new("WeldConstraint", HP); W.Part0 = HP; W.Part1 = D
-            end
-            table.insert(Objects.Doors, Model)
-            if State.DoorESP then
-                Functions.AddESP({ Object = Model, Text = "Cửa " .. Functions.GetDoorNumber(Object), Color = State.DoorColor, Priority = 100 }, true)
-            end
-        end
-        table.insert(DoorReachTargets, Object)
-        Functions.SetupDoorReach(Object)
-
-    elseif Name == "Wardrobe" or Name == "Locker_Large" or Name == "Bed"
-        or Name == "RetroWardrobe" or Name == "Backdoor_Wardrobe" or Name == "Rooms_Locker" then
-        local Label = "Tủ"
-        if Name == "Locker_Large" or Name == "Rooms_Locker" then Label = "Tủ lớn"
-        elseif Name == "Bed" then Label = "Giường" end
-        table.insert(Objects.HidingSpots, Object)
-        if State.HidingESP then Functions.AddESP({ Object = Object, Text = Label, Color = State.HidingColor }, true) end
-
-    elseif Name == "ChestBox" or Name == "ChestBoxLocked" or Name == "Toolbox"
-        or Name == "Toolbox_Locked" or Name == "Locker_Small_Locked" then
-        table.insert(Objects.Chests, Object)
-        if State.ChestESP then Functions.AddESP({ Object = Object, Text = "Rương", Color = State.ChestColor }, true) end
-
-    elseif ItemNames[Name] and (Object:FindFirstChild("ModulePrompt") or Name == "FuseHolder") then
-        table.insert(Objects.Items, Object)
-        if (Name == "Crucifix" or Name == "SkeletonKey") and not Object:GetAttribute("RareNotified")
-            and not (Object.Parent and Object.Parent.Name == "Drops") then
-            Object:SetAttribute("RareNotified", true)
-            local Body = "Vật phẩm hiếm vừa xuất hiện"
-            if Object.PrimaryPart then
-                Body = Body .. " — cách bạn " .. math.round(LocalPlayer:DistanceFromCharacter(Object.PrimaryPart.Position)) .. " studs"
-            end
-        end
-        if State.ItemESP then
-            local Label = ItemNames[Name]
-            local Col = State.ItemColor
-            Functions.AddESP({ Object = Object, Text = Label, Color = Col }, Object:GetAttribute("ParentRoom") ~= nil)
-        end
-
-    elseif Name == "Key" then
-        table.insert(Objects.Items, Object)
-        Object:SetAttribute("ESP_Label", "Chìa khoá")
-        if State.ItemESP then
-            Functions.AddESP({ Object = Object, Text = "Chìa khoá", Color = Color3.fromRGB(255, 215, 0) }, true)
-        end
-    elseif Name == "LiveHintBook" then
-        table.insert(Objects.Items, Object)
-        Object:SetAttribute("ESP_Label", "Sách")
-        if State.ItemESP or State.HintBookESP then
-            Functions.AddESP({ Object = Object, Text = "Sách", Color = State.ItemColor }, true)
-        end
-    elseif Name == "LeverForGate" then
-        table.insert(Objects.Items, Object)
-        Object:SetAttribute("ESP_Label", "Cần gạt")
-        if State.ItemESP or State.LeverESP then
-            Functions.AddESP({ Object = Object, Text = "Cần gạt", Color = State.ItemColor }, true)
-        end
-
-    elseif Name == "LiveBreakerPolePickup" or Name == "MinesAnchor" then
-
-        if not Object.PrimaryPart then
-            for _, P in ipairs(Object:GetDescendants()) do
-                if P:IsA("BasePart") then
-                    Object.PrimaryPart = P
-                    break
-                end
-            end
-        end
-        table.insert(Objects.Items, Object)
-        local MLabel = ItemNames[Name] or "Máy"
-        Object:SetAttribute("ESP_Label", MLabel)
-        if State.ItemESP then
-            Functions.AddESP({
-                Object = Object,
-                Text   = MLabel,
-                Color  = State.ItemColor
-            }, false)
-        end
-
-    elseif Name == "GoldPile" and Object:IsA("Model") then
-        table.insert(Objects.Gold, Object)
-        if State.GoldESP then Functions.AddESP({ Object = Object, Text = "Vàng", Color = State.GoldColor }, true) end
-
-    elseif Name == "Ladder" then
-        table.insert(Objects.Ladders, Object)
-        if State.LadderESP then Functions.AddESP({ Object = Object, Text = "Thang", Color = State.LadderColor }, true) end
-
-    elseif Name == "Lava" then
-        table.insert(Objects.Obstructions, Object)
-        if State.BypassKillbricks then Object.CanTouch = false end
-
-    elseif Name == "ScaryWall" then
-        for _, Part in Object:GetDescendants() do
-            if Part:IsA("BasePart") then
-                Part.CanTouch = not State.BypassSeekingWall
-                Part.CanCollide = not State.BypassSeekingWall
-
-                local C1 = Part:GetPropertyChangedSignal("CanTouch"):Connect(function()
-                    if Part.CanTouch == State.BypassSeekingWall then
-                        Part.CanTouch = not State.BypassSeekingWall
-                    end
-                end)
-                local C2 = Part:GetPropertyChangedSignal("CanCollide"):Connect(function()
-                    if Part.CanCollide == State.BypassSeekingWall then
-                        Part.CanCollide = not State.BypassSeekingWall
-                    end
-                end)
-                table.insert(Connections, C1)
-                table.insert(Connections, C2)
-            end
-        end
-        table.insert(Objects.Obstructions, Object)
-
-    elseif Name == "SideroomSpace" then
-        if State.BypassVacuum then
-            local Col = Object:WaitForChild("Collision", 10)
-            if Col then Col.CanCollide = true; Col.CanTouch = false end
-        end
-        table.insert(Objects.Traps, Object)
-
-    elseif Name == "BananaPeel" then
-        if State.BypassBanana then Object.CanTouch = false end
-        table.insert(Objects.Traps, Object)
-
-    elseif Name == "JeffTheKiller" then
-        if State.BypassJeff then
-            for _, Part in Object:GetDescendants() do
-                if Part:IsA("BasePart") then Part.CanCollide = false; Part.CanTouch = false end
-            end
-            local Hum = Object:WaitForChild("Humanoid", 10)
-            if Hum then Hum.Health = 0 end
-        end
-        table.insert(Objects.Traps, Object)
-
-    elseif Name == "Seek_Arm" or Name == "ChandelierObstruction" then
-        for _, Part in Object:GetDescendants() do
-            if Part:IsA("BasePart") then
-                Part.CanTouch = not State.BypassSeekObstructions
-                table.insert(Objects.SeekObstructions, Part)
-            end
-        end
-    elseif Name == "SeekFloodline" then
-        Object.CanCollide = State.BypassSeekObstructions
-        local FloodConn = Object:GetPropertyChangedSignal("CanCollide"):Connect(function()
-            if Object.CanCollide ~= State.BypassSeekObstructions then
-                Object.CanCollide = State.BypassSeekObstructions
-            end
-        end)
-        Object.Destroying:Once(function() FloodConn:Disconnect() end)
-        table.insert(Objects.SeekObstructions, Object)
-
-    elseif Name == "TriggerEventCollision" then
-        table.insert(Objects.EventTriggers, Object)
-        if State.RemoveSeekTrigger then Functions.StartSeekTrigger(Object) end
-
-elseif Entities[Name] then
-    table.insert(Objects.Entities, Object)
-    if State.EntityESP then
-        Functions.AddESP({ Object = Object, Text = Functions.GetEntityText(Object), Color = State.EntityColor, AlwaysTracer = (Object.Name ~= "Snare"), NoTracer = (Object.Name == "Snare") })
-    end
-
-    if Name == "GiggleCeiling" then
-        local function KillHitbox(Part)
-            if Part.Name == "Hitbox" and Part:IsA("BasePart") then
-                Part.CanTouch = false
-            end
-        end
-        if State.BypassGiggle then
-            for _, D in Object:GetDescendants() do KillHitbox(D) end
-            local HC = Object.DescendantAdded:Connect(function(D)
-                if State.BypassGiggle then KillHitbox(D) end
+-- ===== Module ObjectHandler (Modules/ObjectHandler.lua): đăng ký đối tượng + ESP + khoá part Seek =====
+do
+    local Ok, Err = pcall(Modules.ObjectHandler.Init, {
+        State = State, Functions = Functions, Objects = Objects, Connections = Connections, ObjConns = ObjConns,
+        Globals = Globals, ESP = ESP, FakePrompts = FakePrompts, Reg = Reg, RandStr = _RandStr,
+        Entities = Entities, ItemNames = ItemNames, LockPromptNames = LockPromptNames,
+        CurrentRooms = CurrentRooms, RemotesFolder = RemotesFolder, LocalPlayer = LocalPlayer,
+        Workspace = Workspace, RunService = RunService,
+        GetFloor = function() return Floor end,
+        GetRootPart = function() return RootPart end,
+    })
+    if not Ok then
+        warn("[CourierCat] ObjectHandler.Init lỗi: " .. tostring(Err) .. " — dừng script để tránh chạy dở dang.")
+        for _, C in pairs(Connections) do
+            pcall(function()
+                if typeof(C) == "RBXScriptConnection" then C:Disconnect() elseif type(C) == "thread" then task.cancel(C) end
             end)
-            table.insert(Connections, HC)
-            Object.Destroying:Once(function() HC:Disconnect() end)
         end
+        for _, G in ipairs(HubGuis) do pcall(function() G:Destroy() end) end
+        pcall(function() ScreenGui:Destroy() end)
+        return
     end
-
-    if Name == "Snare" then
-        if State.BypassSnare then
-            for _, P in Object:GetDescendants() do
-                if P:IsA("BasePart") then P.CanTouch = false end
-            end
-        end
-        local SC = Object.DescendantAdded:Connect(function(P)
-            if P:IsA("BasePart") and State.BypassSnare then P.CanTouch = false end
-        end)
-        table.insert(Connections, SC)
-        Object.Destroying:Once(function() SC:Disconnect() end)
-
-        task.spawn(function()
-            local SnareFolder = Object:FindFirstChild("Snare") or Object:WaitForChild("Snare", 5)
-            if SnareFolder then
-                local Roots = SnareFolder:FindFirstChild("Roots")
-                if Roots and Roots:IsA("BasePart") then Roots.Transparency = 1 end
-                local Base = SnareFolder:FindFirstChild("SnareBase")
-                if Base and Base:IsA("BasePart") then Base.Transparency = 1 end
-            end
-            local Void = Object:FindFirstChild("Void")
-            if Void and Void:IsA("BasePart") then
-                Void.Transparency = 0
-                Void.Color = Color3.fromRGB(76, 67, 55)
-            end
-        end)
-    end
-
-    if FigureNames[Name] then
-        for _, P in Object:GetDescendants() do
-            if P:IsA("BasePart") then P.CanTouch = false end
-        end
-        if State.RemoveFigure then
-            for _, P in Object:GetDescendants() do
-                if P:IsA("BasePart") then
-                    P.CanCollide = false
-                    pcall(function() P.Position = Vector3.new(-49999, -49999, -49999) end)
-                end
-            end
-        end
-    end
-
-elseif Name == "GloomPile" then
-    table.insert(Objects.Traps, Object)
-    local function Apply(P)
-        if State.BypassGloombatEggs and P:IsA("BasePart") then P.CanTouch = false end
-    end
-    for _, P in Object:GetDescendants() do Apply(P) end
-    local GC = Object.DescendantAdded:Connect(Apply)
-    table.insert(Connections, GC)
-    Object.Destroying:Once(function() GC:Disconnect() end)
-
-elseif Name == "DoorFake" or Name == "FakeDoor" then
-
-    if Object.Parent and Object:FindFirstChild("Hidden") then
-        table.insert(Objects.Traps, Object)
-        if State.EntityESP then
-            Functions.AddESP({ Object = Object, Text = "Dupe", Color = State.EntityColor, AlwaysTracer = true }, Object:GetAttribute("ParentRoom") ~= nil)
-        end
-        if State.BypassDupe then
-            Object.Hidden.CanTouch = false
-            local Lock = Object:FindFirstChild("Lock")
-            local UP = Lock and Lock:FindFirstChild("UnlockPrompt")
-            if UP then UP.Enabled = false end
-        end
-    end
-
-elseif Name == "ElevatorBreaker" then
-    if State.AutoBreakerBox and not Globals.BreakerBoxNotified then
-        Globals.BreakerBoxNotified = true
-    end
-    task.spawn(function()
-        local SurfaceGui = Object:WaitForChild("SurfaceGui", 10)
-        if not SurfaceGui then return end
-        local Frame = SurfaceGui:WaitForChild("Frame", 5)
-        if not Frame then return end
-        local Code = Frame:WaitForChild("Code", 5)
-        if not Code then return end
-
-        if Connections.BreakerConnection then
-            Connections.BreakerConnection:Disconnect()
-        end
-
-        Connections.BreakerConnection = Code:GetPropertyChangedSignal("Text"):Connect(function()
-            Globals.BreakerBoxInteracted = true
-            if State.AutoBreakerBox then
-                if not Globals.BreakerBoxStartNotified
-                   and (Floor == "Fools" or Floor == "OldHotel") then
-                    Globals.BreakerBoxStartNotified = true
-                end
-                pcall(function() RemotesFolder.EBF:FireServer() end)
-            end
-        end)
-    end)
-    Object.Destroying:Once(function()
-        if Connections.BreakerConnection then
-            Connections.BreakerConnection:Disconnect()
-            Connections.BreakerConnection = nil
-        end
-    end)
-
-elseif Name == "ElevatorCar" then
-    local ElevConn = Object.DescendantAdded:Connect(function(Desc)
-        if State.AutoBreakerBox
-           and Desc.Name == "TouchInterest"
-           and not Globals.BreakerBoxFinishedNotified then
-            Globals.BreakerBoxFinishedNotified = true
-        end
-    end)
-    Object.Destroying:Once(function() ElevConn:Disconnect() end)
-
-elseif Name == "Padlock" then
-        if Connections.PadlockConnection then
-            Connections.PadlockConnection:Disconnect()
-            Connections.PadlockConnection = nil
-        end
-        local LastPadlockFire = 0
-        local PadlockFired = false
-        local PadlockDist = math.huge
-        Connections.PadlockConnection = RunService.Heartbeat:Connect(function()
-            if not Object or not Object.Parent or not Object.PrimaryPart then return end
-            if not RemotesFolder or not RemotesFolder:FindFirstChild("PL") then return end
-            if tick() - LastPadlockFire < 0.25 then return end
-            LastPadlockFire = tick()
-            local Dist = LocalPlayer:DistanceFromCharacter(Object.PrimaryPart.Position)
-            PadlockDist = Dist
-            if State.AutoUnlockPadlock then
-                local Code = Functions.GetLibraryCode()
-                if Code and tonumber(Code) and Dist < State.AutoUnlockDistance then
-                    PadlockFired = true
-                    pcall(function() RemotesFolder.PL:FireServer(Code) end)
-                end
-            end
-        end)
-
-        Object.Destroying:Once(function()
-            if PadlockFired and PadlockDist <= 100 then
-            end
-            if Connections.PadlockConnection then
-                Connections.PadlockConnection:Disconnect()
-                Connections.PadlockConnection = nil
-            end
-        end)
-
-    elseif Name == "PathLights" then
-        local ObjectsToHighlight = {}; local PreviousNode = nil
-        local function CreateSeekNode(Light)
-            if Light.Name ~= "SeekGuidingLight" or Light:GetAttribute("Highlighted") then return end
-            Light:SetAttribute("Highlighted", true)
-            local NewNode = Instance.new("Part")
-            NewNode.Size = Vector3.one; NewNode.Transparency = 1; NewNode.Parent = Globals.SeekNodesFolder
-            NewNode.Anchored = true; NewNode.CFrame = Light.CFrame; NewNode.CanCollide = false; NewNode.Name = "SeekLightNode"
-            local PrevNode2 = PreviousNode or NewNode; PreviousNode = NewNode
-            local Beam = Instance.new("Beam")
-            Beam.Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, State.ShowSeekPathColor), ColorSequenceKeypoint.new(1, State.ShowSeekPathColor) })
-            Beam.FaceCamera = true; Beam.Width0 = 0.2; Beam.Width1 = 0.2; Beam.Brightness = 10
-            Beam.LightInfluence = 0; Beam.LightEmission = 0; Beam.Enabled = true
-            local Vis = State.ShowSeekPath and 0 or 1
-            Beam.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, Vis), NumberSequenceKeypoint.new(1, Vis) })
-            Beam.Parent = Globals.SeekNodesFolder
-            local A0 = Instance.new("Attachment", NewNode); local A1 = Instance.new("Attachment", PrevNode2)
-            Beam.Attachment0 = A0; Beam.Attachment1 = A1
-            table.insert(Objects.SeekHighlights, Beam)
-        end
-        for _, Child in Object:GetChildren() do table.insert(ObjectsToHighlight, Child) end
-        local PLConn = Object.ChildAdded:Connect(function(Child) table.insert(ObjectsToHighlight, Child) end)
-        task.spawn(function()
-            while task.wait() do
-                if not Object or not Object.Parent then return end
-                local Light = table.remove(ObjectsToHighlight, 1)
-                if Light then pcall(CreateSeekNode, Light) end
-            end
-        end)
-        table.insert(Connections, PLConn); table.insert(Objects.PathLights, Object)
-        Object.Destroying:Once(function() PLConn:Disconnect() end)
-    elseif Name == "SeekMovingNewClone" then
-        local Conn = Object.Destroying:Connect(function()
-            for _, Folder in pairs(Objects.PathLights) do if Folder and Folder.Parent then Folder:ClearAllChildren() end end
-            if Globals.SeekNodesFolder then Globals.SeekNodesFolder:ClearAllChildren() end
-            table.clear(Objects.SeekHighlights)
-        end)
-        table.insert(Connections, Conn)
-
-    elseif Name == "RunnerNodes" then
-        local function IsBehind(P1, P2)
-            local A = (P1.CFrame + P1.CFrame.LookVector).Position
-            local B = (P1.CFrame + P1.CFrame.LookVector * -1).Position
-            return (A - P2.Position).Magnitude > (B - P2.Position).Magnitude
-        end
-        local function GetDirection(P1, P2)
-            local RD = P1.CFrame.RightVector:Dot(P1.Position - P2.Position)
-            if RD > 0.5 then return IsBehind(P1, P2) and "Right" or "Left" end
-            if RD < -0.5 then return IsBehind(P1, P2) and "Left" or "Right" end
-            return "Straight"
-        end
-        local function GetClosestNode(Node)
-            local Best, BestDist = nil, math.huge
-            local ID2 = tonumber(Node.Name:match("MinecartNode(%d+)"))
-            for _, Other in Object:GetChildren() do
-                local OID = tonumber(Other.Name:match("MinecartNode(%d+)"))
-                if Other ~= Node and OID and ID2 and OID > ID2 then
-                    local D = (Node.Position - Other.Position).Magnitude
-                    if D < BestDist and Other:GetAttribute("DistanceBlacklist") ~= true then BestDist = D; Best = Other end
-                end
-            end
-            return Best
-        end
-        local Registered = {}
-        local function Register()
-            for _, Node in Object:GetChildren() do
-                if not Registered[Node] and Node:GetAttribute("ForceConnect") then
-                    local NextNode = GetClosestNode(Node)
-                    if NextNode then
-                        Registered[Node] = true
-                        Node:SetAttribute("Turn", GetDirection(Node, NextNode))
-                        table.insert(Objects.SeekNodes, Node)
-                    end
-                end
-            end
-        end
-        task.spawn(function()
-
-            for _, Node in Object:GetChildren() do
-                local NID = tonumber(Node.Name:match("MinecartNode(%d+)"))
-                if Node:GetAttribute("DeathType") then Node:SetAttribute("DistanceBlacklist", true) end
-                for I = 1, 20 do
-                    local NextNode = NID and Object:FindFirstChild("MinecartNode" .. (NID + I))
-                    if NextNode and NextNode:GetAttribute("DeathType") ~= nil then Node:SetAttribute("DistanceBlacklist", true) end
-                end
-                local PrevNode3 = NID and Object:FindFirstChild("MinecartNode" .. (NID - 1))
-                if PrevNode3 and PrevNode3:GetAttribute("ForceConnect") then Node:SetAttribute("DistanceBlacklist", nil) end
-                task.wait()
-            end
-
-            Register()
-            while Object and Object.Parent do
-                task.wait(1)
-                Register()
-            end
-        end)
-
-    elseif Name == "DuckBoard" then
-        table.insert(Objects.SeekDuckBoards, Object)
-
-    elseif Name == "Bridge" then
-        task.spawn(function()
-            for _, Child in Object:GetChildren() do
-                if Child.Name == "PlayerBarrier" and Child.Size.Y == 2.75
-                    and (Child.Rotation.X == 0 or Child.Rotation.X == 180) then
-                    local NB = Child:Clone()
-                    NB.CFrame = NB.CFrame * CFrame.new(0, 0, -5)
-                    NB.Name = _RandStr()
-                    NB.Size = Vector3.new(NB.Size.X, NB.Size.Y, 11)
-                    NB.Parent = Object
-                    NB.CanCollide = State.BypassSeekObstructions
-                    NB.Color = Color3.fromRGB(0, 255, 255)
-                    NB.Transparency = State.BypassSeekObstructions and 0 or 1
-                    NB.Material = Enum.Material.ForceField
-                    table.insert(Objects.SeekBridges, NB)
-                end
-                task.wait()
-            end
-        end)
-
-    elseif Object:IsA("ProximityPrompt") and not Object:GetAttribute("FakePrompt") then
-        if Object:HasTag("DisableWhenEnabledOnClient") then
-            pcall(function() Object:RemoveTag("DisableWhenEnabledOnClient") end)
-        end
-
-        if Object:GetAttribute("HoldDuration_Old") == nil then
-            Object:SetAttribute("HoldDuration_Old", Object.HoldDuration)
-        end
-        local ItemName = Functions.GetPromptItemName(Object)
-        if ItemName then Functions.RegisterInstantItem(ItemName) end
-        if State.InstantPrompts or (ItemName and State.InstantItems[ItemName]) then
-            Object.HoldDuration = 0
-        end
-        if Object:GetAttribute("MaxActivationDistance_Old") == nil then
-            Object:SetAttribute("MaxActivationDistance_Old", Object.MaxActivationDistance)
-        end
-        Object.MaxActivationDistance = Object:GetAttribute("MaxActivationDistance_Old") * State.PromptReach
-        local LockPromptNames = { UnlockPrompt=true, SkullPrompt=true, LockPrompt=true, ThingToEnable=true, FusesPrompt=true }
-
-        if typeof(fireproximityprompt) == "function" and Floor ~= "OldHotel" and Floor ~= "Fools" then
-            local IsLockPrompt = LockPromptNames[Object.Name]
-                or (Object.Parent and Object.Parent:GetAttribute("Locked") == true)
-                or (Object.Parent and Object.Parent.Parent and Object.Parent.Parent.Name == "Locker_Small_Locked" and Object.Name == "ActivateEventPrompt")
-
-            if IsLockPrompt then
-                local FakePrompt = Object:Clone()
-                FakePrompt:SetAttribute("FakePrompt", true)
-                task.wait()
-                FakePrompt.Parent = Object.Parent
-
-                FakePrompt:SetAttribute("HoldDuration_Old", Object:GetAttribute("HoldDuration_Old"))
-
-                FakePrompt.HoldDuration = Object.HoldDuration
-                FakePrompt.RequiresLineOfSight = Object.RequiresLineOfSight
-                FakePrompt.MaxActivationDistance = Object.MaxActivationDistance
-                FakePrompt:SetAttribute("MaxActivationDistance_Old", Object:GetAttribute("MaxActivationDistance_Old"))
-
-                if State.InstantPrompts then FakePrompt.HoldDuration = 0 end
-
-                FakePrompts[FakePrompt] = Object
-                pcall(function() Object.Parent = Globals.PromptContainer end)
-
-                local FPEnabledConn = Object:GetPropertyChangedSignal("Enabled"):Connect(function()
-                    FakePrompt.Enabled = Object.Enabled
-                end)
-                Object:GetPropertyChangedSignal("ActionText"):Once(function()
-                    Object.Parent = FakePrompt.Parent
-                    FakePrompt:Destroy()
-                    FPEnabledConn:Disconnect()
-                end)
-                Object.Destroying:Once(function()
-                    FakePrompt:Destroy()
-                    FPEnabledConn:Disconnect()
-                end)
-                table.insert(Connections, FPEnabledConn)
-                table.insert(Objects.Prompts, FakePrompt)
-
-                FakePrompt.Enabled = false
-                task.wait()
-                FakePrompt.Enabled = Object.Enabled
-            end
-        end
-        table.insert(Objects.Prompts, Object)
-	end
 end
+
+local QueueHead = 1
 
 local function QueueObject(Object)
     if not AllowedNames[Object.Name] and Object.ClassName ~= "ProximityPrompt"
-        and not ItemNames[Object.Name] and not Entities[Object.Name] then return end
-    if Object.Name == "Door" then table.insert(ObjectQueue, 1, Object) else table.insert(ObjectQueue, Object) end
+        and not ItemNames[Object.Name] and not Entities[Object.Name]
+        and not Functions.IsChestVine(Object.Name) then return end
+    if Object.Name == "Door" then table.insert(ObjectQueue, QueueHead, Object) else table.insert(ObjectQueue, Object) end
 end
 
 Connections.QueueHandler = RunService.RenderStepped:Connect(function()
     local T0 = os.clock()
-    while os.clock() - T0 < 0.004 do
-        local Obj = table.remove(ObjectQueue, 1)
-        if not Obj then break end
-        task.spawn(pcall, Functions.HandleObject, Obj)
+    while QueueHead <= #ObjectQueue and os.clock() - T0 < 0.004 do
+        local Obj = ObjectQueue[QueueHead]
+        ObjectQueue[QueueHead] = false
+        QueueHead += 1
+        if Obj then task.spawn(pcall, Functions.HandleObject, Obj) end
     end
+    if QueueHead > #ObjectQueue then table.clear(ObjectQueue); QueueHead = 1 end
 end)
 
-for _, Obj in Workspace:GetDescendants() do task.spawn(function() QueueObject(Obj) end) end
+for _, Obj in Workspace:GetDescendants() do QueueObject(Obj) end
 Connections.InstanceAdded = Workspace.DescendantAdded:Connect(QueueObject)
 
 Connections.FakePromptHandler = ProximityPromptService.PromptTriggered:Connect(function(Object)
@@ -3309,14 +2996,11 @@ Connections.FakePromptHandler = ProximityPromptService.PromptTriggered:Connect(f
 
     local Prompt = Object
     if not Prompt.Parent then return end
-    local LockPromptNames = { UnlockPrompt=true, SkullPrompt=true, LockPrompt=true, ThingToEnable=true, FusesPrompt=true }
     local IsLockPrompt = LockPromptNames[Object.Name]
         or (Object.Parent and Object.Parent:GetAttribute("Locked") == true)
         or (Object.Parent and Object.Parent.Parent and Object.Parent.Parent.Name == "Locker_Small_Locked" and Object.Name == "ActivateEventPrompt")
     if IsLockPrompt then
         if State.AutoInteractIgnore["Locks"] then return end
-        local KeyItems = { "Key","GeneratorFuse","KeyBackdoor","KeyElectrical","KeyIron","Lockpick","SkeletonKey","Shears","Multitool" }
-        local OffhandKeyItems = { "Key","GeneratorFuse","KeyElectrical","KeyIron" }
         local HasKey = false
         for _, K in KeyItems do if Functions.HasItem(K, true) then HasKey = true break end end
         for _, K in OffhandKeyItems do if Functions.HasItem(K) then HasKey = true break end end
@@ -3331,8 +3015,6 @@ Connections.FakePromptHandler = ProximityPromptService.PromptTriggered:Connect(f
         and not Functions.HasItem("Lockpick", true) and not Functions.HasItem("Multitool", true) then return end
     if Functions.HasItem("Shears", true) and IsLockPrompt and PName ~= "CuttableVines" and PName ~= "Chest_Vine" and PName ~= "Cellar" then return end
 
-    local ToolNames = { "Lockpick","Shears","SkeletonKey","Key","GeneratorFuse","KeyElectrical","KeyBackdoor","KeyIron", "Multitool" }
-    local AnimateToolNames = { "Lockpick","Shears","SkeletonKey","Key","KeyElectrical","KeyBackdoor","KeyIron", "Multitool" }
     local Tool
     for _, N in ToolNames do Tool = Character:FindFirstChild(N) if Tool then break end end
 
@@ -3440,20 +3122,21 @@ Connections.RoomsHandler = task.spawn(function()
             end
         end)
     end)
-    table.insert(Connections, Conn)
+    ObjConns[Conn] = true
 end)
 
 Connections.BypassHandler = RunService.Heartbeat:Connect(function()
     if not Character or not RootPart or not Collision then return end
-    local IsEyes    = Workspace:FindFirstChild("Eyes") ~= nil
-local IsLookman = Workspace:FindFirstChild("Lookman") ~= nil
-local IsBackdoorLookman = Workspace:FindFirstChild("BackdoorLookman") ~= nil
-if ((State.BypassEyes and IsEyes) or (State.BypassLookman and (IsLookman or IsBackdoorLookman)))
-    and RemotesFolder and RemotesFolder:FindFirstChild("MotorReplication") then
-    if Floor == "Fools" or Floor == "OldHotel" then RemotesFolder.MotorReplication:FireServer(0, 65, 0, false)
-    else RemotesFolder.MotorReplication:FireServer(-650) end
-end
-    if RemotesFolder and RemotesFolder:FindFirstChild("Crouch") and tick() - LastCrouchFire > 0.1 then
+    local IsEyes = Workspace:FindFirstChild("Eyes") ~= nil
+    local IsLookman = Workspace:FindFirstChild("Lookman") ~= nil
+    local IsBackdoorLookman = Workspace:FindFirstChild("BackdoorLookman") ~= nil
+    local Motor = GetRemote("MotorReplication")
+    if ((State.BypassEyes and IsEyes) or (State.BypassLookman and (IsLookman or IsBackdoorLookman))) and Motor then
+        if Floor == "Fools" or Floor == "OldHotel" then Motor:FireServer(0, 65, 0, false)
+        else Motor:FireServer(-650) end
+    end
+    local CrouchRemote = GetRemote("Crouch")
+    if CrouchRemote and tick() - LastCrouchFire > 0.1 then
         local Forced = Functions.IsCrouchForced()
         if Forced then
             Globals.LastForcedCrouch = tick()
@@ -3461,7 +3144,7 @@ end
             Globals.RealCrouch = Functions.IsCrouching() == true
         end
         local IsCrouch = Forced or Globals.RealCrouch == true
-        pcall(function() RemotesFolder.Crouch:FireServer(IsCrouch, true) end)
+        pcall(function() CrouchRemote:FireServer(IsCrouch, true) end)
         LastCrouchFire = tick()
     end
 end)
@@ -3587,20 +3270,21 @@ Connections.AmbientSetup = LocalPlayer:GetAttributeChangedSignal("CurrentRoom"):
     local CR = CurrentRooms:FindFirstChild(tostring(LocalPlayer:GetAttribute("CurrentRoom")))
     if CR then local RA = CR:GetAttribute("Ambient"); if RA and type(RA) == "Color3" then LastAmbient = RA end end
 end)
-local AmbientApplied, SavedOutdoor, SavedBrightness = false, nil, nil
+local AmbientApplied, SavedOutdoor, NVCurrent = false, nil, nil
 Connections.AmbientHandler = RunService.RenderStepped:Connect(function()
     if State.Ambient then
         if not AmbientApplied then
             AmbientApplied = true
-            SavedOutdoor, SavedBrightness = Lighting.OutdoorAmbient, Lighting.Brightness
+            SavedOutdoor = Lighting.OutdoorAmbient
+            NVCurrent = Lighting.Ambient
         end
-        Lighting.Ambient = State.AmbientColor; Lighting.OutdoorAmbient = State.AmbientColor; Lighting.Brightness = 3
+        NVCurrent = NVCurrent:Lerp(State.AmbientColor, 0.15)
+        Lighting.Ambient = NVCurrent; Lighting.OutdoorAmbient = NVCurrent
     elseif AmbientApplied then
 
         AmbientApplied = false
         Lighting.Ambient = LastAmbient
         if SavedOutdoor then Lighting.OutdoorAmbient = SavedOutdoor end
-        if SavedBrightness then Lighting.Brightness = SavedBrightness end
     end
 end)
 
@@ -3613,7 +3297,7 @@ Connections.Cleaner = RunService.Heartbeat:Connect(function()
             local O = Array[I]
             if not O or not O:IsDescendantOf(Workspace) then
                 table.remove(Array, I)
-                if ESPConnections[O] then ESPConnections[O]:Disconnect(); ESPConnections[O] = nil end
+                RoomESP[O] = nil
             end
             I -= 1
         end
@@ -3623,7 +3307,7 @@ Connections.Cleaner = RunService.Heartbeat:Connect(function()
         local O = DoorReachTargets[I2]
         if not O or not O:IsDescendantOf(Workspace) then
             table.remove(DoorReachTargets, I2)
-            if DoorReachConnections[O] then DoorReachConnections[O]:Disconnect(); DoorReachConnections[O] = nil end
+            DoorReachState.Watched[O] = nil
         end
         I2 -= 1
     end
@@ -3648,7 +3332,7 @@ local function SetupPlayerESP(Player)
     local CharConn = Player.CharacterAdded:Connect(function(NewChar)
         if State.PlayerESP then Functions.AddESP({ Object = NewChar, Text = Player.Name, Color = State.PlayerColor }) end
     end)
-    table.insert(Connections, CharConn)
+    ObjConns[CharConn] = true
 end
 for _, P in Services.Players:GetPlayers() do SetupPlayerESP(P) end
 Connections.PlayerAdded = Services.Players.PlayerAdded:Connect(SetupPlayerESP)
@@ -3657,9 +3341,12 @@ if LocalPlayer.Character then task.spawn(function() Functions.HandleCharacter(Lo
 Connections.CharacterAdded = LocalPlayer.CharacterAdded:Connect(function(NewChar) task.wait(0.5); Functions.HandleCharacter(NewChar) end)
 
 function Functions.Unload()
+    pcall(Functions.UnloadGraphics)
+    for _, Mod in pairs(Modules) do if type(Mod.Cleanup) == "function" then pcall(Mod.Cleanup) end end
     pcall(Functions.SetFreecam, false, true)
     pcall(SwapDamageRemotes, { "Screech", "Shade", "A90", "Surge" }, false)
-    for Obj, C in pairs(DoorReachConnections) do pcall(function() C:Disconnect() end); DoorReachConnections[Obj] = nil end
+    table.clear(DoorReachTargets)
+    for C in pairs(ObjConns) do pcall(function() C:Disconnect() end) end
     DoorReachEnabled = false
     for _, C in pairs(Connections) do
         pcall(function()
@@ -3685,9 +3372,14 @@ function Functions.Unload()
     State.WallPass = false
     pcall(function() if Globals.WallPassBody then Globals.WallPassBody:Destroy() end end)
     State.AntiRush = false
+    Globals.AutoDamCancel = true
     pcall(function()
         local AR = Globals.AntiRush
-        if AR and AR.OldHip and Humanoid then Humanoid.HipHeight = AR.OldHip; AR.OldHip = nil; AR.Drop = 0 end
+        Functions.SetAntiRushSink(false)
+        if AR and Humanoid then
+            if AR.OldAutoJump ~= nil then Humanoid.AutoJumpEnabled = AR.OldAutoJump; AR.OldAutoJump = nil end
+            if AR.JumpLocked then AR.JumpLocked = false; Humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, true) end
+        end
     end)
     pcall(function() ScreenGui:Destroy() end)
     pcall(function()
