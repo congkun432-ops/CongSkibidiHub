@@ -119,6 +119,16 @@ I18N.Dict = {
         ["Bỏ chọn tất cả vật phẩm"] = "Deselect all items",
         ["Chọn"] = "Select",
         ["Bỏ"] = "Clear",
+        ["Độ sáng Night Vision"] = "Night Vision brightness",
+        ["Tối ưu đồ hoạ"] = "Graphics optimization",
+        ["Mức đồ hoạ"] = "Graphics preset",
+        ["Nhẹ"] = "Light",
+        ["Mượt"] = "Smooth",
+        ["Siêu mượt"] = "Ultra Smooth",
+        ["Đã bật — mức Nhẹ"] = "Enabled — Light preset",
+        ["Đã bật — mức Mượt"] = "Enabled — Smooth preset",
+        ["Đã bật — mức Siêu mượt"] = "Enabled — Ultra Smooth preset",
+        ["Đã tắt — đã khôi phục đồ hoạ gốc"] = "Disabled — original graphics restored",
 }
 I18N.Frags = {
         { "ESP Cửa", "Door ESP" },
