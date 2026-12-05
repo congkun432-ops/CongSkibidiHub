@@ -1,26 +1,9 @@
---[[
-    ObjectHandler — module của CourierCat Hub (API v1)
-    Chức năng: nhận diện & đăng ký đối tượng trong game (cửa, vật phẩm, rương, thực thể, prompt, node Seek/Minecart, ...),
-    tạo ESP tương ứng, và các khoá part Seek (LockParts) / trigger Seek (StartSeekTrigger).
-    Module KHÔNG tự tạo kết nối hay vòng lặp nền: mọi kết nối đối tượng được đăng ký vào ctx.ObjConns / ctx.Connections
-    của script chính nên Unload của script chính dọn được toàn bộ.
-
-    Giao diện:
-        local Mod = loadstring(game:HttpGet(URL))()
-        Mod.ApiVersion            -- phải khớp với phiên bản script chính yêu cầu
-        Mod.Init(ctx)             -- định nghĩa Functions.HandleObject / LockParts / StartSeekTrigger (gọi đúng 1 lần)
-        Mod.Cleanup()             -- đánh dấu module đã dừng (gọi trong Unload)
-    ctx: State, Functions, Objects, Connections, ObjConns, Globals, ESP, FakePrompts, Reg, RandStr, Entities, ItemNames,
-         LockPromptNames, CurrentRooms, RemotesFolder, LocalPlayer, Workspace, RunService,
-         GetFloor() và GetRootPart() (giá trị thay đổi theo thời gian nên truyền dạng hàm).
-]]
-
 local Module = { Name = "ObjectHandler", ApiVersion = 1 }
 local Initialized = false
 
 function Module.Init(ctx)
     assert(type(ctx) == "table", "ObjectHandler.Init: thiếu ctx")
-    if Initialized then return Module end -- chống khởi tạo trùng
+    if Initialized then return Module end
     for _, Key in ipairs({ "State", "Functions", "Objects", "Connections", "ObjConns", "Globals", "ESP", "FakePrompts", "Reg",
         "RandStr", "Entities", "ItemNames", "LockPromptNames", "CurrentRooms", "RemotesFolder", "LocalPlayer", "Workspace",
         "RunService", "GetFloor", "GetRootPart" }) do
@@ -54,8 +37,6 @@ function Module.Init(ctx)
         end)
     end
 
-    -- Khoá thuộc tính của các part Seek khi tính năng bật. Gồm cả part được thêm sau (stream/clone) và
-    -- tự huỷ kết nối khi object bị xoá. Chỉ ép giá trị khi đang bật, không đụng vào giá trị gốc của game khi tắt.
     function Functions.LockParts(Root, Resolve, SelfOnly, OnPart)
         local Conns = {}
         local function Lock(Part)
@@ -80,7 +61,7 @@ function Module.Init(ctx)
             for _, D in Root:GetDescendants() do Lock(D) end
             table.insert(Conns, Root.DescendantAdded:Connect(Lock))
         end
-        -- Handle giữ mạnh qua closure Destroying; Unload gọi :Disconnect() trên các khoá còn sống
+
         local Handle = {}
         function Handle.Disconnect()
             for _, C in Conns do C:Disconnect() end
@@ -154,7 +135,7 @@ function Module.Init(ctx)
             end
 
         elseif Name == "FuseObtain" then
-            -- Cầu chì: đăng ký mọi cái (chờ prompt load nếu cần), ESP hiện trước nhiều phòng
+
             if not Object:FindFirstChild("ModulePrompt") then Object:WaitForChild("ModulePrompt", 5) end
             if not Object.Parent then return end
             Reg("Items", Object)
@@ -165,14 +146,6 @@ function Module.Init(ctx)
 
         elseif ItemNames[Name] and (Object:FindFirstChild("ModulePrompt") or Name == "FuseHolder") then
             Reg("Items", Object)
-            if (Name == "Crucifix" or Name == "SkeletonKey") and not Object:GetAttribute("RareNotified")
-                and not (Object.Parent and Object.Parent.Name == "Drops") then
-                Object:SetAttribute("RareNotified", true)
-                local Body = "Vật phẩm hiếm vừa xuất hiện"
-                if Object.PrimaryPart then
-                    Body = Body .. " — cách bạn " .. math.round(LocalPlayer:DistanceFromCharacter(Object.PrimaryPart.Position)) .. " studs"
-                end
-            end
             if State.ItemESP then
                 local Label = ItemNames[Name]
                 local Col = State.ItemColor
