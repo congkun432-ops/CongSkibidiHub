@@ -38,6 +38,7 @@ function Module.Init(ctx)
         StepMaxHeight = 2.5,
         SlopeNormal = 0.95,
         PopVelocity = 18,
+        ThreatHold = 0.6,
     }
     Module.Cfg = Cfg
 
@@ -157,7 +158,8 @@ function Module.Init(ctx)
             if not InWorkspace(Entity) then
                 RushActive[Entity] = nil
             else
-                local Range = (Cfg.Ranges[Entity.Name] or 0) * Cfg.RangeMul
+                local Enabled = (Kind == "Rush" and State.AntiRush) or (Kind == "Ambush" and State.AntiAmbush)
+                local Range = Enabled and (Cfg.Ranges[Entity.Name] or 0) * Cfg.RangeMul or 0
                 local Part = Entity:IsA("BasePart") and Entity or Entity:IsA("Model") and (Entity.PrimaryPart or Entity:FindFirstChildWhichIsA("BasePart", true)) or nil
                 if Part then
                     local Dist = LocalPlayer:DistanceFromCharacter(Part.Position)
@@ -226,13 +228,23 @@ function Module.Init(ctx)
             and Character:GetAttribute("Hiding") ~= true and not InMinecart
         local Now = tick()
 
-        if State.AntiRush and Safe then
-            local _, Kind, Dist = Functions.GetActiveRushEntity()
-            AR.Kind, AR.Dist = Kind, Dist
+        local Found = false
+        if (State.AntiRush or State.AntiAmbush) and Safe then
+            local Entity, Kind, Dist = Functions.GetActiveRushEntity()
+            if Entity then
+                Found = true
+                AR.Kind, AR.Dist = Kind, Dist
+                AR.ThreatUntil = Now + Cfg.ThreatHold
+            elseif AR.ThreatUntil and Now < AR.ThreatUntil then
+                Found = true
+            else
+                AR.Kind, AR.Dist = nil, nil
+            end
         else
             AR.Kind, AR.Dist = nil, nil
+            AR.ThreatUntil = nil
         end
-        AR.Wants = State.AntiRush == true and Safe
+        AR.Wants = Found and Safe
 
         local Danger = AR.Kind == "Ambush" or (AR.Kind ~= nil and AR.Dist ~= nil and AR.Dist < Cfg.StepBlockRange)
         if AR.Wants and not IsFools and not Danger then
@@ -280,6 +292,7 @@ function Module.Init(ctx)
 
     function Module.Cleanup()
         State.AntiRush = false
+        State.AntiAmbush = false
         local AR = Globals.AntiRush
         local _, Humanoid = GetRefs()
         if AR then
