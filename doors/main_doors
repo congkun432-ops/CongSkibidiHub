@@ -16,6 +16,9 @@ local ModuleBase = (getgenv and getgenv().CourierCatModuleBase)
 
 local ModuleManifest = {
     ObjectHandler = { File = "Modules/ObjectHandler.lua", Api = 1 },
+    AntiRush = { File = "Modules/AntiRush.lua", Api = 1 },
+    MinecartAutoDrive = { File = "Modules/MinecartAutoDrive.lua", Api = 1 },
+    AutoDamseek = { File = "Modules/AutoDamseek.lua", Api = 1 },
 }
 local Modules = {}
 for Name, Info in pairs(ModuleManifest) do
@@ -46,7 +49,6 @@ local Collision, CollisionClone, CollisionPart, CollisionPartClone
 local CurrentCamera = Workspace.CurrentCamera
 local Camera = Workspace.CurrentCamera
 local OldJump = nil
-local JumpButtonConnection = nil
 local CanJumpConn = nil
 local Main_Game = nil
 local State
@@ -126,6 +128,24 @@ local SeekNodesFolder = Instance.new("Folder", Workspace); SeekNodesFolder.Name 
 local RoomsNodesFolder = Instance.new("Folder", Workspace); RoomsNodesFolder.Name = _RandStr()
 Globals.SeekNodesFolder = SeekNodesFolder
 Globals.RoomsNodesFolder = RoomsNodesFolder
+
+Globals.MoveFilters = {}
+function Functions.UnregisterMoveFilter(Name)
+    for I = #Globals.MoveFilters, 1, -1 do
+        if Globals.MoveFilters[I].Name == Name then table.remove(Globals.MoveFilters, I) end
+    end
+end
+function Functions.RegisterMoveFilter(Name, Fn, Priority)
+    Functions.UnregisterMoveFilter(Name)
+    table.insert(Globals.MoveFilters, { Name = Name, Fn = Fn, Priority = Priority or 100 })
+    table.sort(Globals.MoveFilters, function(A, B) return A.Priority < B.Priority end)
+end
+Functions.RegisterMoveFilter("Freecam", function(Mode)
+    local Fly = Globals.Fly
+    if not (Fly and Fly.Active) then return nil end
+    if Mode == "move" and Functions.GetMinecart() then return nil end
+    return Vector3.zero
+end, 20)
 
 local function GetHiddenUI()
     if gethui then return gethui() end
@@ -215,144 +235,6 @@ function Functions.IsCrouching()
     if not CollisionPart then return false end
     if Floor == "Fools" or Floor == "OldHotel" then return Character and Character:GetAttribute("Crouching") end
     return CollisionPart.CollisionGroup == "PlayerCrouching"
-end
-
-local AntiRushCfg = {
-    Hold = 0.3,
-    AmbushHold = 2.5,
-    SinkHip = 0.0001,
-    RefHip = 2.775,
-    AttachShift = 1.726,
-    Sizes = {
-        Collision = Vector3.new(1, 0.001, 5), CollisionPart = Vector3.new(1, 0.001, 5), CollisionCrouch = Vector3.new(1, 1, 3),
-    },
-
-    Entities = { RushMoving = "Rush", GlitchRush = "Rush", BackdoorRush = "Rush", A60 = "Rush",
-                 AmbushMoving = "Ambush", GlitchAmbush = "Ambush", A120 = "Ambush" },
-    RangeMul = 3,
-    Ranges = { RushMoving = 85, AmbushMoving = 150, GlitchRush = 90, GlitchAmbush = 175, BackdoorRush = 85, A60 = 85, A120 = 150 },
-}
-
-local RushActive = {}
-local RushTrack = setmetatable({}, { __mode = "k" })
-local function InWorkspace(E)
-    local P = E.Parent
-    return P ~= nil and P.ClassName == "Workspace"
-end
-local function RegisterRushEntity(E)
-    local Kind = AntiRushCfg.Entities[E.Name]
-    if Kind and InWorkspace(E) then RushActive[E] = Kind end
-end
-for _, E in Workspace:GetChildren() do RegisterRushEntity(E) end
-Connections.RushAdded = Workspace.ChildAdded:Connect(RegisterRushEntity)
-Connections.RushRemoved = Workspace.ChildRemoved:Connect(function(E) RushActive[E] = nil; RushTrack[E] = nil end)
-
-function Functions.SetAntiRushSink(On)
-    local AR = Globals.AntiRush
-    if not AR or not Humanoid or not Character then return end
-    if On == (AR.Sunk == true) then return end
-    if On then
-        AR.Sunk = true
-        local Saved = { Sizes = {}, Hip = Humanoid.HipHeight }
-        AR.Saved = Saved
-        AR.OldHip = Saved.Hip
-        local Torso = Character:FindFirstChild("LowerTorso")
-        local Att = Torso and Torso:FindFirstChild("RootRigAttachment")
-        if Att then
-            Saved.Att, Saved.AttPos = Att, Att.Position
-            local Scale = Saved.Hip > 0 and (Saved.Hip / AntiRushCfg.RefHip) or 1
-            Att.Position = Att.Position - Vector3.new(0, AntiRushCfg.AttachShift * Scale, 0)
-        end
-        local Targets = { Collision, CollisionPart, CollisionClone, CollisionPartClone }
-        for _, P in { Collision, CollisionClone } do
-            local Crouch = P and P:FindFirstChild("CollisionCrouch")
-            if Crouch then table.insert(Targets, Crouch) end
-        end
-        for _, P in Targets do
-            if P and P.Parent and Saved.Sizes[P] == nil then
-                local Base = P.Name:gsub("Clone$", "")
-                local New = AntiRushCfg.Sizes[Base]
-                if New then Saved.Sizes[P] = P.Size; P.Size = New end
-            end
-        end
-        Humanoid.HipHeight = AntiRushCfg.SinkHip
-    else
-        local Saved = AR.Saved
-        AR.Sunk = false
-        AR.Saved = nil
-        AR.OldHip = nil
-        if not Saved then return end
-        if Humanoid.Parent then Humanoid.HipHeight = Saved.Hip end
-        if Saved.Att and Saved.Att.Parent then Saved.Att.Position = Saved.AttPos end
-        for P, Size in Saved.Sizes do
-            if P.Parent then P.Size = Size end
-        end
-    end
-end
-
-function Functions.GetActiveRushEntity()
-
-    for Name in AntiRushCfg.Entities do
-        local E = Workspace:FindFirstChild(Name)
-        if E then RegisterRushEntity(E) end
-    end
-    local Found, FoundKind = nil, nil
-    for Entity, Kind in RushActive do
-        if not InWorkspace(Entity) then
-            RushActive[Entity] = nil
-        else
-            local Range = (AntiRushCfg.Ranges[Entity.Name] or 0) * AntiRushCfg.RangeMul
-            local Part = Entity:IsA("BasePart") and Entity or Entity:IsA("Model") and (Entity.PrimaryPart or Entity:FindFirstChildWhichIsA("BasePart", true)) or nil
-            if Part then
-                local Dist = LocalPlayer:DistanceFromCharacter(Part.Position)
-                local T = RushTrack[Entity]
-                if not T then T = { Dist = Dist, Away = 0 }; RushTrack[Entity] = T end
-                if Dist > T.Dist + 0.02 then T.Away += 1
-                elseif Dist < T.Dist - 0.02 then T.Away = 0 end
-                T.Dist = Dist
-
-                local Passed = Kind ~= "Ambush" and T.Away >= 8 and Dist > 8
-                if Dist < Range and not Passed and (not Found or Kind == "Ambush") then Found, FoundKind = Entity, Kind end
-            end
-        end
-    end
-    return Found, FoundKind
-end
-
-function Functions.DetectStepAhead()
-    local AR = Globals.AntiRush
-    if not AR or not Humanoid or not RootPart or not Character then return false end
-    local M = Humanoid.MoveDirection
-    local Dir = Vector3.new(M.X, 0, M.Z)
-    if Dir.Magnitude < 0.1 then return false end
-    Dir = Dir.Unit
-    local P = AR.RayParams
-    if not P then
-        P = RaycastParams.new()
-        P.FilterType = Enum.RaycastFilterType.Exclude
-        P.RespectCanCollide = true
-        AR.RayParams = P
-    end
-    P.FilterDescendantsInstances = { Character }
-    local Org = RootPart.Position
-    local Down = Workspace:Raycast(Org + Vector3.new(0, 4, 0), Vector3.new(0, -16, 0), P)
-    if not Down then return false end
-
-    if Down.Normal.Y < 0.97 then return true end
-    local FeetY = Down.Position.Y
-    local Low = Workspace:Raycast(Vector3.new(Org.X, FeetY + 0.2, Org.Z), Dir * 3.5, P)
-    if not Low then return false end
-
-    if Low.Normal.Y > 0.15 and Low.Normal.Y < 0.97 then return true end
-    local Top = Workspace:Raycast(Low.Position + Dir * 0.3 + Vector3.new(0, 5.5, 0), Vector3.new(0, -7, 0), P)
-    if not Top or Top.Normal.Y < 0.7 then return false end
-    local H = Top.Position.Y - FeetY
-    return H >= 0.8 and H <= 5
-end
-
-function Functions.IsCrouchForced()
-    local AR = Globals.AntiRush
-    return AR ~= nil and (AR.Drop > 0.1 or AR.Wants == true)
 end
 
 function Functions.HasItem(Name, OnlyChar)
@@ -463,28 +345,6 @@ function Functions.CheckCompatability(Features)
         if F == "hookmetamethod" and type(hookmetamethod) ~= "function" then return false end
     end
     return true
-end
-
-function Functions.GetNearestTurnNode()
-    local Nearest = { Distance = math.huge, Object = nil }
-    for _, Node in Objects.SeekNodes do
-        if Node and Node.Parent then
-            local D = LocalPlayer:DistanceFromCharacter(Node.Position)
-            if D < State.MinecartTurnDistance and D < Nearest.Distance then Nearest.Distance = D; Nearest.Object = Node end
-        end
-    end
-    return Nearest.Object
-end
-
-function Functions.GetNearestDuckBoard()
-    local Nearest = { Distance = math.huge, Object = nil }
-    for _, Board in Objects.SeekDuckBoards do
-        if Board and Board.PrimaryPart and Board.Parent then
-            local D = LocalPlayer:DistanceFromCharacter(Board.PrimaryPart.Position)
-            if D < State.MinecartDuckDistance and D < Nearest.Distance then Nearest.Distance = D; Nearest.Object = Board end
-        end
-    end
-    return Nearest.Object
 end
 
 local DoorReachTargets     = {}
@@ -1002,6 +862,7 @@ State = {
 SpeedBoost = false,
 SpeedValue = 16,
 InfiniteJumps = false, EnableCharacterJump = false,
+JumpPower = 50, JumpPowerCustom = false,
 InfiniteItems = false,
 InfiniteItemsList = { Lockpick = false, SkeletonKey = false, Shears = false, Multitool = false },
 InstantItems = {},
@@ -1345,6 +1206,89 @@ do
     end)
 end
 SecPlayer:AddSwitch("Nhảy vô hạn", false, function(S) State.InfiniteJumps = S end)
+
+do
+    local Built = tick()
+    SecPlayer:AddSlider("Sức nhảy", 10, 300, 50, function(v)
+        if v == 50 and not State.JumpPowerCustom and tick() - Built < 2 then return end
+        State.JumpPower = v
+        State.JumpPowerCustom = true
+        if Functions.ApplyJumpPower then Functions.ApplyJumpPower() end
+    end)
+end
+
+do
+    local Jump = { Last = 0, Btn = nil, BaseVelocity = 50 }
+    Globals.Jump = Jump
+
+    function Functions.CaptureJumpBase(Hum)
+        if not Hum or State.JumpPowerCustom then return end
+        local V = Hum.UseJumpPower and Hum.JumpPower or math.sqrt(2 * Workspace.Gravity * Hum.JumpHeight)
+        if V and V > 1 then Jump.BaseVelocity = V end
+    end
+
+    function Functions.GetJumpVelocity()
+        if State.JumpPowerCustom then return State.JumpPower end
+        return Jump.BaseVelocity
+    end
+
+    function Functions.ApplyJumpPower()
+        local Hum, Char = Humanoid, Character
+        if not State.JumpPowerCustom or not Hum or not Char or not Hum.Parent then return end
+        if not (Char:GetAttribute("CanJump") ~= false or State.EnableCharacterJump or State.InfiniteJumps) then return end
+        local P = State.JumpPower
+        if Hum.UseJumpPower then
+            if Hum.JumpPower ~= P then Hum.JumpPower = P end
+        else
+            local H = P * P / (2 * Workspace.Gravity)
+            if math.abs(Hum.JumpHeight - H) > 0.001 then Hum.JumpHeight = H end
+        end
+    end
+
+    local function Perform()
+        if not State.InfiniteJumps or State.Freecam then return end
+        local Hum, Root, Char = Humanoid, RootPart, Character
+        if not Hum or not Root or not Char or not Hum.Parent or Hum.Health <= 0 then return end
+        if Hum.Sit or Root.Anchored or Functions.GetMinecart() or Char:GetAttribute("Hiding") == true then return end
+        if Functions.IsCrouchForced() then return end
+        local Now = tick()
+        if Now - Jump.Last < 0.12 then return end
+        Jump.Last = Now
+        Functions.ApplyJumpPower()
+        local Power = Functions.GetJumpVelocity()
+        Hum:ChangeState(Enum.HumanoidStateType.Jumping)
+        local V = Root.AssemblyLinearVelocity
+        Root.AssemblyLinearVelocity = Vector3.new(V.X, Power, V.Z)
+    end
+
+    if Connections.InfiniteJumpRequest then Connections.InfiniteJumpRequest:Disconnect() end
+    Connections.InfiniteJumpRequest = UserInputService.JumpRequest:Connect(Perform)
+
+    local function FindJumpButton()
+        local PG = LocalPlayer:FindFirstChild("PlayerGui")
+        local MainUI = PG and PG:FindFirstChild("MainUI")
+        local MF = MainUI and MainUI:FindFirstChild("MainFrame")
+        local MB = MF and MF:FindFirstChild("MobileButtons")
+        return MB and MB:FindFirstChild("JumpButton")
+    end
+
+    Connections.InfiniteJumpButton = task.spawn(function()
+        while true do
+            local Btn = FindJumpButton()
+            if Btn ~= Jump.Btn then
+                if Connections.InfiniteJumpButtonConn then
+                    Connections.InfiniteJumpButtonConn:Disconnect()
+                    Connections.InfiniteJumpButtonConn = nil
+                end
+                Jump.Btn = Btn
+                if Btn and Btn:IsA("GuiButton") then
+                    Connections.InfiniteJumpButtonConn = Btn.MouseButton1Down:Connect(Perform)
+                end
+            end
+            task.wait(0.5)
+        end
+    end)
+end
 
 SecInteract:AddSwitch("Mở cửa từ xa", false, function(S)
     State.DoorReach  = S
@@ -1713,7 +1657,7 @@ SecEye:AddDropdown("Màu Eyestalk", { "Xanh biển", "Hồng", "Xanh lá", "Đen
     if C then State.ShowEyestalkPathColor = C; UpdateBeamColor(Objects.EyestalkHighlights, C) end
 end)
 
-SecSeek:AddSwitch("Tự lái Minecart", false, function(S) State.AutoSteerMinecart = S end)
+SecSeek:AddSwitch("Tự lái Minecart", false, function(S) Modules.MinecartAutoDrive.SetEnabled(S) end)
 
 SecSeek:AddButton("Tự hoàn thành Dam Seek", "Bấm", function()
     Functions.RunAutoDam()
@@ -2654,59 +2598,6 @@ Connections.AutoInteract = RunService.Heartbeat:Connect(function()
     end
 end)
 
-function Functions.RunAutoDam()
-    if Globals.AutoDamRunning or Floor ~= "Mines" then return end
-    Globals.AutoDamRunning = true
-    Globals.AutoDamCancel = false
-    task.spawn(function()
-        local StartChar = Character
-        local CutUntil = 0
-        local Cut = RemotesFolder:FindFirstChild("Cutscene")
-        local CutConn = Cut and Cut.OnClientEvent:Connect(function() CutUntil = tick() + 7 end)
-        local Visited = {}
-        local Deadline = tick() + 180
-
-        local function Aborted()
-            return Globals.AutoDamCancel or Character ~= StartChar or not Humanoid
-                or Humanoid.Health <= 0 or tick() > Deadline
-        end
-
-        local function GetNextPump()
-            local Highest, Obj = -69420, nil
-            for _, O in Objects.Objectives do
-                if O and O.Parent and O.Name == "WaterPump" and not Visited[O] and O:GetAttribute("Abysall_Completed") ~= true then
-                    local Ok, Pos = pcall(function() return (O.PrimaryPart and O.PrimaryPart.Position) or O:GetPivot().Position end)
-                    if Ok and Pos.X == Pos.X and Pos.Y == Pos.Y and Pos.Z == Pos.Z and Pos.Magnitude < 1e5 and Pos.Y > Highest then
-                        Highest, Obj = Pos.Y, O
-                    end
-                end
-            end
-            return Obj
-        end
-
-        pcall(function()
-            while not Aborted() do
-                local Pump = GetNextPump()
-                if not Pump then break end
-                Visited[Pump] = true
-                local PumpStart = tick()
-                while not Aborted() and Pump.Parent and Pump:GetAttribute("Abysall_Completed") ~= true do
-                    task.wait(0.1)
-                    if tick() - PumpStart > 40 then break end
-                    if tick() < CutUntil or not Character then continue end
-                    pcall(function() Character:PivotTo(Pump:GetPivot()) end)
-                    local Prompt = Pump:FindFirstChild("ValvePrompt", true)
-                    if Prompt then Functions.ForceFirePrompt(Prompt) end
-                end
-                task.wait(0.1)
-            end
-        end)
-
-        if CutConn then CutConn:Disconnect() end
-        Globals.AutoDamRunning = false
-    end)
-end
-
 function Functions.HandleCharacter(NewChar)
     if Connections.MainHandler then Connections.MainHandler:Disconnect() end
 
@@ -2714,12 +2605,13 @@ function Functions.HandleCharacter(NewChar)
 
     Character = NewChar
     Humanoid = NewChar:WaitForChild("Humanoid", 9e9)
+    if Functions.CaptureJumpBase then Functions.CaptureJumpBase(Humanoid) end
 
     if Connections.SpeedLock then Connections.SpeedLock:Disconnect() end
     Globals.WallPassLinger = false
     Globals.WallPassPrev = false
     Globals.WallPassY = nil
-    Globals.AntiRush = { Drop = 0, OldHip = nil, Wants = false, Hold = 0 }
+    Modules.AntiRush.ResetForCharacter()
     Globals.RealCrouch = false
     Globals.LastForcedCrouch = 0
     Connections.SpeedLock = Humanoid:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
@@ -2775,36 +2667,7 @@ function Functions.HandleCharacter(NewChar)
 
         local AR = Globals.AntiRush
         local IsFools = Floor == "Fools" or Floor == "OldHotel"
-        local InMinecart = Functions.GetMinecart()
-        local Safe = Humanoid.Health > 0 and not RootPart.Anchored
-            and Character:GetAttribute("Hiding") ~= true and not InMinecart
-        if State.AntiRush and Safe then
-            local _, ActiveKind = Functions.GetActiveRushEntity()
-            AR.Kind = ActiveKind
-        end
-        AR.Wants = State.AntiRush == true and Safe
-
-        if AR.Wants and AR.Kind ~= "Ambush" and not IsFools and Functions.DetectStepAhead() then AR.StepHold = tick() + 0.9 end
-        local StepUp = AR.Kind ~= "Ambush" and AR.StepHold ~= nil and tick() < AR.StepHold
-        Functions.SetAntiRushSink(AR.Wants and not IsFools and not StepUp)
-        local Drop = (AR.Sunk and AR.OldHip) and math.max(0, AR.OldHip - Humanoid.HipHeight) or 0
-        AR.Drop = Drop
-
-        if (AR.Wants or AR.Drop > 0.05) and not StepUp then
-            if AR.OldAutoJump == nil then AR.OldAutoJump = Humanoid.AutoJumpEnabled end
-            if Humanoid.AutoJumpEnabled then Humanoid.AutoJumpEnabled = false end
-            if not AR.JumpLocked then
-                AR.JumpLocked = true
-                Humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
-            end
-            if Humanoid.Jump then Humanoid.Jump = false end
-        elseif AR.JumpLocked or AR.OldAutoJump ~= nil then
-            if AR.OldAutoJump ~= nil then Humanoid.AutoJumpEnabled = AR.OldAutoJump; AR.OldAutoJump = nil end
-            if AR.JumpLocked then
-                AR.JumpLocked = false
-                Humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
-            end
-        end
+        local Drop = Functions.AntiRushStep(dt)
 
         if State.WallPass then
             Globals.WallPassLinger = false
@@ -2857,7 +2720,7 @@ function Functions.HandleCharacter(NewChar)
             Globals.WallPassBody.MaxForce = Vector3.new(9e9, 9e9, 9e9)
         end
         local WPCam = Workspace.CurrentCamera
-        local WPActive = (State.WallPass or Globals.WallPassLinger == true) and not State.Freecam
+        local WPActive = State.WallPass or Globals.WallPassLinger == true
         if WPActive and WPCam then
             if not Globals.WallPassY then
                 Globals.WallPassY = RootPart.Position.Y
@@ -2869,6 +2732,8 @@ function Functions.HandleCharacter(NewChar)
             local Dir = Vector3.zero
             if State.WallPass then
                 local Look = WPCam.CFrame.LookVector
+                local FlyCam = Globals.Fly
+                if FlyCam and FlyCam.Active then Look = CFrame.fromOrientation(FlyCam.Pitch, FlyCam.Yaw, 0).LookVector end
                 local Flat = Vector3.new(Look.X, 0, Look.Z)
                 if Flat.Magnitude > 0.01 then Dir = Flat.Unit * State.WallPassSpeed end
             end
@@ -2883,6 +2748,7 @@ function Functions.HandleCharacter(NewChar)
         end
 
         if State.RemoveFog then Lighting.FogEnd = 1e7 end
+        if State.JumpPowerCustom then Functions.ApplyJumpPower() end
 
         local MG = Main_Game or Functions.GetMainGame()
 if MG and type(MG) == "table" then
@@ -2906,23 +2772,10 @@ end)
         end
     end)
 
-    if JumpButtonConnection then JumpButtonConnection:Disconnect() end
     if CanJumpConn then CanJumpConn:Disconnect() end
     if OldJump == nil then OldJump = NewChar:GetAttribute("CanJump") end
     Character:SetAttribute("CanJump", State.EnableCharacterJump and true or OldJump)
 
-    task.spawn(function()
-        local MainUI = LocalPlayer.PlayerGui:WaitForChild("MainUI", 10); if not MainUI then return end
-        local MainFrame = MainUI:FindFirstChild("MainFrame"); if not MainFrame then return end
-        local MobileButtons = MainFrame:FindFirstChild("MobileButtons"); if not MobileButtons then return end
-        local JumpButton = MobileButtons:FindFirstChild("JumpButton"); if not JumpButton then return end
-        JumpButtonConnection = JumpButton.MouseButton1Down:Connect(function()
-            if not State.InfiniteJumps or State.Freecam then return end
-            if not Humanoid or Humanoid.Health <= 0 then return end
-            if Functions.IsCrouchForced() then return end
-            Humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
-        end)
-    end)
 
     CanJumpConn = NewChar:GetAttributeChangedSignal("CanJump"):Connect(function()
         if State.EnableCharacterJump and NewChar:GetAttribute("CanJump") ~= true then NewChar:SetAttribute("CanJump", true) end
@@ -2966,6 +2819,33 @@ do
         for _, G in ipairs(HubGuis) do pcall(function() G:Destroy() end) end
         pcall(function() ScreenGui:Destroy() end)
         return
+    end
+end
+
+do
+    local function GetRefs()
+        return Character, Humanoid, RootPart, Collision, CollisionPart, CollisionClone, CollisionPartClone
+    end
+    local ModuleCtx = {
+        State = State, Functions = Functions, Objects = Objects, Connections = Connections, Globals = Globals,
+        Workspace = Workspace, RunService = RunService, LocalPlayer = LocalPlayer, RemotesFolder = RemotesFolder,
+        GetFloor = function() return Floor end,
+        GetRefs = GetRefs,
+        GetMainGame = function() return Functions.GetMainGame() end,
+    }
+    for _, Name in ipairs({ "AntiRush", "MinecartAutoDrive", "AutoDamseek" }) do
+        local Ok, Err = pcall(Modules[Name].Init, ModuleCtx)
+        if not Ok then
+            warn("[CourierCat] " .. Name .. ".Init lỗi: " .. tostring(Err) .. " — dừng script để tránh chạy dở dang.")
+            for _, C in pairs(Connections) do
+                pcall(function()
+                    if typeof(C) == "RBXScriptConnection" then C:Disconnect() elseif type(C) == "thread" then task.cancel(C) end
+                end)
+            end
+            for _, G in ipairs(HubGuis) do pcall(function() G:Destroy() end) end
+            pcall(function() ScreenGui:Destroy() end)
+            return
+        end
     end
 end
 
@@ -3150,23 +3030,6 @@ Connections.BypassHandler = RunService.Heartbeat:Connect(function()
     end
 end)
 
-Globals.LastDuck = 0
-Connections.AutoSteerMinecartDuckHandler = RunService.Heartbeat:Connect(function()
-    if not State.AutoSteerMinecart or not Functions.GetMinecart() then return end
-    if tick() - Globals.LastDuck < 0.1 then return end
-    Globals.NearestTurnNode = Functions.GetNearestTurnNode()
-    local MG = Main_Game or Functions.GetMainGame()
-if not MG or type(MG) ~= "table" or type(MG.crouch) ~= "function" then
-    Globals.LastDuck = tick(); return
-end
-    if not Globals.AutoMinecartDucked and Functions.GetNearestDuckBoard() then
-        pcall(function() MG.crouch(true) end); Globals.AutoMinecartDucked = true
-    elseif not Functions.GetNearestDuckBoard() and Globals.AutoMinecartDucked then
-        pcall(function() MG.crouch(false) end); Globals.AutoMinecartDucked = false
-    end
-    Globals.LastDuck = tick()
-end)
-
 task.spawn(function()
     local PS = LocalPlayer:WaitForChild("PlayerScripts", 30); if not PS then return end
     local PM = PS:WaitForChild("PlayerModule", 30); if not PM then return end
@@ -3179,49 +3042,32 @@ task.spawn(function()
     Globals.OriginalMoveFunction = OriginalMove
     Globals.Controls = Controls
 
-    local function TurnDir(Node)
-        local Turn = Node:GetAttribute("Turn")
-        if Turn == "Left" then return -1 end
-        if Turn == "Right" then return 1 end
-        return 0
-    end
-
-    local function SteerVector(Dir)
-        if Dir == 0 then return Vector3.zero end
-        local MG = Functions.GetMainGame()
-        local Ax = 0
-        if type(MG) == "table" then Ax = tonumber(MG.ax) or 0 end
-        return CFrame.Angles(0, -math.rad(Ax), 0):VectorToWorldSpace(Vector3.new(Dir, 0, 0))
-    end
-
-    Controls.GetMoveVector = function(...)
-        if State.AutoSteerMinecart and Floor == "Mines" then
-            local Node = Globals.NearestTurnNode
-            if Node and Node.Parent and Functions.GetMinecart() then
-                return SteerVector(TurnDir(Node))
-            end
+    local function Filter(Mode, Vec)
+        for _, F in ipairs(Globals.MoveFilters) do
+            local Done, R = pcall(F.Fn, Mode, Vec)
+            if Done and typeof(R) == "Vector3" then return R end
         end
-        local Fly = Globals.Fly
-        if Fly and Fly.Active then return Vector3.zero end
-        return Original(...)
+        return Vec
     end
 
-    local Gate = function(Player, Vec, CamRel, ...)
-        local Fly = Globals.Fly
-        if Fly and Fly.Active and not Functions.GetMinecart() then
-            return OriginalMove(Player, Vector3.zero, CamRel, ...)
-        end
-        return OriginalMove(Player, Vec, CamRel, ...)
+    local function Hooked(...)
+        return Filter("get", Original(...))
+    end
+    Controls.GetMoveVector = Hooked
+
+    local function Gate(Player, Vec, CamRel, ...)
+        return OriginalMove(Player, Filter("move", Vec), CamRel, ...)
     end
 
     Globals.MoveHooked = type(OriginalMove) == "function"
+    if Globals.MoveHooked then Controls.moveFunction = Gate end
     Globals.SetMoveGate = function(On)
-        if type(OriginalMove) ~= "function" then return end
-        if On then
-            if Controls.moveFunction ~= Gate then Controls.moveFunction = Gate end
-        elseif Controls.moveFunction == Gate then
-            Controls.moveFunction = OriginalMove
-        end
+        if On and type(OriginalMove) == "function" and Controls.moveFunction ~= Gate then Controls.moveFunction = Gate end
+    end
+    Globals.UnhookMove = function()
+        if Controls.GetMoveVector == Hooked then Controls.GetMoveVector = Original end
+        if type(OriginalMove) == "function" and Controls.moveFunction == Gate then Controls.moveFunction = OriginalMove end
+        Globals.MoveHooked = false
     end
 end)
 
@@ -3374,14 +3220,6 @@ function Functions.Unload()
     pcall(function() if Globals.WallPassBody then Globals.WallPassBody:Destroy() end end)
     State.AntiRush = false
     Globals.AutoDamCancel = true
-    pcall(function()
-        local AR = Globals.AntiRush
-        Functions.SetAntiRushSink(false)
-        if AR and Humanoid then
-            if AR.OldAutoJump ~= nil then Humanoid.AutoJumpEnabled = AR.OldAutoJump; AR.OldAutoJump = nil end
-            if AR.JumpLocked then AR.JumpLocked = false; Humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, true) end
-        end
-    end)
     pcall(function() ScreenGui:Destroy() end)
     pcall(function()
     if Globals.SeekNodesFolder then Globals.SeekNodesFolder:Destroy() end
@@ -3393,7 +3231,7 @@ function Functions.Unload()
             local Ok, Controls = pcall(function() return require(PM):GetControls() end)
             if Ok and Controls then
                 Controls.GetMoveVector = Globals.OriginalGetMoveVector
-                if Globals.SetMoveGate then Globals.SetMoveGate(false) end
+                if Globals.UnhookMove then Globals.UnhookMove() end
                 Globals.MoveHooked = false
             end
         end
