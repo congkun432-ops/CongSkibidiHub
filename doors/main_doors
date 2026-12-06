@@ -219,6 +219,7 @@ end
 
 local AntiRushCfg = {
     Hold = 0.3,
+    AmbushHold = 2.5,
     SinkHip = 0.0001,
     RefHip = 2.775,
     AttachShift = 1.726,
@@ -234,9 +235,13 @@ local AntiRushCfg = {
 
 local RushActive = {}
 local RushTrack = setmetatable({}, { __mode = "k" })
+local function InWorkspace(E)
+    local P = E.Parent
+    return P ~= nil and P.ClassName == "Workspace"
+end
 local function RegisterRushEntity(E)
     local Kind = AntiRushCfg.Entities[E.Name]
-    if Kind and E.Parent == Workspace then RushActive[E] = Kind end
+    if Kind and InWorkspace(E) then RushActive[E] = Kind end
 end
 for _, E in Workspace:GetChildren() do RegisterRushEntity(E) end
 Connections.RushAdded = Workspace.ChildAdded:Connect(RegisterRushEntity)
@@ -293,7 +298,7 @@ function Functions.GetActiveRushEntity()
     end
     local Found, FoundKind = nil, nil
     for Entity, Kind in RushActive do
-        if Entity.Parent ~= Workspace then
+        if not InWorkspace(Entity) then
             RushActive[Entity] = nil
         else
             local Range = (AntiRushCfg.Ranges[Entity.Name] or 0) * AntiRushCfg.RangeMul
@@ -306,8 +311,8 @@ function Functions.GetActiveRushEntity()
                 elseif Dist < T.Dist - 0.02 then T.Away = 0 end
                 T.Dist = Dist
 
-                local Passed = T.Away >= 8 and Dist > 8
-                if Dist < Range and not Passed and not Found then Found, FoundKind = Entity, Kind end
+                local Passed = Kind ~= "Ambush" and T.Away >= 8 and Dist > 8
+                if Dist < Range and not Passed and (not Found or Kind == "Ambush") then Found, FoundKind = Entity, Kind end
             end
         end
     end
@@ -2271,7 +2276,7 @@ end)
 
 do
     local Section = MakeSection(Tabs.Camera, "Tối ưu đồ hoạ", false)
-    local PresetNames = { "Nhẹ", "Mượt", "Siêu mượt" }
+    local PresetNames = { "Nhẹ", "Mượt", "Siêu mượt", "Ultra Lag Reduction" }
     local PostFx = { BloomEffect = "Bloom", SunRaysEffect = "SunRays", DepthOfFieldEffect = "DoF", BlurEffect = "Blur" }
     local SkipMaterials = { [Enum.Material.Neon] = true, [Enum.Material.Glass] = true, [Enum.Material.ForceField] = true }
     local Presets = {
@@ -2288,9 +2293,14 @@ do
             Materials = true, Water = true,
             PostFx = { Bloom = true, SunRays = true, DoF = true, Blur = true },
         },
+        ["Ultra Lag Reduction"] = {
+            Quality = 1, ParticlesOff = true, SimpleFx = true, Trails = true, NoShadows = true, EnvScale = true,
+            Materials = true, Water = true, Decals = true, Beams = true, Atmosphere = true, DetailLevel = true,
+            PostFx = { Bloom = true, SunRays = true, DoF = true, Blur = true },
+        },
     }
 
-    local Gfx = { On = false, Preset = "Nhẹ", Gen = 0, OrigQuality = nil }
+    local Gfx = { On = false, Preset = "Nhẹ", Gen = 0, OrigQuality = nil, OrigDetail = nil }
     local Orig = setmetatable({}, { __mode = "k" })
     local Done = setmetatable({}, { __mode = "k" })
 
@@ -2314,6 +2324,16 @@ do
             Set(I, "Enabled", false)
         elseif I:IsA("Trail") then
             if C.Trails then Set(I, "Enabled", false) end
+        elseif I:IsA("Beam") then
+            if C.Beams then Set(I, "Enabled", false) end
+        elseif I:IsA("Decal") or I:IsA("Texture") then
+            if C.Decals and not (Character and I:IsDescendantOf(Character)) then Set(I, "Transparency", 1) end
+        elseif I:IsA("Atmosphere") then
+            if C.Atmosphere then
+                Set(I, "Density", 0)
+                Set(I, "Haze", 0)
+                Set(I, "Glare", 0)
+            end
         elseif I:IsA("PostEffect") then
             local Key = PostFx[I.ClassName]
             if Key and C.PostFx[Key] then Set(I, "Enabled", false) end
@@ -2350,6 +2370,13 @@ do
             if Gfx.OrigQuality.Value > 0 then Target = math.min(Gfx.OrigQuality.Value, Target) end
             Rendering.QualityLevel = Enum.QualityLevel:FromValue(Target)
         end)
+        if C.DetailLevel then
+            pcall(function()
+                local Rendering = settings().Rendering
+                if not Gfx.OrigDetail then Gfx.OrigDetail = Rendering.MeshPartDetailLevel end
+                Rendering.MeshPartDetailLevel = Enum.MeshPartDetailLevel.Level04
+            end)
+        end
     end
 
     local function Revert()
@@ -2364,6 +2391,10 @@ do
         if Gfx.OrigQuality then
             pcall(function() settings().Rendering.QualityLevel = Gfx.OrigQuality end)
             Gfx.OrigQuality = nil
+        end
+        if Gfx.OrigDetail then
+            pcall(function() settings().Rendering.MeshPartDetailLevel = Gfx.OrigDetail end)
+            Gfx.OrigDetail = nil
         end
     end
 
@@ -2745,16 +2776,16 @@ function Functions.HandleCharacter(NewChar)
         local AR = Globals.AntiRush
         local IsFools = Floor == "Fools" or Floor == "OldHotel"
         local InMinecart = Functions.GetMinecart()
-        local Safe = not State.Freecam and Humanoid.Health > 0 and not RootPart.Anchored
+        local Safe = Humanoid.Health > 0 and not RootPart.Anchored
             and Character:GetAttribute("Hiding") ~= true and not InMinecart
         if State.AntiRush and Safe then
-            if Functions.GetActiveRushEntity() then AR.Hold = tick() + AntiRushCfg.Hold
-            elseif AR.Hold > tick() + AntiRushCfg.Hold then AR.Hold = tick() + AntiRushCfg.Hold end
+            local _, ActiveKind = Functions.GetActiveRushEntity()
+            AR.Kind = ActiveKind
         end
-        AR.Wants = State.AntiRush == true and Safe and tick() < AR.Hold
+        AR.Wants = State.AntiRush == true and Safe
 
-        if AR.Wants and not IsFools and Functions.DetectStepAhead() then AR.StepHold = tick() + 0.9 end
-        local StepUp = AR.StepHold ~= nil and tick() < AR.StepHold
+        if AR.Wants and AR.Kind ~= "Ambush" and not IsFools and Functions.DetectStepAhead() then AR.StepHold = tick() + 0.9 end
+        local StepUp = AR.Kind ~= "Ambush" and AR.StepHold ~= nil and tick() < AR.StepHold
         Functions.SetAntiRushSink(AR.Wants and not IsFools and not StepUp)
         local Drop = (AR.Sunk and AR.OldHip) and math.max(0, AR.OldHip - Humanoid.HipHeight) or 0
         AR.Drop = Drop
