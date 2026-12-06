@@ -2,14 +2,13 @@ local LoadStart = tick()
 local function SafeLoad(Url)
     local Ok, Res = pcall(function() return loadstring(game:HttpGet(Url))() end)
     if not Ok or Res == nil then
-        warn("[CourierCat] Không tải được: " .. Url .. " | " .. tostring(Res))
         return nil
     end
     return Res
 end
 local UILibrary = SafeLoad("https://raw.githubusercontent.com/congkun432-ops/CongSkibidiHub/refs/heads/main/menu_raw")
 local ESP = SafeLoad("https://raw.githubusercontent.com/congkun432-ops/CongSkibidiHub/refs/heads/main/doors/esplbri_v2")
-if not UILibrary or not ESP then warn("[CourierCat] Dừng script vì thiếu thư viện UI/ESP (mạng hoặc executor không hỗ trợ HttpGet)."); return end
+if not UILibrary or not ESP then return end
 
 local ModuleBase = (getgenv and getgenv().CourierCatModuleBase)
     or "https://raw.githubusercontent.com/congkun432-ops/CongSkibidiHub/refs/heads/main/doors/"
@@ -24,11 +23,9 @@ local Modules = {}
 for Name, Info in pairs(ModuleManifest) do
     local Mod = SafeLoad(ModuleBase .. Info.File)
     if type(Mod) ~= "table" or type(Mod.Init) ~= "function" then
-        warn("[CourierCat] Dừng script: module bắt buộc '" .. Name .. "' không tải được hoặc không hợp lệ.")
         return
     end
     if Mod.ApiVersion ~= Info.Api then
-        warn(("[CourierCat] Dừng script: module '%s' phiên bản API %s, script chính cần %s."):format(Name, tostring(Mod.ApiVersion), tostring(Info.Api)))
         return
     end
     Modules[Name] = Mod
@@ -60,7 +57,6 @@ local Floor         = GameData:WaitForChild("Floor").Value
 local LiveModifiers = game:GetService("ReplicatedStorage"):FindFirstChild("LiveModifiers") or Instance.new("Folder")
 local LatestRoom     = GameData:WaitForChild("LatestRoom")
 if not RemotesFolder or not CurrentRooms then
-    warn("[CourierCat] Không tìm thấy RemotesFolder/CurrentRooms — có thể không phải trong trận Doors. Dừng script.")
     return
 end
 
@@ -2810,7 +2806,6 @@ do
         GetRootPart = function() return RootPart end,
     })
     if not Ok then
-        warn("[CourierCat] ObjectHandler.Init lỗi: " .. tostring(Err) .. " — dừng script để tránh chạy dở dang.")
         for _, C in pairs(Connections) do
             pcall(function()
                 if typeof(C) == "RBXScriptConnection" then C:Disconnect() elseif type(C) == "thread" then task.cancel(C) end
@@ -2836,7 +2831,6 @@ do
     for _, Name in ipairs({ "AntiRush", "MinecartAutoDrive", "AutoDamseek" }) do
         local Ok, Err = pcall(Modules[Name].Init, ModuleCtx)
         if not Ok then
-            warn("[CourierCat] " .. Name .. ".Init lỗi: " .. tostring(Err) .. " — dừng script để tránh chạy dở dang.")
             for _, C in pairs(Connections) do
                 pcall(function()
                     if typeof(C) == "RBXScriptConnection" then C:Disconnect() elseif type(C) == "thread" then task.cancel(C) end
@@ -3313,4 +3307,10 @@ end)
 
 local LoadTime = math.floor((tick() - LoadStart) * 1000) / 1000
 Functions.Notify("✅ CourierCat Hub đã load", ("Thời gian: %ss"):format(LoadTime), "success")
+task.spawn(function()
+    for _, Name in ipairs({ "@courier cat", "@cgcommandx", "@skibiditolet" }) do
+        task.wait(0.6)
+        Functions.Notify(Name, "Thành viên team", "info")
+    end
+end)
 return ESP
