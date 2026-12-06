@@ -3308,9 +3308,16 @@ end)
 local LoadTime = math.floor((tick() - LoadStart) * 1000) / 1000
 Functions.Notify("✅ CourierCat Hub đã load", ("Thời gian: %ss"):format(LoadTime), "success")
 task.spawn(function()
-    for _, Name in ipairs({ "@courier cat", "@cgcommandx", "@skibiditolet" }) do
-        task.wait(0.6)
-        Functions.Notify(Name, "Thành viên team", "info")
+    local Team = {
+        { "@courier cat", "Người làm script" },
+        { "@cgcommandx", "Hỗ trợ" },
+        { "@T4T", "Hỗ trợ" },
+    }
+    task.wait(1.5)
+    for _, M in ipairs(Team) do
+        while Globals.MuteNotify do task.wait(0.2) end
+        Functions.Notify(M[1], M[2], "info")
+        task.wait(1)
     end
 end)
 return ESP
