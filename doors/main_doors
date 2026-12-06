@@ -886,7 +886,7 @@ RemoveSurge=false, RemoveFootstepSounds=false, DisableEntityJumpscares=false,
 NoScreechDamage=false, NoHaltDamage=false,
 NoA90Damage=false, NoSurgeDamage=false,
 
-    AntiRush=false,
+    AntiRush=false, AntiAmbush=false,
     WallPass=false, WallPassSpeed=2.25,
 
 AutoUnlockPadlock = false, AutoUnlockDistance = 10,
@@ -952,10 +952,83 @@ SecPlayer:AddSlider("Tốc độ", 1, 60, 16, function(v)
     if State.SpeedBoost and Humanoid then Humanoid.WalkSpeed = State.SpeedValue end
 end)
 
-SecPlayer:AddSwitch("Hiện nút nhảy", false, function(S)
-    State.EnableCharacterJump = S
-    if Character then Character:SetAttribute("CanJump", S and true or OldJump) end
+Globals.JumpCtl = { Setting = false, Orig = nil, BtnRef = nil, BtnVisible = nil, Switch = nil }
+
+local function SyncJumpSwitch(V)
+    local Sw = Globals.JumpCtl.Switch
+    if Sw == nil then return end
+    for _, M in ipairs({ "Set", "SetValue", "SetState", "Update" }) do
+        local Done = false
+        pcall(function()
+            local F = Sw[M]
+            if type(F) == "function" then F(Sw, V); Done = true end
+        end)
+        if Done then return end
+    end
+end
+
+function Functions.EnforceJump()
+    local Hum, Char = Humanoid, Character
+    local Ctl = Globals.JumpCtl
+    if not Hum or not Char or not Hum.Parent then return end
+    local Jump = Globals.Jump
+    if State.EnableCharacterJump then
+        if Char:GetAttribute("CanJump") ~= true then Char:SetAttribute("CanJump", true) end
+        local AR = Globals.AntiRush
+        if not (AR and AR.JumpLocked) and not Hum:GetStateEnabled(Enum.HumanoidStateType.Jumping) then
+            Hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+        end
+        local P = State.JumpPowerCustom and State.JumpPower or (Jump and Jump.BaseVelocity or 50)
+        if Hum.UseJumpPower then
+            if Hum.JumpPower <= 0 then
+                Ctl.Orig = Ctl.Orig or { Power = Hum.JumpPower, Height = Hum.JumpHeight }
+                Hum.JumpPower = P
+            end
+        elseif Hum.JumpHeight <= 0 then
+            Ctl.Orig = Ctl.Orig or { Power = Hum.JumpPower, Height = Hum.JumpHeight }
+            Hum.JumpHeight = P * P / (2 * Workspace.Gravity)
+        end
+        local Btn = Jump and Jump.Btn
+        if Btn and Btn.Parent and Btn:IsA("GuiObject") then
+            if Ctl.BtnRef ~= Btn then Ctl.BtnRef = Btn; Ctl.BtnVisible = Btn.Visible end
+            if not Btn.Visible then Btn.Visible = true end
+        end
+    else
+        if Ctl.Orig then
+            if Hum.UseJumpPower then Hum.JumpPower = Ctl.Orig.Power else Hum.JumpHeight = Ctl.Orig.Height end
+            Ctl.Orig = nil
+        end
+        if Ctl.BtnRef then
+            if Ctl.BtnRef.Parent and Ctl.BtnVisible ~= nil then Ctl.BtnRef.Visible = Ctl.BtnVisible end
+            Ctl.BtnRef, Ctl.BtnVisible = nil, nil
+        end
+    end
+end
+
+function Functions.SetCharacterJump(On)
+    On = On and true or false
+    if State.EnableCharacterJump == On then return end
+    State.EnableCharacterJump = On
+    local Ctl = Globals.JumpCtl
+    local Char = Character
+    if Char then
+        Ctl.Setting = true
+        if On then
+            Char:SetAttribute("CanJump", true)
+        elseif OldJump == true then
+            Char:SetAttribute("CanJump", false)
+        else
+            Char:SetAttribute("CanJump", OldJump)
+        end
+        Ctl.Setting = false
+    end
+    Functions.EnforceJump()
+    SyncJumpSwitch(On)
     if Functions.RefreshJumpWidget then Functions.RefreshJumpWidget() end
+end
+
+Globals.JumpCtl.Switch = SecPlayer:AddSwitch("Hiện nút nhảy", false, function(S)
+    Functions.SetCharacterJump(S)
 end)
 
 local Widgets = {}
@@ -1146,10 +1219,7 @@ local SecUtilWall  = MakeSection(Tabs.Utility, "Xuyên tường", false)
 SecUtilJump:AddSwitch("Nút nhảy", false, function(S)
     SetWidget("Jump", S, "Nút nhảy", 0,
         function() return State.EnableCharacterJump end,
-        function()
-            State.EnableCharacterJump = not State.EnableCharacterJump
-            if Character then Character:SetAttribute("CanJump", State.EnableCharacterJump and true or OldJump) end
-        end)
+        function() Functions.SetCharacterJump(not State.EnableCharacterJump) end)
 end)
 
 SecUtilJump:AddSwitch("Khoá nút nhảy", false, function(S)
@@ -1231,7 +1301,7 @@ do
     function Functions.ApplyJumpPower()
         local Hum, Char = Humanoid, Character
         if not State.JumpPowerCustom or not Hum or not Char or not Hum.Parent then return end
-        if not (Char:GetAttribute("CanJump") ~= false or State.EnableCharacterJump or State.InfiniteJumps) then return end
+        if not (Char:GetAttribute("CanJump") == true or State.EnableCharacterJump or State.InfiniteJumps) then return end
         local P = State.JumpPower
         if Hum.UseJumpPower then
             if Hum.JumpPower ~= P then Hum.JumpPower = P end
@@ -1444,8 +1514,12 @@ local SecCh1 = MakeSection(Tabs.Exploits, "Doors Chapter 1", true)
 local SecCh2 = MakeSection(Tabs.Exploits, "Doors Chapter 2", false)
 local SecFun = MakeSection(Tabs.Exploits, "Doors giải trí", false)
 
-SecCh1:AddSwitch("Anti Rush / Ambush", false, function(S)
+SecCh1:AddSwitch("Anti Rush", false, function(S)
     State.AntiRush = S
+end)
+
+SecCh1:AddSwitch("Anti Ambush", false, function(S)
+    State.AntiAmbush = S
 end)
 
 SecCh2:AddSwitch("Anti Giggle", false, function(S)
@@ -2594,6 +2668,21 @@ Connections.AutoInteract = RunService.Heartbeat:Connect(function()
     end
 end)
 
+function Functions.IsInsideSolid()
+    local Char, Root = Character, RootPart
+    if not Char or not Root or not Root.Parent then return false end
+    local P = Globals.OverlapParams
+    if not P then
+        P = OverlapParams.new()
+        P.FilterType = Enum.RaycastFilterType.Exclude
+        P.RespectCanCollide = true
+        P.MaxParts = 1
+        Globals.OverlapParams = P
+    end
+    P.FilterDescendantsInstances = { Char }
+    return #Workspace:GetPartBoundsInBox(Root.CFrame, Vector3.new(2.2, 1.6, 1.6), P) > 0
+end
+
 function Functions.HandleCharacter(NewChar)
     if Connections.MainHandler then Connections.MainHandler:Disconnect() end
 
@@ -2607,6 +2696,9 @@ function Functions.HandleCharacter(NewChar)
     Globals.WallPassLinger = false
     Globals.WallPassPrev = false
     Globals.WallPassY = nil
+    Globals.WallPassWasNoCol = false
+    Globals.WallPassHold = false
+    Globals.NoColActive = false
     Modules.AntiRush.ResetForCharacter()
     Globals.RealCrouch = false
     Globals.LastForcedCrouch = 0
@@ -2674,6 +2766,11 @@ function Functions.HandleCharacter(NewChar)
         end
         Globals.WallPassPrev = State.WallPass and true or false
         local NoCol = State.WallPass or Globals.WallPassLinger == true
+        if NoCol then
+            Globals.WallPassWasNoCol = true
+        elseif Globals.WallPassWasNoCol then
+            if Functions.IsInsideSolid() then NoCol = true else Globals.WallPassWasNoCol = false end
+        end
 
         if IsFools then
             local SpoofOffset = (AR.Wants and 200) or 0
@@ -2705,16 +2802,13 @@ function Functions.HandleCharacter(NewChar)
             if SrcCrouch and CloneCrouch then CloneCrouch.CollisionGroup = SrcCrouch.CollisionGroup end
         end
 
-        if State.WallPass then
+        if NoCol then
             for _, Part in Character:GetChildren() do
                 if Part:IsA("BasePart") and Part.CanCollide then Part.CanCollide = false end
             end
         end
+        Globals.NoColActive = NoCol
 
-        if not Globals.WallPassBody then
-            Globals.WallPassBody = Instance.new("BodyVelocity")
-            Globals.WallPassBody.MaxForce = Vector3.new(9e9, 9e9, 9e9)
-        end
         local WPCam = Workspace.CurrentCamera
         local WPActive = State.WallPass or Globals.WallPassLinger == true
         if WPActive and WPCam then
@@ -2725,25 +2819,25 @@ function Functions.HandleCharacter(NewChar)
 
             Globals.WallPassY = Globals.WallPassY - (Drop - Globals.WallPassPrevDrop)
             Globals.WallPassPrevDrop = Drop
-            local Dir = Vector3.zero
+            local Step = Vector3.zero
             if State.WallPass then
                 local Look = WPCam.CFrame.LookVector
                 local FlyCam = Globals.Fly
                 if FlyCam and FlyCam.Active then Look = CFrame.fromOrientation(FlyCam.Pitch, FlyCam.Yaw, 0).LookVector end
                 local Flat = Vector3.new(Look.X, 0, Look.Z)
-                if Flat.Magnitude > 0.01 then Dir = Flat.Unit * State.WallPassSpeed end
+                if Flat.Magnitude > 0.01 then Step = Flat.Unit * State.WallPassSpeed * math.min(dt, 0.1) end
             end
-            Globals.WallPassBody.MaxForce = State.WallPass and Vector3.new(9e9, 9e9, 9e9) or Vector3.new(0, 9e9, 0)
-            Globals.WallPassBody.Velocity = Vector3.new(Dir.X, 0, Dir.Z)
-            Globals.WallPassBody.Parent = RootPart
-            local DY = Globals.WallPassY - RootPart.Position.Y
-            if math.abs(DY) > 0.05 then RootPart.CFrame = RootPart.CFrame + Vector3.new(0, DY, 0) end
+            local Pos = RootPart.Position
+            RootPart.CFrame = RootPart.CFrame + Vector3.new(Step.X, Globals.WallPassY - Pos.Y, Step.Z)
+            RootPart.AssemblyLinearVelocity = Vector3.zero
+            Globals.WallPassHold = true
         else
-            Globals.WallPassBody.Parent = nil
             Globals.WallPassY = nil
+            Globals.WallPassHold = false
         end
 
         if State.RemoveFog then Lighting.FogEnd = 1e7 end
+        if State.EnableCharacterJump or Globals.JumpCtl.Orig or Globals.JumpCtl.BtnRef then Functions.EnforceJump() end
         if State.JumpPowerCustom then Functions.ApplyJumpPower() end
 
         local MG = Main_Game or Functions.GetMainGame()
@@ -2756,6 +2850,26 @@ if MG and type(MG) == "table" then
     end
 end
 end)
+
+    if Connections.WallPassStepped then Connections.WallPassStepped:Disconnect() end
+    local PartCache, CacheChar, CacheAt = {}, nil, 0
+    Connections.WallPassStepped = RunService.Stepped:Connect(function()
+        local Char, Root = Character, RootPart
+        if not Char or not Root or not Root.Parent then return end
+        if Globals.WallPassHold then Root.AssemblyLinearVelocity = Vector3.zero end
+        if not Globals.NoColActive then return end
+        local Now = os.clock()
+        if CacheChar ~= Char or Now - CacheAt > 0.5 then
+            table.clear(PartCache)
+            CacheChar, CacheAt = Char, Now
+            for _, D in Char:GetDescendants() do
+                if D:IsA("BasePart") then table.insert(PartCache, D) end
+            end
+        end
+        for _, P in PartCache do
+            if P.CanCollide and P.Parent then P.CanCollide = false end
+        end
+    end)
 
     if Connections.AutoReviveHandler then Connections.AutoReviveHandler:Disconnect() end
     Connections.AutoReviveHandler = LocalPlayer:GetAttributeChangedSignal("Alive"):Connect(function()
@@ -2774,7 +2888,15 @@ end)
 
 
     CanJumpConn = NewChar:GetAttributeChangedSignal("CanJump"):Connect(function()
-        if State.EnableCharacterJump and NewChar:GetAttribute("CanJump") ~= true then NewChar:SetAttribute("CanJump", true) end
+        local V = NewChar:GetAttribute("CanJump")
+        if State.EnableCharacterJump then
+            if V ~= true then
+                OldJump = V
+                NewChar:SetAttribute("CanJump", true)
+            end
+        elseif not Globals.JumpCtl.Setting then
+            OldJump = V
+        end
     end)
 
     if Connections.NoDamageHook then Connections.NoDamageHook:Disconnect() end
