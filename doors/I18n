@@ -125,10 +125,7 @@ I18N.Dict = {
         ["Nhẹ"] = "Light",
         ["Mượt"] = "Smooth",
         ["Siêu mượt"] = "Ultra Smooth",
-        ["Đã bật — mức Nhẹ"] = "Enabled — Light preset",
-        ["Đã bật — mức Mượt"] = "Enabled — Smooth preset",
-        ["Đã bật — mức Siêu mượt"] = "Enabled — Ultra Smooth preset",
-        ["Đã tắt — đã khôi phục đồ hoạ gốc"] = "Disabled — original graphics restored",
+        ["Tự hoàn thành Dam Seek"] = "Auto complete Dam Seek",
 }
 I18N.Frags = {
         { "ESP Cửa", "Door ESP" },
@@ -173,7 +170,7 @@ for K, V in pairs(I18N.Dict) do
     if I18N.RDict[V] == nil then I18N.RDict[V] = K end
 end
 I18N.RDict["Figure"] = nil
--- nhãn vật phẩm dạng "Tên [Code]": khi chuyển ngược về tiếng Việt thì trả lại đủ nhãn gốc
+
 for Vi, En in pairs(I18N.Dict) do
     for _, Code in ipairs({ "Lighter", "Flashlight", "Lockpick", "Vitamins", "Bandage", "Battery", "Candle", "Crucifix", "Glowsticks",
         "SkeletonKey", "Bread", "Cheese", "Shears", "Smoothie", "Multitool", "Key", "GeneratorFuse" }) do
@@ -192,7 +189,7 @@ function I18N.Convert(Text, ToEn)
     if ToEn then Dict, Frags = I18N.Dict, I18N.Frags end
     local Exact = Dict[Text]
     if Exact then return Exact end
-    -- nhãn vật phẩm dạng "Tên [CodeName]" (vd. "Cậy cửa [Lockpick]") -> "Lockpick"
+
     if ToEn and string.find(Text, "[", 1, true) then
         Text = string.gsub(Text, "([^,%[%]]+) %[([%w_]+)%]", function(Raw, Code)
             local Lead, Left = string.match(Raw, "^(%s*)(.-)$")
