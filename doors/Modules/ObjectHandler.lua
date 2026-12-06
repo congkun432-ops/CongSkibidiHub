@@ -575,7 +575,7 @@ function Module.Init(ctx)
                         FakePrompt.Enabled = Object.Enabled
                     end)
                     Object:GetPropertyChangedSignal("ActionText"):Once(function()
-                        Object.Parent = FakePrompt.Parent
+                      Object.Parent = FakePrompt.Parent
                         FakePrompt:Destroy()
                         FPEnabledConn:Disconnect()
                     end)
