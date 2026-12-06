@@ -19,6 +19,7 @@ I18N.Dict = {
         ["Nút xuyên tường"] = "Wall pass button",
         ["Khoá nút xuyên tường"] = "Lock wall pass button",
         ["Nhảy vô hạn"] = "Infinite jump",
+        ["Sức nhảy"] = "Jump power",
         ["Mở cửa từ xa"] = "Remote door open",
         ["Lưu cài đặt"] = "Save settings",
         ["Tự tương tác"] = "Auto interact",
