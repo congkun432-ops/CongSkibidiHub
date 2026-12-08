@@ -1,4 +1,5 @@
 local Library = {}
+Library.Version = "3.0"
 
 local Players          = game:GetService("Players")
 local TweenService     = game:GetService("TweenService")
@@ -8,9 +9,10 @@ local HttpService      = game:GetService("HttpService")
 local TextService      = game:GetService("TextService")
 local SoundService     = game:GetService("SoundService")
 local ContentProvider  = game:GetService("ContentProvider")
+local Debris           = game:GetService("Debris")
 
 local windowSlot      = 0
-local usedSlots       = {}   -- slot đang dùng; được trả lại khi cửa sổ bị huỷ (tránh menu bị lệch dần)
+local usedSlots       = {}   -- slots in use; returned when a window is destroyed so new menus do not drift
 local notifySlot      = 0
 local NotifyGui       = nil
 local lastNotifySound = 0
@@ -29,9 +31,17 @@ local STROKE_COL  = Color3.fromRGB(54, 59, 72)
 local TEXT_MAIN   = Color3.fromRGB(230, 230, 230)
 local TEXT_DIM    = Color3.fromRGB(150, 155, 165)
 local WHITE       = Color3.fromRGB(255, 255, 255)
+-- additional theme tokens (previously hard-coded literals)
+local TEXT_SUB         = Color3.fromRGB(200, 200, 200)
+local STROKE_SOFT      = Color3.fromRGB(40, 44, 54)
+local HOVER_COL        = Color3.fromRGB(42, 48, 61)
+local PRESS_COL        = Color3.fromRGB(24, 27, 34)
+local SCROLL_COL       = Color3.fromRGB(80, 85, 100)
+local PLACEHOLDER_COL  = Color3.fromRGB(100, 105, 115)
+local NOTIF_TEXT       = Color3.fromRGB(165, 170, 182)
 
 local NOTIFY_TYPES = {
-    info    = { Color = Color3.fromRGB(0, 212, 255),  Icon = "ℹ", TitleKey = "n_info" },
+    info    = { Icon = "ℹ", TitleKey = "n_info" },   -- no fixed colour: follows the active theme accent
     success = { Color = Color3.fromRGB(80, 220, 120), Icon = "✔", TitleKey = "n_success" },
     warning = { Color = Color3.fromRGB(255, 190, 60), Icon = "⚠", TitleKey = "n_warning" },
     error   = { Color = Color3.fromRGB(255, 85, 85),  Icon = "✖", TitleKey = "n_error" },
@@ -44,6 +54,270 @@ local DEFAULT_SOUNDS = {
     "rbxassetid://9120386436"
 }
 
+-- ═══════════════════════════════════════════════════════════════════
+--  CORE INFRASTRUCTURE
+--  Janitor (resource tracking), Guard (state capture/restore) and the
+--  live theme palette. Everything the library creates is registered
+--  with a Janitor so that destroying a menu can always be fully undone.
+-- ═══════════════════════════════════════════════════════════════════
+
+-- Live palette: token name -> Color3. Kept in sync with the colour locals above
+-- by the theme engine, and handed to the secondary UI module.
+local Pal = {
+    Accent = ACCENT, AccentDark = ACCENT_DARK, BgMain = BG_MAIN, BgPanel = BG_PANEL,
+    BgControl = BG_CONTROL, BgTab = BG_TAB, BgTabOn = BG_TAB_ON, BgOff = BG_OFF,
+    Stroke = STROKE_COL, TextMain = TEXT_MAIN, TextDim = TEXT_DIM, TextSub = TEXT_SUB,
+    StrokeSoft = STROKE_SOFT, Hover = HOVER_COL, Press = PRESS_COL, Scroll = SCROLL_COL,
+    Placeholder = PLACEHOLDER_COL, NotifText = NOTIF_TEXT,
+}
+
+local function SetPaletteLocals(c)
+    ACCENT = c.Accent; ACCENT_DARK = c.AccentDark; BG_MAIN = c.BgMain; BG_PANEL = c.BgPanel
+    BG_CONTROL = c.BgControl; BG_TAB = c.BgTab; BG_TAB_ON = c.BgTabOn; BG_OFF = c.BgOff
+    STROKE_COL = c.Stroke; TEXT_MAIN = c.TextMain; TEXT_DIM = c.TextDim; TEXT_SUB = c.TextSub
+    STROKE_SOFT = c.StrokeSoft; HOVER_COL = c.Hover; PRESS_COL = c.Press; SCROLL_COL = c.Scroll
+    PLACEHOLDER_COL = c.Placeholder; NOTIF_TEXT = c.NotifText
+    for k, v in pairs(c) do Pal[k] = v end
+end
+
+-- ── Janitor ───────────────────────────────────────────────────────
+-- Tracks connections, instances, threads, tweens, functions and objects with
+-- Destroy/Disconnect/Cancel. Cleanup() is idempotent and runs in reverse order.
+local Janitor = {}
+Janitor.__index = Janitor
+
+local function Dispose(item)
+    local kind = typeof(item)
+    if kind == "RBXScriptConnection" then
+        item:Disconnect()
+    elseif kind == "Instance" then
+        item:Destroy()
+    elseif kind == "function" then
+        item()
+    elseif kind == "thread" then
+        if item ~= coroutine.running() then pcall(task.cancel, item) end
+    elseif kind == "table" then
+        if type(item.Destroy) == "function" then
+            item:Destroy()
+        elseif type(item.Disconnect) == "function" then
+            item:Disconnect()
+        elseif type(item.Cancel) == "function" then
+            item:Cancel()
+        end
+    end
+end
+
+function Janitor.new()
+    return setmetatable({ list = {}, pos = {}, n = 0, live = 0, dead = false }, Janitor)
+end
+
+function Janitor:Add(item)
+    if item == nil then return item end
+    if self.dead then
+        pcall(Dispose, item)
+        return item
+    end
+    if self.pos[item] then return item end
+    if self.n >= 512 and self.live < self.n / 2 then
+        local list, pos, n = {}, {}, 0
+        for i = 1, self.n do
+            local it = self.list[i]
+            if it then
+                n = n + 1
+                list[n] = it
+                pos[it] = n
+            end
+        end
+        self.list, self.pos, self.n = list, pos, n
+    end
+    self.n = self.n + 1
+    self.list[self.n] = item
+    self.pos[item] = self.n
+    self.live = self.live + 1
+    return item
+end
+
+function Janitor:Remove(item)
+    if item == nil then return end
+    local i = self.pos[item]
+    if i then
+        self.list[i] = false
+        self.pos[item] = nil
+        self.live = self.live - 1
+    end
+end
+
+function Janitor:Connect(signal, fn)
+    return self:Add(signal:Connect(fn))
+end
+
+function Janitor:Delay(seconds, fn, ...)
+    local args = table.pack(...)
+    local thread
+    thread = task.delay(seconds, function()
+        self:Remove(thread)
+        fn(table.unpack(args, 1, args.n))
+    end)
+    return self:Add(thread)
+end
+
+function Janitor:Spawn(fn, ...)
+    local thread
+    thread = task.spawn(function(...)
+        fn(...)
+        self:Remove(thread)
+    end, ...)
+    if thread and coroutine.status(thread) ~= "dead" then self:Add(thread) end
+    return thread
+end
+
+-- keepAlive = true: dispose everything but keep the janitor usable afterwards.
+function Janitor:Cleanup(keepAlive)
+    if self.dead and not keepAlive then return end
+    local list, n = self.list, self.n
+    self.list, self.pos, self.n, self.live = {}, {}, 0, 0
+    self.dead = not keepAlive
+    for i = n, 1, -1 do
+        local it = list[i]
+        if it then pcall(Dispose, it) end
+    end
+end
+
+local libJan = Janitor.new()   -- library-wide resources (chat commands, sounds, notifications, shader, ...)
+
+-- ── Guard: capture-once / restore-safely property state ───────────────
+-- Capture(inst, prop)   remembers the ORIGINAL value. A value that has already been
+--                       modified (dirty) is never captured again, so the original can
+--                       never be overwritten by a modified value.
+-- Write / Note          mark a property as modified by the library.
+-- Restore               puts the original back, but only if the property still holds a
+--                       value the library produced; if the game changed it in the
+--                       meantime it is left alone (no outdated values written back).
+local Guard = { entries = {} }
+
+local function GuardRead(inst, prop)
+    local ok, v = pcall(function() return inst[prop] end)
+    return ok, v
+end
+
+function Guard.Capture(inst, prop)
+    local byInst = Guard.entries[inst]
+    if not byInst then
+        byInst = {}
+        Guard.entries[inst] = byInst
+    end
+    local e = byInst[prop]
+    if e then
+        if not e.dirty then
+            local ok, v = GuardRead(inst, prop)
+            if ok then e.orig = v end
+        end
+        return e
+    end
+    local ok, v = GuardRead(inst, prop)
+    if not ok then
+        if next(byInst) == nil then Guard.entries[inst] = nil end
+        return nil
+    end
+    e = { orig = v, dirty = false, vals = {} }
+    byInst[prop] = e
+    return e
+end
+
+function Guard.Note(inst, prop, target)
+    local e = Guard.Capture(inst, prop)
+    if e then
+        e.dirty = true
+        if #e.vals < 16 then table.insert(e.vals, target) end
+    end
+    return e
+end
+
+function Guard.Write(inst, prop, value)
+    Guard.Note(inst, prop, value)
+    return pcall(function() inst[prop] = value end)
+end
+
+local function GuardOwned(cur, e)
+    local origin = e.orig
+    local kind = typeof(origin)
+    if kind == "number" and type(cur) == "number" then
+        local lo, hi = origin, origin
+        for _, v in ipairs(e.vals) do
+            if type(v) == "number" then lo = math.min(lo, v); hi = math.max(hi, v) end
+        end
+        local tol = 1e-3 + (hi - lo) * 0.02
+        return cur >= lo - tol and cur <= hi + tol
+    elseif kind == "Color3" and typeof(cur) == "Color3" then
+        local function inRange(ch)
+            local lo, hi = origin[ch], origin[ch]
+            for _, v in ipairs(e.vals) do
+                if typeof(v) == "Color3" then lo = math.min(lo, v[ch]); hi = math.max(hi, v[ch]) end
+            end
+            local tol = 0.004 + (hi - lo) * 0.02
+            return cur[ch] >= lo - tol and cur[ch] <= hi + tol
+        end
+        return inRange("R") and inRange("G") and inRange("B")
+    end
+    if cur == origin then return true end
+    for _, v in ipairs(e.vals) do
+        if cur == v then return true end
+    end
+    return false
+end
+
+function Guard.Restore(inst, prop, force)
+    local byInst = Guard.entries[inst]
+    local e = byInst and byInst[prop]
+    if not e then return false end
+    byInst[prop] = nil
+    if next(byInst) == nil then Guard.entries[inst] = nil end
+    if not e.dirty then return false end
+    local ok, cur = GuardRead(inst, prop)
+    if not ok then return false end
+    if force or GuardOwned(cur, e) then
+        return (pcall(function() inst[prop] = e.orig end))
+    end
+    return false
+end
+
+function Guard.RestoreInstance(inst, force)
+    local byInst = Guard.entries[inst]
+    if not byInst then return end
+    local props = {}
+    for prop in pairs(byInst) do table.insert(props, prop) end
+    for _, prop in ipairs(props) do Guard.Restore(inst, prop, force) end
+end
+
+function Guard.RestoreAll(force)
+    local insts = {}
+    for inst in pairs(Guard.entries) do table.insert(insts, inst) end
+    for _, inst in ipairs(insts) do Guard.RestoreInstance(inst, force) end
+end
+
+-- ── Theme state (engine lives further below) ─────────────────────────
+local Themes = {
+    list = {}, byName = {}, current = nil, base = nil,
+    epoch = 0, maps = {}, roots = {}, listeners = {},
+    fonts = { Regular = Enum.Font.Gotham, Medium = Enum.Font.GothamMedium, Bold = Enum.Font.GothamBold },
+    scale = 1,
+}
+local GOTHAM_ROLE = {
+    [Enum.Font.Gotham] = "Regular",
+    [Enum.Font.GothamMedium] = "Medium",
+    [Enum.Font.GothamBold] = "Bold",
+}
+local baseFont   = setmetatable({}, { __mode = "k" })   -- inst -> font role it was created with
+local baseRadius = setmetatable({}, { __mode = "k" })   -- UICorner -> unscaled radius
+local noTheme    = setmetatable({}, { __mode = "k" })   -- instances whose font is mirrored elsewhere
+local liveTweens = setmetatable({}, { __mode = "k" })
+
+local function ColorKey(c)
+    return math.floor(c.R * 255 + 0.5) * 65536 + math.floor(c.G * 255 + 0.5) * 256 + math.floor(c.B * 255 + 0.5)
+end
+
+local allWindows = {}   -- every live Window object
+
 local function New(class, props, parent)
     local inst = Instance.new(class)
     props = props or {}
@@ -53,12 +327,25 @@ local function New(class, props, parent)
     if props.BorderSizePixel == nil and inst:IsA("GuiObject") then
         inst.BorderSizePixel = 0
     end
+    local role = props.Font and GOTHAM_ROLE[props.Font]
+    if role then
+        baseFont[inst] = role
+        local themed = Themes.fonts[role]
+        if themed ~= props.Font then inst.Font = themed end
+    end
     if parent then inst.Parent = parent end
     return inst
 end
 
 local function Corner(parent, radius)
-    return New("UICorner", { CornerRadius = radius }, parent)
+    local c = New("UICorner", { CornerRadius = radius }, parent)
+    if radius.Scale == 0 and radius.Offset > 0 then
+        baseRadius[c] = radius.Offset
+        if Themes.scale ~= 1 then
+            c.CornerRadius = UDim.new(0, math.floor(radius.Offset * Themes.scale + 0.5))
+        end
+    end
+    return c
 end
 
 local function Stroke(parent, color, thickness, transparency)
@@ -70,10 +357,40 @@ local function Stroke(parent, color, thickness, transparency)
     }, parent)
 end
 
+-- Tween wrapper: tracks live tweens (so they can be cancelled on destroy) and keeps
+-- colour targets correct if the theme changes while the tween is still running.
 local function Tween(inst, info, props)
     local t = TweenService:Create(inst, info, props)
+    liveTweens[t] = true
+    local epoch0 = Themes.epoch
+    local conn
+    conn = t.Completed:Connect(function()
+        conn:Disconnect()
+        liveTweens[t] = nil
+        if Themes.epoch ~= epoch0 then
+            for prop, val in pairs(props) do
+                if typeof(val) == "Color3" then
+                    local out = val
+                    for e = epoch0 + 1, Themes.epoch do
+                        local n = Themes.maps[e] and Themes.maps[e][ColorKey(out)]
+                        if n then out = n end
+                    end
+                    if out ~= val then pcall(function() inst[prop] = out end) end
+                end
+            end
+        end
+    end)
     t:Play()
     return t
+end
+
+local function CancelTweensIn(root)
+    for t in pairs(liveTweens) do
+        local ok, target = pcall(function() return t.Instance end)
+        if ok and target and (target == root or target:IsDescendantOf(root)) then
+            pcall(function() t:Cancel() end)
+        end
+    end
 end
 
 local function SafeCall(cb, ...)
@@ -101,9 +418,706 @@ local function LoadSettings()
         if type(data) ~= "table" then return end
         if data.Language == "en" or data.Language == "vi" then Settings.Language = data.Language end
         if type(data.Intro) == "boolean" then Settings.Intro = data.Intro end
+        if type(data.Theme) == "string" then Settings.Theme = data.Theme end
     end)
 end
 LoadSettings()
+
+-- ═══════════════════════════════════════════════════════════════════
+--  THEME ENGINE
+--  Visual styling is data: a theme is a table of colour tokens, fonts and a corner
+--  scale (see CyberVibe_Theme_*.luau). Switching themes re-assigns the live palette
+--  and recolours every existing GUI in place, so controls, values, selected tabs and
+--  feature states are never reset.
+-- ═══════════════════════════════════════════════════════════════════
+local TOKEN_ORDER = {
+    "Accent", "AccentDark", "BgMain", "BgPanel", "BgControl", "BgTab", "BgTabOn", "BgOff",
+    "Stroke", "TextMain", "TextDim", "TextSub", "StrokeSoft", "Hover", "Press", "Scroll",
+    "Placeholder", "NotifText",
+}
+
+Themes.base = {}
+for _, tok in ipairs(TOKEN_ORDER) do Themes.base[tok] = Pal[tok] end
+
+local classProps = {}
+local function ClassColorProps(inst)
+    local cls = inst.ClassName
+    local cached = classProps[cls]
+    if cached ~= nil then return cached end
+    local props = false
+    if inst:IsA("UIStroke") or inst:IsA("UIGradient") then
+        props = { "Color" }
+    elseif inst:IsA("GuiObject") then
+        props = { "BackgroundColor3" }
+        if inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox") then
+            table.insert(props, "TextColor3")
+        end
+        if inst:IsA("TextBox") then table.insert(props, "PlaceholderColor3") end
+        if inst:IsA("ImageLabel") or inst:IsA("ImageButton") then table.insert(props, "ImageColor3") end
+        if inst:IsA("ScrollingFrame") then table.insert(props, "ScrollBarImageColor3") end
+    end
+    classProps[cls] = props
+    return props
+end
+
+local function ThemeInstance(inst, map)
+    local props = ClassColorProps(inst)
+    if props then
+        if inst:IsA("UIGradient") then
+            local changed, points = false, {}
+            for i, kp in ipairs(inst.Color.Keypoints) do
+                local n = map[ColorKey(kp.Value)]
+                if n then changed = true end
+                points[i] = ColorSequenceKeypoint.new(kp.Time, n or kp.Value)
+            end
+            if changed then inst.Color = ColorSequence.new(points) end
+        else
+            for _, prop in ipairs(props) do
+                local cur = inst[prop]
+                local n = map[ColorKey(cur)]
+                if n and n ~= cur then inst[prop] = n end
+            end
+        end
+    end
+    if inst:IsA("UICorner") then
+        local base = baseRadius[inst]
+        if base then inst.CornerRadius = UDim.new(0, math.floor(base * Themes.scale + 0.5)) end
+    elseif not noTheme[inst] and (inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox")) then
+        local role = baseFont[inst] or GOTHAM_ROLE[inst.Font]
+        if role then
+            baseFont[inst] = role
+            local f = Themes.fonts[role]
+            if inst.Font ~= f then inst.Font = f end
+        end
+    end
+end
+
+local function SweepRoot(root, map)
+    pcall(ThemeInstance, root, map)
+    for _, d in ipairs(root:GetDescendants()) do
+        pcall(ThemeInstance, d, map)
+    end
+end
+
+local function ResolveTheme(def)
+    local colors = {}
+    for _, tok in ipairs(TOKEN_ORDER) do
+        local c = type(def.Colors) == "table" and def.Colors[tok] or nil
+        if typeof(c) ~= "Color3" then c = Themes.base[tok] end
+        colors[tok] = c
+    end
+    -- Every token must be a unique colour (and never pure white) so that the
+    -- old-colour -> new-colour mapping used when switching themes is unambiguous.
+    local seen = { [ColorKey(WHITE)] = true }
+    for _, tok in ipairs(TOKEN_ORDER) do
+        local c = colors[tok]
+        local tries = 0
+        while seen[ColorKey(c)] and tries < 12 do
+            local r, g, b = math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5)
+            if b >= 255 then b = b - 1 else b = b + 1 end
+            c = Color3.fromRGB(r, g, b)
+            tries = tries + 1
+        end
+        seen[ColorKey(c)] = true
+        colors[tok] = c
+    end
+    local fonts = {}
+    local defaults = { Regular = Enum.Font.Gotham, Medium = Enum.Font.GothamMedium, Bold = Enum.Font.GothamBold }
+    for role, default in pairs(defaults) do
+        local f = type(def.Fonts) == "table" and def.Fonts[role] or nil
+        fonts[role] = typeof(f) == "EnumItem" and f or default
+    end
+    local scale = tonumber(def.CornerScale) or 1
+    return colors, fonts, math.clamp(scale, 0, 3)
+end
+
+local ApplyTheme
+
+local function RegisterTheme(def)
+    if type(def) ~= "table" or type(def.Name) ~= "string" or def.Name == "" then
+        return false, "Theme must be a table with a Name"
+    end
+    local colors, fonts, scale = ResolveTheme(def)
+    local entry = {
+        Name = def.Name, Description = def.Description or "",
+        Colors = colors, Fonts = fonts, CornerScale = scale,
+    }
+    local old = Themes.byName[def.Name]
+    if old then
+        local i = table.find(Themes.list, old)
+        if i then Themes.list[i] = entry end
+        Themes.byName[def.Name] = entry
+        if Themes.current == old then
+            Themes.current = nil
+            ApplyTheme(def.Name, true, true)
+        end
+    else
+        table.insert(Themes.list, entry)
+        Themes.byName[def.Name] = entry
+    end
+    return true
+end
+
+-- name: theme name | force: re-apply even if active | silent: do not persist the choice
+ApplyTheme = function(name, force, silent)
+    local entry = Themes.byName[name]
+    if not entry then return false, "Unknown theme: " .. tostring(name) end
+    if Themes.current == entry and not force then return true end
+
+    local map = {}
+    for _, tok in ipairs(TOKEN_ORDER) do
+        local oldC, newC = Pal[tok], entry.Colors[tok]
+        local k = ColorKey(oldC)
+        if map[k] == nil and ColorKey(newC) ~= k then map[k] = newC end
+    end
+
+    Themes.epoch = Themes.epoch + 1
+    Themes.maps[Themes.epoch] = map
+    SetPaletteLocals(entry.Colors)
+    Themes.fonts = entry.Fonts
+    Themes.scale = entry.CornerScale
+    Themes.current = entry
+
+    for root in pairs(Themes.roots) do
+        if root.Parent then
+            SweepRoot(root, map)
+        else
+            Themes.roots[root] = nil
+        end
+    end
+
+    if not silent then
+        Settings.Theme = entry.Name
+        SaveSettings()
+    end
+    for _, l in ipairs(table.clone(Themes.listeners)) do
+        SafeCall(l.fn, entry.Name)
+    end
+    return true
+end
+
+-- ═══════════════════════════════════════════════════════════════════
+--  MARQUEE (scrolling text for labels that do not fit)
+--  AttachMarquee(textObject) replaces "..." truncation with a seamless horizontal
+--  scroll. The animation only exists while the text really overflows AND the label
+--  is on screen; a single shared Heartbeat connection drives all active marquees
+--  and disconnects itself when none are active.
+-- ═══════════════════════════════════════════════════════════════════
+local MarqueeCfg = { Enabled = true, Speed = 30, Pause = 1.2, Gap = 28 }
+local marqueeActive = {}
+local marqueeConn = nil
+local marqueeClock, marqueeLastCheck = 0, 0
+
+local function ShownState(inst)
+    local p = inst
+    while p do
+        if p:IsA("ScreenGui") then
+            if p.Parent == nil then return false, true end
+            return p.Enabled, false
+        end
+        if p:IsA("GuiObject") and not p.Visible then return false, false end
+        p = p.Parent
+    end
+    return false, true
+end
+
+local function MarqueeStep(dt)
+    marqueeClock = marqueeClock + dt
+    local recheck = false
+    if marqueeClock - marqueeLastCheck >= 0.3 then
+        marqueeLastCheck = marqueeClock
+        recheck = true
+    end
+    for m in pairs(marqueeActive) do
+        if recheck then
+            local shown, detached = ShownState(m.clip)
+            if detached then
+                m.Dispose()
+            else
+                if m.shown and not shown then
+                    m.off, m.phase, m.t = 0, "pause", 0
+                    m.lane.Position = UDim2.new(0, 0, 0, 0)
+                end
+                m.shown = shown
+            end
+        end
+        if m.shown and marqueeActive[m] then
+            if m.phase == "pause" then
+                m.t = m.t + dt
+                if m.t >= MarqueeCfg.Pause then m.phase, m.t = "run", 0 end
+            else
+                m.off = m.off + MarqueeCfg.Speed * dt
+                if m.off >= m.period then m.off, m.phase, m.t = 0, "pause", 0 end
+                m.lane.Position = UDim2.new(0, -math.floor(m.off + 0.5), 0, 0)
+            end
+        end
+    end
+end
+
+local function MarqueeSetActive(m, on)
+    if on then
+        if not marqueeActive[m] then
+            marqueeActive[m] = true
+            m.off, m.phase, m.t = 0, "pause", 0
+            m.shown = (ShownState(m.clip))
+        end
+        if not marqueeConn then
+            marqueeConn = libJan:Add(RunService.Heartbeat:Connect(MarqueeStep))
+        end
+    else
+        marqueeActive[m] = nil
+        if next(marqueeActive) == nil and marqueeConn then
+            libJan:Remove(marqueeConn)
+            marqueeConn:Disconnect()
+            marqueeConn = nil
+        end
+    end
+end
+
+local function AttachMarquee(btn, opts)
+    opts = opts or {}
+    local pad = btn:FindFirstChildOfClass("UIPadding")
+    local padL, padR, clipSize, clipPos
+    if pad then
+        -- UIPadding already insets children, so the clip simply fills the content area
+        padL, padR = pad.PaddingLeft.Offset, pad.PaddingRight.Offset
+        clipSize, clipPos = UDim2.new(1, 0, 1, 0), UDim2.new(0, 0, 0, 0)
+    else
+        padL, padR = opts.PadLeft or 0, opts.PadRight or 0
+        clipSize, clipPos = UDim2.new(1, -(padL + padR), 1, 0), UDim2.new(0, padL, 0, 0)
+    end
+
+    local clip = New("Frame", {
+        Name = "MarqueeClip", Size = clipSize, Position = clipPos,
+        BackgroundTransparency = 1, ClipsDescendants = true, Visible = false,
+        Active = false, ZIndex = btn.ZIndex + 1,
+    }, btn)
+    local lane = New("Frame", {
+        Name = "Lane", Size = UDim2.new(0, 0, 1, 0), BackgroundTransparency = 1,
+        Active = false, ZIndex = btn.ZIndex + 1,
+    }, clip)
+
+    local function Copy()
+        local l = Instance.new("TextLabel")
+        l.BackgroundTransparency = 1
+        l.BorderSizePixel = 0
+        l.Active = false
+        l.Text = ""
+        l.TextXAlignment = Enum.TextXAlignment.Left
+        l.TextYAlignment = btn.TextYAlignment
+        l.Font = btn.Font
+        l.TextSize = btn.TextSize
+        l.TextColor3 = btn.TextColor3
+        l.ZIndex = btn.ZIndex + 1
+        l.Size = UDim2.new(0, 0, 1, 0)
+        noTheme[l] = true
+        l.Parent = lane
+        return l
+    end
+    local a, b = Copy(), Copy()
+
+    local m = { clip = clip, lane = lane, shown = false, off = 0, phase = "pause", t = 0, period = 1 }
+    local dead, overflow, pending = false, false, false
+    local baseTransparency = btn.TextTransparency
+    local lastKey, lastW = nil, 0
+
+    m.Dispose = function()
+        dead = true
+        MarqueeSetActive(m, false)
+    end
+
+    local function Update()
+        if dead then return end
+        if not MarqueeCfg.Enabled then
+            if overflow then
+                overflow = false
+                clip.Visible = false
+                btn.TextTransparency = baseTransparency
+                MarqueeSetActive(m, false)
+            end
+            btn.TextTruncate = Enum.TextTruncate.AtEnd
+            return
+        end
+        btn.TextTruncate = Enum.TextTruncate.None
+        local avail = btn.AbsoluteSize.X - padL - padR
+        if avail <= 2 then return end
+        local text = btn.Text
+        local key = text .. "\0" .. tostring(btn.Font) .. "\0" .. tostring(btn.TextSize)
+        if key ~= lastKey then
+            lastKey = key
+            local ok, bounds = pcall(function()
+                return TextService:GetTextSize(text, btn.TextSize, btn.Font, Vector2.new(100000, 1000))
+            end)
+            lastW = ok and bounds.X or 0
+        end
+        if lastW > avail + 1 then
+            local w = math.ceil(lastW) + 2
+            local gap = MarqueeCfg.Gap
+            for _, l in ipairs({ a, b }) do
+                l.Text = text
+                l.Font = btn.Font
+                l.TextSize = btn.TextSize
+                l.TextColor3 = btn.TextColor3
+                l.Size = UDim2.new(0, w, 1, 0)
+            end
+            b.Position = UDim2.new(0, w + gap, 0, 0)
+            lane.Size = UDim2.new(0, w * 2 + gap, 1, 0)
+            m.period = w + gap
+            if m.off >= m.period then m.off = 0 end
+            if not overflow then
+                overflow = true
+                btn.TextTransparency = 1
+                clip.Visible = true
+                MarqueeSetActive(m, true)
+            end
+        elseif overflow then
+            overflow = false
+            clip.Visible = false
+            lane.Position = UDim2.new(0, 0, 0, 0)
+            btn.TextTransparency = baseTransparency
+            MarqueeSetActive(m, false)
+        end
+    end
+
+    local function Schedule()
+        if pending or dead then return end
+        pending = true
+        task.defer(function()
+            pending = false
+            Update()
+        end)
+    end
+
+    btn:GetPropertyChangedSignal("Text"):Connect(Schedule)
+    btn:GetPropertyChangedSignal("Font"):Connect(Schedule)
+    btn:GetPropertyChangedSignal("TextSize"):Connect(Schedule)
+    btn:GetPropertyChangedSignal("AbsoluteSize"):Connect(Schedule)
+    btn:GetPropertyChangedSignal("TextColor3"):Connect(function()
+        if overflow then
+            a.TextColor3 = btn.TextColor3
+            b.TextColor3 = btn.TextColor3
+        end
+    end)
+    btn.Destroying:Connect(function() m.Dispose() end)
+    Schedule()
+    return m
+end
+
+function Library:SetMarquee(cfg)
+    if type(cfg) ~= "table" then return end
+    if type(cfg.Enabled) == "boolean" then MarqueeCfg.Enabled = cfg.Enabled end
+    if tonumber(cfg.Speed) then MarqueeCfg.Speed = math.clamp(tonumber(cfg.Speed), 5, 200) end
+    if tonumber(cfg.Pause) then MarqueeCfg.Pause = math.clamp(tonumber(cfg.Pause), 0, 10) end
+    if tonumber(cfg.Gap) then MarqueeCfg.Gap = math.clamp(tonumber(cfg.Gap), 8, 200) end
+end
+
+function Library:GetMarquee()
+    return { Enabled = MarqueeCfg.Enabled, Speed = MarqueeCfg.Speed, Pause = MarqueeCfg.Pause, Gap = MarqueeCfg.Gap }
+end
+
+-- ═══════════════════════════════════════════════════════════════════
+--  SHATTER EFFECT (used by Window:Destroy)
+--  Builds the fragments from a snapshot of the menu geometry. The fragments live in
+--  their own container and are driven only by TweenService, so they cannot delay or
+--  block the real cleanup. Returns the total animation time in seconds.
+-- ═══════════════════════════════════════════════════════════════════
+local function PlayShatter(gui, targets)
+    local fx = New("Frame", {
+        Name = "CyberVibe_Shatter", Size = UDim2.new(1, 0, 1, 0),
+        BackgroundTransparency = 1, Active = false, ZIndex = 200,
+    }, gui)
+    local rng = Random.new()
+    local total = 0
+    for _, frame in ipairs(targets) do
+        local pos = frame.Position
+        local w, h = frame.AbsoluteSize.X, frame.AbsoluteSize.Y
+        if w > 4 and h > 4 then
+            local cols = math.clamp(math.floor(w / 36), 3, 14)
+            local rows = math.clamp(math.floor(h / 36), 3, 10)
+            local cw, ch = w / cols, h / rows
+            local halfDiag = math.sqrt(w * w + h * h) / 2
+            for r = 0, rows - 1 do
+                for c = 0, cols - 1 do
+                    local px, py = c * cw + cw / 2, r * ch + ch / 2
+                    local mx, my = px - w / 2, py - h / 2
+                    local len = math.max(1, math.sqrt(mx * mx + my * my))
+                    local dist = rng:NextNumber(90, 260)
+                    local tx = px + mx / len * dist + rng:NextNumber(-40, 40)
+                    local ty = py + my / len * dist + rng:NextNumber(40, 170)
+                    local roll = rng:NextNumber()
+                    local color = roll < 0.12 and ACCENT or (roll < 0.45 and BG_CONTROL or (roll < 0.75 and BG_PANEL or BG_MAIN))
+                    local piece = New("Frame", {
+                        AnchorPoint = Vector2.new(0.5, 0.5),
+                        Size = UDim2.new(0, math.ceil(cw) + 1, 0, math.ceil(ch) + 1),
+                        Position = UDim2.new(pos.X.Scale, pos.X.Offset + px, pos.Y.Scale, pos.Y.Offset + py),
+                        BackgroundColor3 = color, Active = false, ZIndex = 200,
+                    }, fx)
+                    local delay = (len / halfDiag) * 0.18 + rng:NextNumber(0, 0.12)
+                    local dur = rng:NextNumber(0.9, 1.4)
+                    local shrink = rng:NextNumber(0.3, 0.7)
+                    TweenService:Create(piece, TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, 0, false, delay), {
+                        Position = UDim2.new(pos.X.Scale, pos.X.Offset + tx, pos.Y.Scale, pos.Y.Offset + ty),
+                        Rotation = rng:NextNumber(-220, 220),
+                        Size = UDim2.new(0, math.max(2, cw * shrink), 0, math.max(2, ch * shrink)),
+                    }):Play()
+                    TweenService:Create(piece, TweenInfo.new(dur * 0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0, false, delay + dur * 0.3), {
+                        BackgroundTransparency = 1,
+                    }):Play()
+                    total = math.max(total, delay + dur)
+                end
+            end
+        end
+    end
+    return total
+end
+
+-- built-in theme: CyberVibe_Theme_Cyber.luau
+RegisterTheme((function()
+--[[
+    CyberVibe theme: Cyber
+    The original CyberVibe look: dark graphite with a cyan accent.
+
+    A theme only describes APPEARANCE (colours, fonts, corner scale). It never touches
+    feature logic or the tab API. Register it with either:
+        Library:LoadTheme("CyberVibe_Theme_Cyber.luau")   -- file or URL
+        Library:RegisterTheme(loadstring(source)())          -- from source text
+    then switch with Library:SetTheme("Cyber") or the THEME row in the settings dock.
+    Missing colour tokens fall back to the default (Cyber) palette.
+]]
+return {
+    Name = "Cyber",
+    Description = "The original CyberVibe look: dark graphite with a cyan accent.",
+
+    Colors = {
+        Accent =      Color3.fromRGB(0, 212, 255),
+        AccentDark =  Color3.fromRGB(0, 168, 204),
+        BgMain =      Color3.fromRGB(20, 22, 27),
+        BgPanel =     Color3.fromRGB(25, 27, 34),
+        BgControl =   Color3.fromRGB(33, 36, 43),
+        BgTab =       Color3.fromRGB(28, 31, 38),
+        BgTabOn =     Color3.fromRGB(35, 40, 50),
+        BgOff =       Color3.fromRGB(45, 48, 56),
+        Stroke =      Color3.fromRGB(54, 59, 72),
+        TextMain =    Color3.fromRGB(230, 230, 230),
+        TextDim =     Color3.fromRGB(150, 155, 165),
+        TextSub =     Color3.fromRGB(200, 200, 200),
+        StrokeSoft =  Color3.fromRGB(40, 44, 54),
+        Hover =       Color3.fromRGB(42, 48, 61),
+        Press =       Color3.fromRGB(24, 27, 34),
+        Scroll =      Color3.fromRGB(80, 85, 100),
+        Placeholder = Color3.fromRGB(100, 105, 115),
+        NotifText =   Color3.fromRGB(165, 170, 182),
+    },
+
+    Fonts = {
+        Regular = Enum.Font.Gotham,
+        Medium  = Enum.Font.GothamMedium,
+        Bold    = Enum.Font.GothamBold,
+    },
+
+    CornerScale = 1,   -- multiplies every corner radius (0 = square)
+}
+
+end)())
+-- built-in theme: CyberVibe_Theme_Crimson.luau
+RegisterTheme((function()
+--[[
+    CyberVibe theme: Crimson
+    Black-red surfaces with a hot crimson accent and tighter corners.
+
+    A theme only describes APPEARANCE (colours, fonts, corner scale). It never touches
+    feature logic or the tab API. Register it with either:
+        Library:LoadTheme("CyberVibe_Theme_Crimson.luau")   -- file or URL
+        Library:RegisterTheme(loadstring(source)())          -- from source text
+    then switch with Library:SetTheme("Crimson") or the THEME row in the settings dock.
+    Missing colour tokens fall back to the default (Cyber) palette.
+]]
+return {
+    Name = "Crimson",
+    Description = "Black-red surfaces with a hot crimson accent and tighter corners.",
+
+    Colors = {
+        Accent =      Color3.fromRGB(255, 82, 102),
+        AccentDark =  Color3.fromRGB(206, 48, 70),
+        BgMain =      Color3.fromRGB(24, 15, 17),
+        BgPanel =     Color3.fromRGB(31, 19, 22),
+        BgControl =   Color3.fromRGB(41, 25, 29),
+        BgTab =       Color3.fromRGB(35, 21, 25),
+        BgTabOn =     Color3.fromRGB(52, 28, 34),
+        BgOff =       Color3.fromRGB(60, 38, 44),
+        Stroke =      Color3.fromRGB(84, 48, 56),
+        TextMain =    Color3.fromRGB(240, 228, 230),
+        TextDim =     Color3.fromRGB(168, 142, 148),
+        TextSub =     Color3.fromRGB(214, 196, 200),
+        StrokeSoft =  Color3.fromRGB(58, 34, 40),
+        Hover =       Color3.fromRGB(58, 32, 38),
+        Press =       Color3.fromRGB(26, 15, 18),
+        Scroll =      Color3.fromRGB(110, 64, 74),
+        Placeholder = Color3.fromRGB(126, 98, 104),
+        NotifText =   Color3.fromRGB(190, 160, 166),
+    },
+
+    Fonts = {
+        Regular = Enum.Font.Gotham,
+        Medium  = Enum.Font.GothamMedium,
+        Bold    = Enum.Font.GothamBold,
+    },
+
+    CornerScale = 0.7,   -- multiplies every corner radius (0 = square)
+}
+
+end)())
+-- built-in theme: CyberVibe_Theme_Daylight.luau
+RegisterTheme((function()
+--[[
+    CyberVibe theme: Daylight
+    A clean light interface with a blue accent.
+
+    A theme only describes APPEARANCE (colours, fonts, corner scale). It never touches
+    feature logic or the tab API. Register it with either:
+        Library:LoadTheme("CyberVibe_Theme_Daylight.luau")   -- file or URL
+        Library:RegisterTheme(loadstring(source)())          -- from source text
+    then switch with Library:SetTheme("Daylight") or the THEME row in the settings dock.
+    Missing colour tokens fall back to the default (Cyber) palette.
+]]
+return {
+    Name = "Daylight",
+    Description = "A clean light interface with a blue accent.",
+
+    Colors = {
+        Accent =      Color3.fromRGB(0, 110, 230),
+        AccentDark =  Color3.fromRGB(0, 86, 190),
+        BgMain =      Color3.fromRGB(244, 246, 250),
+        BgPanel =     Color3.fromRGB(234, 237, 243),
+        BgControl =   Color3.fromRGB(222, 227, 236),
+        BgTab =       Color3.fromRGB(230, 234, 241),
+        BgTabOn =     Color3.fromRGB(212, 222, 240),
+        BgOff =       Color3.fromRGB(190, 198, 212),
+        Stroke =      Color3.fromRGB(186, 194, 208),
+        TextMain =    Color3.fromRGB(28, 32, 42),
+        TextDim =     Color3.fromRGB(104, 112, 128),
+        TextSub =     Color3.fromRGB(62, 68, 82),
+        StrokeSoft =  Color3.fromRGB(208, 214, 224),
+        Hover =       Color3.fromRGB(214, 222, 236),
+        Press =       Color3.fromRGB(200, 208, 222),
+        Scroll =      Color3.fromRGB(150, 160, 180),
+        Placeholder = Color3.fromRGB(130, 138, 154),
+        NotifText =   Color3.fromRGB(90, 98, 114),
+    },
+
+    Fonts = {
+        Regular = Enum.Font.Gotham,
+        Medium  = Enum.Font.GothamMedium,
+        Bold    = Enum.Font.GothamBold,
+    },
+
+    CornerScale = 1,   -- multiplies every corner radius (0 = square)
+}
+
+end)())
+-- built-in theme: CyberVibe_Theme_Midnight.luau
+RegisterTheme((function()
+--[[
+    CyberVibe theme: Midnight
+    Deep indigo surfaces with a soft violet accent and extra-round corners.
+
+    A theme only describes APPEARANCE (colours, fonts, corner scale). It never touches
+    feature logic or the tab API. Register it with either:
+        Library:LoadTheme("CyberVibe_Theme_Midnight.luau")   -- file or URL
+        Library:RegisterTheme(loadstring(source)())          -- from source text
+    then switch with Library:SetTheme("Midnight") or the THEME row in the settings dock.
+    Missing colour tokens fall back to the default (Cyber) palette.
+]]
+return {
+    Name = "Midnight",
+    Description = "Deep indigo surfaces with a soft violet accent and extra-round corners.",
+
+    Colors = {
+        Accent =      Color3.fromRGB(167, 139, 250),
+        AccentDark =  Color3.fromRGB(124, 92, 224),
+        BgMain =      Color3.fromRGB(16, 14, 28),
+        BgPanel =     Color3.fromRGB(22, 19, 38),
+        BgControl =   Color3.fromRGB(30, 26, 50),
+        BgTab =       Color3.fromRGB(25, 22, 42),
+        BgTabOn =     Color3.fromRGB(38, 32, 66),
+        BgOff =       Color3.fromRGB(50, 44, 80),
+        Stroke =      Color3.fromRGB(62, 54, 100),
+        TextMain =    Color3.fromRGB(234, 230, 250),
+        TextDim =     Color3.fromRGB(150, 142, 185),
+        TextSub =     Color3.fromRGB(205, 198, 235),
+        StrokeSoft =  Color3.fromRGB(44, 38, 72),
+        Hover =       Color3.fromRGB(46, 40, 76),
+        Press =       Color3.fromRGB(20, 17, 34),
+        Scroll =      Color3.fromRGB(88, 78, 140),
+        Placeholder = Color3.fromRGB(110, 102, 150),
+        NotifText =   Color3.fromRGB(170, 162, 205),
+    },
+
+    Fonts = {
+        Regular = Enum.Font.Gotham,
+        Medium  = Enum.Font.GothamMedium,
+        Bold    = Enum.Font.GothamBold,
+    },
+
+    CornerScale = 1.35,   -- multiplies every corner radius (0 = square)
+}
+
+end)())
+-- built-in theme: CyberVibe_Theme_Terminal.luau
+RegisterTheme((function()
+--[[
+    CyberVibe theme: Terminal
+    Retro phosphor-green monospace console with sharp square corners.
+
+    A theme only describes APPEARANCE (colours, fonts, corner scale). It never touches
+    feature logic or the tab API. Register it with either:
+        Library:LoadTheme("CyberVibe_Theme_Terminal.luau")   -- file or URL
+        Library:RegisterTheme(loadstring(source)())          -- from source text
+    then switch with Library:SetTheme("Terminal") or the THEME row in the settings dock.
+    Missing colour tokens fall back to the default (Cyber) palette.
+]]
+return {
+    Name = "Terminal",
+    Description = "Retro phosphor-green monospace console with sharp square corners.",
+
+    Colors = {
+        Accent =      Color3.fromRGB(57, 255, 120),
+        AccentDark =  Color3.fromRGB(30, 170, 80),
+        BgMain =      Color3.fromRGB(8, 12, 9),
+        BgPanel =     Color3.fromRGB(11, 17, 13),
+        BgControl =   Color3.fromRGB(16, 25, 19),
+        BgTab =       Color3.fromRGB(13, 21, 16),
+        BgTabOn =     Color3.fromRGB(20, 38, 26),
+        BgOff =       Color3.fromRGB(28, 46, 34),
+        Stroke =      Color3.fromRGB(32, 70, 44),
+        TextMain =    Color3.fromRGB(190, 255, 205),
+        TextDim =     Color3.fromRGB(90, 150, 105),
+        TextSub =     Color3.fromRGB(150, 220, 168),
+        StrokeSoft =  Color3.fromRGB(22, 48, 32),
+        Hover =       Color3.fromRGB(22, 40, 29),
+        Press =       Color3.fromRGB(6, 9, 7),
+        Scroll =      Color3.fromRGB(40, 100, 60),
+        Placeholder = Color3.fromRGB(60, 110, 76),
+        NotifText =   Color3.fromRGB(120, 190, 140),
+    },
+
+    Fonts = {
+        Regular = Enum.Font.Code,
+        Medium  = Enum.Font.Code,
+        Bold    = Enum.Font.Code,
+    },
+
+    CornerScale = 0,   -- multiplies every corner radius (0 = square)
+}
+
+end)())
+
+
+do
+    local startup = Themes.byName[Settings.Theme or ""] and Settings.Theme or "Cyber"
+    ApplyTheme(startup, true, true)
+end
+
 
 local STRINGS = {
     en = {
@@ -112,7 +1126,7 @@ local STRINGS = {
         sec_border = "MENU BORDER", rainbow = "Rainbow",
         sec_bg = "MENU BACKGROUND", tile_icon = "Mini menu", tile_plain = "Plain",
         id_ph = "Image ID + Enter", bg_title = "Background", bg_invalid = "Invalid image ID",
-        sec_info = "INFO", shader_label = "Shader", shader_intensity = "Intensity", shader_tab = "Graphics", md_none = "None", md_count = "%d selected", intro_s1 = "Setting up...", intro_s2 = "Connecting to server...", intro_s3 = "Downloading data...", intro_s4 = "Verifying...", intro_s5 = "Building interface...", intro_s6 = "Ready!",
+        sec_info = "INFO", sec_theme = "THEME", sec_title = "SECONDARY", shader_label = "Shader", shader_intensity = "Intensity", shader_tab = "Graphics", md_none = "None", md_count = "%d selected", intro_s1 = "Setting up...", intro_s2 = "Connecting to server...", intro_s3 = "Downloading data...", intro_s4 = "Verifying...", intro_s5 = "Building interface...", intro_s6 = "Ready!",
         f_userid = "User ID", f_age = "Account age", f_plan = "Plan", f_team = "Team",
         f_hp = "Health", f_speed = "Walk speed", f_jump = "Jump power", f_pos = "Position",
         f_ping = "Ping", f_fps = "FPS",
@@ -131,7 +1145,7 @@ local STRINGS = {
         sec_border = "VIỀN MENU", rainbow = "Cầu vồng",
         sec_bg = "NỀN MENU", tile_icon = "Menu nhỏ", tile_plain = "Trơn",
         id_ph = "ID ảnh + Enter", bg_title = "Hình nền", bg_invalid = "ID ảnh không hợp lệ",
-        sec_info = "THÔNG TIN", shader_label = "Shader", shader_intensity = "Cường độ", shader_tab = "Đồ họa", md_none = "Chưa chọn", md_count = "Đã chọn %d", intro_s1 = "Đang thiết lập...", intro_s2 = "Đang kết nối máy chủ...", intro_s3 = "Đang tải dữ liệu...", intro_s4 = "Đang xác thực...", intro_s5 = "Đang khởi tạo giao diện...", intro_s6 = "Hoàn tất!",
+        sec_info = "THÔNG TIN", sec_theme = "GIAO DIỆN", sec_title = "PHỤ", shader_label = "Shader", shader_intensity = "Cường độ", shader_tab = "Đồ họa", md_none = "Chưa chọn", md_count = "Đã chọn %d", intro_s1 = "Đang thiết lập...", intro_s2 = "Đang kết nối máy chủ...", intro_s3 = "Đang tải dữ liệu...", intro_s4 = "Đang xác thực...", intro_s5 = "Đang khởi tạo giao diện...", intro_s6 = "Hoàn tất!",
         f_userid = "User ID", f_age = "Tuổi tài khoản", f_plan = "Gói", f_team = "Đội",
         f_hp = "Máu", f_speed = "Tốc độ chạy", f_jump = "Sức nhảy", f_pos = "Vị trí",
         f_ping = "Ping", f_fps = "FPS",
@@ -157,9 +1171,17 @@ local function L(key, ...)
 end
 
 local langHooks = {}
-local function OnLang(owner, fn)
+local function OnLang(owner, fn, jan)
     SafeCall(fn)
-    table.insert(langHooks, { owner = owner, fn = fn })
+    local entry = { owner = owner, fn = fn }
+    table.insert(langHooks, entry)
+    if jan then
+        -- remove the hook when the owning window is destroyed (no leaked closures)
+        jan:Add(function()
+            local i = table.find(langHooks, entry)
+            if i then table.remove(langHooks, i) end
+        end)
+    end
 end
 
 local langListeners = {}
@@ -238,7 +1260,7 @@ local function NormalizeSoundId(id)
 end
 
 local function PlayNotifySound(customId)
-    task.spawn(function()
+    libJan:Spawn(function()
         local ids = {}
         local custom = NormalizeSoundId(customId)
         if custom then table.insert(ids, custom) end
@@ -253,6 +1275,7 @@ local function PlayNotifySound(customId)
             snd.Volume = 0.6
             snd.Looped = false
             snd.Parent = SoundService
+            libJan:Add(snd)
 
             pcall(function() ContentProvider:PreloadAsync({ snd }) end)
 
@@ -264,12 +1287,14 @@ local function PlayNotifySound(customId)
 
             if snd.IsLoaded and snd.TimeLength > 0 then
                 snd:Play()
-                task.delay(snd.TimeLength + 1, function()
+                libJan:Delay(snd.TimeLength + 1, function()
+                    libJan:Remove(snd)
                     if snd and snd.Parent then snd:Destroy() end
                 end)
                 return
             end
 
+            libJan:Remove(snd)
             snd:Destroy()
         end
     end)
@@ -302,6 +1327,7 @@ local function EnsureNotifyGui()
     }, Container)
 
     ParentGui(NotifyGui)
+    Themes.roots[NotifyGui] = true
     return NotifyGui
 end
 
@@ -326,7 +1352,7 @@ function Library:LoadIntro(source)
         IntroPlayer = fn
         return true
     end
-    warn("[CyberVibe] Không nạp được intro: " .. tostring(fn))
+    warn("[CyberVibe] Could not load intro: " .. tostring(fn))
     return false
 end
 
@@ -448,7 +1474,7 @@ function Library:Notify(config)
         Position = UDim2.new(0, TEXT_X, 0, 18),
         BackgroundTransparency = 1,
         Text = Content,
-        TextColor3 = Color3.fromRGB(165, 170, 182),
+        TextColor3 = NOTIF_TEXT,
         TextTransparency = 1,
         Font = Enum.Font.GothamMedium,
         TextSize = 10,
@@ -492,7 +1518,7 @@ function Library:Notify(config)
             end
         end
 
-        task.spawn(function()
+        libJan:Spawn(function()
             if not Notif or not Notif.Parent then return end
 
             local outInfo = TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
@@ -527,7 +1553,7 @@ function Library:Notify(config)
 
     Tween(Holder, growInfo, { Size = UDim2.new(1, 0, 0, totalHeight) })
 
-    task.delay(0.08, function()
+    libJan:Delay(0.08, function()
         if dismissed or not Notif or not Notif.Parent then return end
         Tween(Notif, slideIn, { Position = UDim2.new(0, 0, 0, 0) })
         Tween(Notif, fadeIn, { BackgroundTransparency = 0.02 })
@@ -540,14 +1566,14 @@ function Library:Notify(config)
         Tween(BarFill, fadeIn, { BackgroundTransparency = 0 })
     end)
 
-    task.delay(0.55, function()
+    libJan:Delay(0.55, function()
         if dismissed or not BarFill or not BarFill.Parent then return end
         Tween(BarFill, TweenInfo.new(Duration, Enum.EasingStyle.Linear), {
             Size = UDim2.new(0, 0, 1, 0)
         })
     end)
 
-    task.delay(0.55 + Duration, Dismiss)
+    libJan:Delay(0.55 + Duration, Dismiss)
 
     return Notif
 end
@@ -564,7 +1590,7 @@ local function MakeShortcut(typeName)
 end
 
 -- Library:OnLanguageChanged(function(code) ... end) -> { Disconnect = fn }
--- Được gọi mỗi khi đổi ngôn ngữ (kể cả bấm nút trong menu Cài đặt của thư viện).
+-- Called every time the language changes (including via the buttons in the settings dock).
 function Library:OnLanguageChanged(fn)
     local entry = { fn = fn }
     table.insert(langListeners, entry)
@@ -711,16 +1737,28 @@ local function ShaderBlend(a, b, t)
     return a
 end
 
+local shaderTweens = setmetatable({}, { __mode = "k" })
+
+-- Lighting and the game's own Atmosphere are "foreign" objects: every change made to
+-- them is recorded in Guard so it can be undone safely.
+local function ShaderIsGuarded(inst)
+    return inst == Lighting or (shaderAtmo ~= nil and inst == shaderAtmo.Inst)
+end
+
 local function ShaderTween(inst, props, duration)
+    local guarded = ShaderIsGuarded(inst)
     for prop, val in pairs(props) do
         local tp = typeof(val)
+        if guarded and val ~= nil then Guard.Note(inst, prop, val) end
         if tp == "number" or tp == "Color3" then
             pcall(function()
-                TweenService:Create(
+                local tw = TweenService:Create(
                     inst,
                     TweenInfo.new(duration, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
                     { [prop] = val }
-                ):Play()
+                )
+                shaderTweens[tw] = true
+                tw:Play()
             end)
         elseif val ~= nil then
             pcall(function() inst[prop] = val end)
@@ -732,8 +1770,8 @@ local function ShaderCapture()
     if shaderOriginal then return end
     shaderOriginal = {}
     for _, prop in ipairs(SHADER_LIGHT_PROPS) do
-        local ok, v = pcall(function() return Lighting[prop] end)
-        if ok and v ~= nil then shaderOriginal[prop] = v end
+        local e = Guard.Capture(Lighting, prop)   -- captured once; never overwritten once modified
+        if e and e.orig ~= nil then shaderOriginal[prop] = e.orig end
     end
     if type(gethiddenproperty) == "function" then
         local ok, v = pcall(gethiddenproperty, Lighting, "Technology")
@@ -748,6 +1786,7 @@ local function ShaderCapture()
                 Haze = atmo.Haze, Color = atmo.Color, Decay = atmo.Decay
             }
         }
+        for prop in pairs(shaderAtmo.Orig) do Guard.Capture(atmo, prop) end
     end
 end
 
@@ -794,10 +1833,12 @@ function Shader.Reset(duration)
     end
     shaderFutureOn = false
 
-    task.delay(duration + 0.1, function()
+    libJan:Delay(duration + 0.1, function()
         if token ~= shaderToken then return end
         for _, fx in pairs(shaderFx) do pcall(function() fx:Destroy() end) end
         shaderFx = {}
+        Guard.RestoreInstance(Lighting)
+        if shaderAtmo and shaderAtmo.Inst then Guard.RestoreInstance(shaderAtmo.Inst) end
         shaderOriginal = nil
         shaderAtmo = nil
     end)
@@ -868,6 +1909,27 @@ function Shader.Apply(name, intensity, duration)
     end
 end
 
+-- Immediate, complete restore (used by Destroy Menu). Cancels running tweens, writes back
+-- every captured original (only where the game has not changed the value since), removes
+-- the effect instances this library created and restores the lighting technology.
+function Shader.Cleanup()
+    shaderToken = shaderToken + 1
+    for tw in pairs(shaderTweens) do pcall(function() tw:Cancel() end) end
+    table.clear(shaderTweens)
+    Guard.RestoreInstance(Lighting)
+    if shaderAtmo and shaderAtmo.Inst then Guard.RestoreInstance(shaderAtmo.Inst) end
+    if shaderFutureOn and shaderTech ~= nil and type(sethiddenproperty) == "function" then
+        pcall(sethiddenproperty, Lighting, "Technology", shaderTech)
+    end
+    shaderFutureOn = false
+    for _, fx in pairs(shaderFx) do pcall(function() fx:Destroy() end) end
+    shaderFx = {}
+    shaderOriginal = nil
+    shaderAtmo = nil
+    Shader.Name = "Off"
+    ShaderFire("Off", Shader.Intensity)
+end
+
 Library.Shader = Shader
 
 function Library:ApplyShader(name, intensity)
@@ -907,10 +1969,10 @@ local function InitMenuCommands()
     if cmdReady then return end
     cmdReady = true
 
-    Players.LocalPlayer.Chatted:Connect(function(msg)
+    libJan:Add(Players.LocalPlayer.Chatted:Connect(function(msg)
         local action = ParseMenuCommand(msg)
         if action then RunMenuCommand(action) end
-    end)
+    end))
 
     pcall(function()
         local TextChatService = game:GetService("TextChatService")
@@ -932,9 +1994,610 @@ local function InitMenuCommands()
             cmd.PrimaryAlias = d[1]
             cmd.SecondaryAlias = d[2]
             cmd.Parent = parent
+            libJan:Add(cmd)
             cmd.Triggered:Connect(function() RunMenuCommand(d[3]) end)
         end
     end)
+end
+
+-- Secondary UI module (CyberVibe_Secondary.luau)
+local CreateSecondaryUI = (function()
+--[[
+    CyberVibe — Secondary UI module
+    ---------------------------------------------------------------
+    A completely separate panel docked to the RIGHT of the main menu. It owns its own
+    child tabs; every child tab owns its own page, controls and state and supports
+    exactly three control types: Toggle, Dropdown and Textbox.
+
+    This file is a module: it returns a function that receives an environment table
+    (UI helpers, live palette, parent GUI, flag registry) and returns the Secondary
+    object. The integrated CyberVibe_Library.luau inlines it automatically
+    (see build.py), so you normally never load this file on its own.
+]]
+return function(Env)
+    local New, Corner, Stroke, Tween = Env.New, Env.Corner, Env.Stroke, Env.Tween
+    local SafeCall, Attach, P, L = Env.SafeCall, Env.Attach, Env.Pal, Env.L
+    local Gui, MainFrame = Env.Gui, Env.MainFrame
+    local FULL_W, FULL_H = Env.Width, Env.Height
+
+    local ARROW_W, GAP, PAD = 22, 4, 3
+    local SEC_W          = math.max(140, math.floor(FULL_W / 3) + 12)
+    local OPEN_X         = GAP
+    local CLOSED_X       = -SEC_W - 6
+    local ARROW_OPEN_X   = GAP + SEC_W + GAP
+    local DOCK_W         = ARROW_OPEN_X + ARROW_W + 3
+    local slideInfo      = TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    local fastInfo       = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+    local Secondary   = {}
+    local tabs        = {}      -- ordered list of tab objects
+    local selected    = nil     -- currently selected tab object
+    local isOpen      = false
+    local nextId      = 0
+    local usedKeys    = {}
+    local customTitle = nil
+
+    -- ── Dock / panel shell ────────────────────────────────────────
+    local Dock = New("Frame", {
+        Name = "SecondaryDock", Size = UDim2.new(0, DOCK_W, 0, FULL_H + PAD * 2),
+        BackgroundTransparency = 1, ClipsDescendants = true, Active = false,
+        Visible = false, ZIndex = 2,
+    }, Gui)
+
+    local Panel = New("Frame", {
+        Name = "SecondaryPanel", Size = UDim2.new(0, SEC_W, 1, -PAD * 2),
+        Position = UDim2.new(0, CLOSED_X, 0, PAD), BackgroundColor3 = P.BgMain,
+        Active = true, ZIndex = 2,
+    }, Dock)
+    Corner(Panel, UDim.new(0, 10))
+    table.insert(Env.BorderTargets, Stroke(Panel, P.Accent, 1.5))
+
+    local TitleLbl = New("TextLabel", {
+        Size = UDim2.new(1, -16, 0, 18), Position = UDim2.new(0, 8, 0, 4),
+        BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = P.Accent,
+        Text = "", ZIndex = 3,
+    }, Panel)
+    Attach(TitleLbl)
+    Env.OnLang(TitleLbl, function()
+        TitleLbl.Text = customTitle or L("sec_title")
+    end)
+
+    local Strip = New("ScrollingFrame", {
+        Name = "TabStrip", Size = UDim2.new(1, -12, 0, 24), Position = UDim2.new(0, 6, 0, 26),
+        BackgroundTransparency = 1, ScrollBarThickness = 0,
+        CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.X,
+        ScrollingDirection = Enum.ScrollingDirection.X, ZIndex = 3,
+    }, Panel)
+    New("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 4),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, Strip)
+
+    New("Frame", {
+        Size = UDim2.new(1, -16, 0, 1), Position = UDim2.new(0, 8, 0, 54),
+        BackgroundColor3 = P.Stroke, ZIndex = 3,
+    }, Panel)
+
+    local PageHolder = New("Frame", {
+        Name = "Pages", Size = UDim2.new(1, -8, 1, -62), Position = UDim2.new(0, 4, 0, 58),
+        BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 3,
+    }, Panel)
+
+    local Arrow = New("TextButton", {
+        Name = "SecondaryArrow", Size = UDim2.new(0, ARROW_W, 0, 64),
+        AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0),
+        BackgroundColor3 = P.BgMain, Text = ">", TextColor3 = P.Accent,
+        Font = Enum.Font.GothamBold, TextSize = 16, AutoButtonColor = false,
+        Visible = false, ZIndex = 6,
+    }, Dock)
+    Corner(Arrow, UDim.new(0, 8))
+    table.insert(Env.BorderTargets, Stroke(Arrow, P.Accent, 1.5))
+
+    -- ── Dock behaviour ───────────────────────────────────────────
+    local function CloseTabDropdowns()
+        for _, t in ipairs(tabs) do t._closeDropdown() end
+    end
+
+    local function SetOpen(open)
+        open = open and true or false
+        if open and #tabs == 0 then return end
+        isOpen = open
+        Arrow.Text = open and "<" or ">"
+        Tween(Panel, slideInfo, { Position = UDim2.new(0, open and OPEN_X or CLOSED_X, 0, PAD) })
+        Tween(Arrow, slideInfo, { Position = UDim2.new(0, open and ARROW_OPEN_X or 0, 0.5, 0) })
+        if not open then CloseTabDropdowns() end
+    end
+
+    Arrow.MouseButton1Click:Connect(function() SetOpen(not isOpen) end)
+
+    local function Sync()
+        local sz, pos = MainFrame.Size, MainFrame.Position
+        local ready = MainFrame.Visible and sz.X.Offset >= FULL_W - 2 and sz.Y.Offset >= FULL_H - 2
+        local show = ready and #tabs > 0
+        if Dock.Visible ~= show then Dock.Visible = show end
+        if ready then
+            Dock.Position = UDim2.new(pos.X.Scale, pos.X.Offset + sz.X.Offset, pos.Y.Scale, pos.Y.Offset - PAD)
+        end
+    end
+    MainFrame:GetPropertyChangedSignal("Position"):Connect(Sync)
+    MainFrame:GetPropertyChangedSignal("Size"):Connect(Sync)
+    MainFrame:GetPropertyChangedSignal("Visible"):Connect(Sync)
+
+    local function Refresh()
+        Arrow.Visible = #tabs > 0
+        if #tabs == 0 and isOpen then SetOpen(false) end
+        Sync()
+    end
+
+    -- ── Tab bookkeeping ──────────────────────────────────────────
+    local function Paint(tab, animate)
+        local on = (tab == selected)
+        local bg  = on and P.BgTabOn or P.BgTab
+        local txt = on and P.Accent or P.TextDim
+        if animate then
+            Tween(tab._button, fastInfo, { BackgroundColor3 = bg, TextColor3 = txt })
+        else
+            tab._button.BackgroundColor3 = bg
+            tab._button.TextColor3 = txt
+        end
+    end
+
+    local function ResolveTab(ref)
+        if type(ref) == "table" then
+            return table.find(tabs, ref) and ref or nil
+        end
+        for _, t in ipairs(tabs) do
+            if t.Name == tostring(ref) then return t end
+        end
+        return nil
+    end
+
+    local function SelectTab(tab)
+        if not tab then return end
+        for _, t in ipairs(tabs) do t._closeDropdown() end
+        selected = tab
+        for _, t in ipairs(tabs) do
+            t._page.Visible = (t == tab)
+            Paint(t, true)
+        end
+    end
+
+    -- ── Control builders (shared by every child tab) ──────────────────
+    local function MakeCard(tab, height)
+        tab._order = tab._order + 1
+        local card = New("Frame", {
+            Size = UDim2.new(1, 0, 0, height or 0), BackgroundColor3 = P.BgControl,
+            AutomaticSize = height and Enum.AutomaticSize.None or Enum.AutomaticSize.Y,
+            LayoutOrder = tab._order, ZIndex = 4,
+        }, tab._page)
+        Corner(card, UDim.new(0, 7))
+        return card
+    end
+
+    local function MakeLabel(parent, text, size)
+        local lbl = New("TextLabel", {
+            Size = size or UDim2.new(1, 0, 0, 14), BackgroundTransparency = 1,
+            Text = tostring(text), TextColor3 = P.TextMain, Font = Enum.Font.GothamMedium,
+            TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = 1, ZIndex = 5,
+        }, parent)
+        Attach(lbl)
+        return lbl
+    end
+
+    local function Register(tab, flag, obj)
+        if flag ~= nil then
+            local key = "secondary." .. tab.Key .. "." .. tostring(flag)
+            Env.Register(key, obj)
+            tab._flags[key] = true
+        end
+        return obj
+    end
+
+    local function Stack(card)
+        New("UIPadding", {
+            PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6),
+            PaddingLeft = UDim.new(0, 7), PaddingRight = UDim.new(0, 7),
+        }, card)
+        New("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, card)
+    end
+
+    local function AddToggle(tab, labelText, default, callback, flag)
+        local card = MakeCard(tab, 32)
+        local state = default and true or false
+
+        local lbl = New("TextLabel", {
+            Size = UDim2.new(1, -50, 1, 0), Position = UDim2.new(0, 8, 0, 0),
+            BackgroundTransparency = 1, Text = tostring(labelText), TextColor3 = P.TextMain,
+            Font = Enum.Font.GothamMedium, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left,
+            ZIndex = 5,
+        }, card)
+        Attach(lbl)
+
+        local POS_ON, POS_OFF = UDim2.new(1, -15, 0.5, -6), UDim2.new(0, 3, 0.5, -6)
+        local Track = New("Frame", {
+            Size = UDim2.new(0, 34, 0, 18), Position = UDim2.new(1, -40, 0.5, -9),
+            BackgroundColor3 = state and P.AccentDark or P.BgOff, ZIndex = 5,
+        }, card)
+        Corner(Track, UDim.new(1, 0))
+        local Ball = New("Frame", {
+            Size = UDim2.new(0, 12, 0, 12), Position = state and POS_ON or POS_OFF,
+            BackgroundColor3 = Color3.fromRGB(255, 255, 255), ZIndex = 6,
+        }, Track)
+        Corner(Ball, UDim.new(1, 0))
+        local Click = New("TextButton", {
+            Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "", ZIndex = 7,
+        }, card)
+
+        local function Apply(v)
+            state = v and true or false
+            Tween(Ball, TweenInfo.new(0.2), { Position = state and POS_ON or POS_OFF })
+            Tween(Track, TweenInfo.new(0.2), { BackgroundColor3 = state and P.AccentDark or P.BgOff })
+        end
+        Click.MouseButton1Click:Connect(function()
+            Apply(not state)
+            SafeCall(callback, state)
+        end)
+
+        local obj = {}
+        function obj:Set(v) Apply(v); SafeCall(callback, state) end
+        function obj:Get() return state end
+        return Register(tab, flag, obj)
+    end
+
+    local function AddTextbox(tab, labelText, default, callback, placeholder, flag)
+        local card = MakeCard(tab)
+        Stack(card)
+        MakeLabel(card, labelText)
+
+        local last = default ~= nil and tostring(default) or ""
+        local Input = New("TextBox", {
+            Size = UDim2.new(1, 0, 0, 24), BackgroundColor3 = P.BgPanel, TextColor3 = P.Accent,
+            PlaceholderText = placeholder or "...", PlaceholderColor3 = P.Placeholder,
+            Text = last, TextSize = 11, Font = Enum.Font.GothamBold, ClearTextOnFocus = false,
+            ClipsDescendants = true, TextXAlignment = Enum.TextXAlignment.Left,
+            LayoutOrder = 2, ZIndex = 5,
+        }, card)
+        Corner(Input, UDim.new(0, 6))
+        Stroke(Input, P.Stroke, 1)
+        New("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }, Input)
+
+        Input.FocusLost:Connect(function(enterPressed)
+            last = Input.Text
+            SafeCall(callback, last, enterPressed)
+        end)
+
+        local obj = {}
+        function obj:Set(v)
+            last = v ~= nil and tostring(v) or ""
+            Input.Text = last
+            SafeCall(callback, last, false)
+        end
+        function obj:Get() return Input.Text end
+        return Register(tab, flag, obj)
+    end
+
+    local function AddDropdown(tab, labelText, options, callback, flag)
+        options = options or {}
+        local card = MakeCard(tab)
+        Stack(card)
+        MakeLabel(card, labelText)
+
+        local current = options[1]
+        local open = false
+        local buttons = {}
+
+        local MainBtn = New("TextButton", {
+            Size = UDim2.new(1, 0, 0, 24), BackgroundColor3 = P.BgPanel, TextColor3 = P.Accent,
+            Text = current ~= nil and tostring(current) or L("md_none"),
+            Font = Enum.Font.GothamBold, TextSize = 11, AutoButtonColor = false,
+            LayoutOrder = 2, ZIndex = 5,
+        }, card)
+        Corner(MainBtn, UDim.new(0, 6))
+        Stroke(MainBtn, P.Stroke, 1)
+        New("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 20) }, MainBtn)
+        Attach(MainBtn)
+        -- the arrow glyph sits in the right padding area, outside the scrolling text region
+        New("TextLabel", {
+            Size = UDim2.new(0, 16, 1, 0), Position = UDim2.new(1, 2, 0, 0),
+            BackgroundTransparency = 1, Text = "v", TextColor3 = P.TextDim,
+            Font = Enum.Font.GothamBold, TextSize = 10, ZIndex = 7,
+        }, MainBtn)
+
+        local List = New("ScrollingFrame", {
+            Size = UDim2.new(1, 0, 0, 0), BackgroundColor3 = P.BgPanel, Visible = false,
+            ScrollBarThickness = 2, ScrollBarImageColor3 = P.Scroll,
+            CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            ScrollingDirection = Enum.ScrollingDirection.Y, LayoutOrder = 3, ZIndex = 5,
+        }, card)
+        Corner(List, UDim.new(0, 6))
+        Stroke(List, P.Accent, 1)
+        New("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, List)
+        New("UIPadding", {
+            PaddingTop = UDim.new(0, 3), PaddingBottom = UDim.new(0, 3),
+            PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 3),
+        }, List)
+
+        local function Colors()
+            for _, entry in ipairs(buttons) do
+                local on = tostring(entry.value) == tostring(current)
+                entry.btn.TextColor3 = on and P.Accent or P.TextSub
+                entry.btn.BackgroundTransparency = on and 0.85 or 1
+            end
+        end
+
+        local function Close()
+            if not open then return end
+            open = false
+            List.Visible = false
+            if tab._openDropdown == Close then tab._openDropdown = nil end
+        end
+
+        local function Select(value)
+            current = value
+            MainBtn.Text = tostring(value)
+            Colors()
+            Close()
+            SafeCall(callback, value)
+        end
+
+        local function Build()
+            for _, entry in ipairs(buttons) do entry.btn:Destroy() end
+            table.clear(buttons)
+            for i, opt in ipairs(options) do
+                local b = New("TextButton", {
+                    Size = UDim2.new(1, 0, 0, 24), BackgroundColor3 = P.Accent,
+                    BackgroundTransparency = 1, Text = tostring(opt), TextColor3 = P.TextSub,
+                    Font = Enum.Font.GothamMedium, TextSize = 11, AutoButtonColor = false,
+                    LayoutOrder = i, ZIndex = 6,
+                }, List)
+                Corner(b, UDim.new(0, 4))
+                New("UIPadding", { PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 4) }, b)
+                Attach(b)
+                b.MouseButton1Click:Connect(function() Select(opt) end)
+                table.insert(buttons, { btn = b, value = opt })
+            end
+            Colors()
+        end
+        Build()
+
+        MainBtn.MouseButton1Click:Connect(function()
+            if open then
+                Close()
+                return
+            end
+            tab._closeDropdown()
+            local h = math.clamp(#options * 26 + 6, 32, 110)
+            List.Size = UDim2.new(1, 0, 0, h)
+            List.Visible = true
+            open = true
+            tab._openDropdown = Close
+        end)
+
+        local obj = {}
+        function obj:Set(value)
+            for _, opt in ipairs(options) do
+                if tostring(opt) == tostring(value) then
+                    Select(opt)
+                    return
+                end
+            end
+        end
+        function obj:Get() return current end
+        function obj:Refresh(newOptions, keepCurrent)
+            Close()
+            options = newOptions or {}
+            local valid = false
+            if keepCurrent then
+                for _, opt in ipairs(options) do
+                    if tostring(opt) == tostring(current) then valid = true break end
+                end
+            end
+            if not valid then
+                current = options[1]
+                MainBtn.Text = current ~= nil and tostring(current) or L("md_none")
+            end
+            Build()
+        end
+        return Register(tab, flag, obj)
+    end
+
+    -- ── Public API ───────────────────────────────────────────────
+    function Secondary:CreateTab(name)
+        name = tostring(name or "Tab")
+        nextId = nextId + 1
+
+        local base = name:gsub("[^%w_%-]", "_")
+        local key, n = base, 1
+        while usedKeys[key] do
+            n = n + 1
+            key = base .. "#" .. n
+        end
+        usedKeys[key] = true
+
+        local tab = { Name = name, Key = key, _order = 0, _flags = {}, _openDropdown = nil }
+        function tab._closeDropdown()
+            local fn = tab._openDropdown
+            tab._openDropdown = nil
+            if fn then fn() end
+        end
+
+        tab._page = New("ScrollingFrame", {
+            Name = name .. "Page", Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1,
+            Visible = false, ScrollBarThickness = 2, ScrollBarImageColor3 = P.Scroll,
+            CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            ScrollingDirection = Enum.ScrollingDirection.Y, ZIndex = 4,
+        }, PageHolder)
+        New("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, tab._page)
+        New("UIPadding", { PaddingRight = UDim.new(0, 5), PaddingBottom = UDim.new(0, 8) }, tab._page)
+        tab._page:GetPropertyChangedSignal("CanvasPosition"):Connect(tab._closeDropdown)
+
+        tab._button = New("TextButton", {
+            Name = "TabButton", Size = UDim2.new(0, 0, 1, -2), AutomaticSize = Enum.AutomaticSize.X,
+            BackgroundColor3 = P.BgTab, Text = name, TextColor3 = P.TextDim,
+            Font = Enum.Font.GothamBold, TextSize = 10, AutoButtonColor = false,
+            LayoutOrder = nextId, ZIndex = 4,
+        }, Strip)
+        Corner(tab._button, UDim.new(0, 6))
+        New("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }, tab._button)
+        New("UISizeConstraint", { MinSize = Vector2.new(34, 0), MaxSize = Vector2.new(100, 1000) }, tab._button)
+        Attach(tab._button)
+        tab._button.MouseButton1Click:Connect(function() SelectTab(tab) end)
+
+        function tab:AddToggle(labelText, default, callback, flag)
+            return AddToggle(tab, labelText, default, callback, flag)
+        end
+        function tab:AddDropdown(labelText, options, callback, flag)
+            return AddDropdown(tab, labelText, options, callback, flag)
+        end
+        function tab:AddTextbox(labelText, default, callback, placeholder, flag)
+            return AddTextbox(tab, labelText, default, callback, placeholder, flag)
+        end
+        tab.AddSwitch  = tab.AddToggle
+        tab.AddTextBox = tab.AddTextbox
+
+        function tab:Select() SelectTab(tab) end
+        function tab:GetName() return tab.Name end
+        function tab:SetName(newName)
+            tab.Name = tostring(newName)
+            tab._button.Text = tab.Name
+        end
+        function tab:Remove() Secondary:RemoveTab(tab) end
+
+        table.insert(tabs, tab)
+        if #tabs == 1 then
+            selected = tab
+        end
+        Paint(tab, false)
+        tab._page.Visible = (tab == selected)
+        Refresh()
+        return tab
+    end
+
+    function Secondary:GetTab(name) return ResolveTab(name) end
+
+    function Secondary:GetTabs()
+        local names = {}
+        for _, t in ipairs(tabs) do table.insert(names, t.Name) end
+        return names
+    end
+
+    function Secondary:GetSelected() return selected end
+
+    function Secondary:SelectTab(ref) SelectTab(ResolveTab(ref)) end
+
+    function Secondary:RemoveTab(ref)
+        local tab = ResolveTab(ref)
+        if not tab then return false end
+        tab._closeDropdown()
+        for key in pairs(tab._flags) do Env.Unregister(key) end
+        usedKeys[tab.Key] = nil
+        table.remove(tabs, table.find(tabs, tab))
+        tab._page:Destroy()
+        tab._button:Destroy()
+        if selected == tab then
+            selected = nil
+            SelectTab(tabs[1])
+        end
+        Refresh()
+        return true
+    end
+
+    function Secondary:Open()   SetOpen(true) end
+    function Secondary:Close()  SetOpen(false) end
+    function Secondary:Toggle() SetOpen(not isOpen) end
+    function Secondary:IsOpen() return isOpen end
+
+    function Secondary:SetTitle(text)
+        customTitle = text ~= nil and tostring(text) or nil
+        TitleLbl.Text = customTitle or L("sec_title")
+    end
+
+    Sync()
+    return Secondary
+end
+
+end)()
+
+
+-- Releases everything that is shared by all windows. Runs automatically when the last
+-- window is destroyed, and from Library:Destroy().
+local function GlobalTeardown()
+    Shader.Cleanup()
+    for i = #activeNotifs, 1, -1 do activeNotifs[i] = nil end
+    if NotifyGui then
+        Themes.roots[NotifyGui] = nil
+        pcall(function() NotifyGui:Destroy() end)
+        NotifyGui = nil
+    end
+    table.clear(marqueeActive)
+    marqueeConn = nil
+    libJan:Cleanup(true)      -- chat connection, chat commands, sounds, notification timers, marquee driver
+    table.clear(cmdWindows)
+    cmdReady = false
+    windowSlot, notifySlot = 0, 0
+end
+
+-- Library:Destroy() — destroy every menu and release all shared resources.
+function Library:Destroy()
+    for _, w in ipairs(table.clone(allWindows)) do
+        pcall(function() w:Destroy({ Instant = true }) end)
+    end
+    GlobalTeardown()
+end
+Library.DestroyAll = Library.Destroy
+
+function Library:GetWindows()
+    return table.clone(allWindows)
+end
+
+-- ── Theme API ───────────────────────────────────────────────────────
+function Library:RegisterTheme(def)
+    return RegisterTheme(def)
+end
+
+function Library:LoadTheme(source)
+    local ok, def = pcall(function()
+        local code
+        if type(isfile) == "function" and type(readfile) == "function" and isfile(source) then
+            code = readfile(source)
+        else
+            code = game:HttpGet(source)
+        end
+        return loadstring(code)()
+    end)
+    if not ok then
+        warn("[CyberVibe] Could not load theme: " .. tostring(def))
+        return false, tostring(def)
+    end
+    local registered, err = RegisterTheme(def)
+    if not registered then return false, err end
+    return true, def.Name
+end
+
+function Library:SetTheme(name)
+    return ApplyTheme(name)
+end
+
+function Library:GetTheme()
+    return Themes.current and Themes.current.Name or nil
+end
+
+function Library:GetThemes()
+    local names = {}
+    for _, t in ipairs(Themes.list) do table.insert(names, t.Name) end
+    return names
+end
+
+function Library:OnThemeChanged(fn)
+    local entry = { fn = fn }
+    table.insert(Themes.listeners, entry)
+    return {
+        Disconnect = function()
+            local i = table.find(Themes.listeners, entry)
+            if i then table.remove(Themes.listeners, i) end
+        end,
+    }
 end
 
 function Library:CreateWindow(config)
@@ -955,14 +2618,30 @@ function Library:CreateWindow(config)
     usedSlots[slot] = true
     windowSlot = math.max(windowSlot, slot)
 
-    local connections = {}
-    local function Track(conn)
-        table.insert(connections, conn)
-        return conn
-    end
+    -- Everything this window creates (connections, timers, threads, restored properties)
+    -- is registered with its own Janitor, so Destroy can always undo all of it.
+    local winJan = Janitor.new()
+    local function Track(item) return winJan:Add(item) end
+    local function Delay(seconds, fn, ...) return winJan:Delay(seconds, fn, ...) end
+    local function Spawn(fn, ...) return winJan:Spawn(fn, ...) end
+    local BaseOnLang = OnLang
+    local function OnLang(owner, fn) return BaseOnLang(owner, fn, winJan) end
 
     local destroyed        = false
     local activeConfirmGui = nil
+    local Window                    -- assigned further down
+    local WindowDestroy             -- assigned further down
+
+    -- The left dock hosts two small tabs (Info/Settings and Functions); only one is open at a time.
+    local leftDocks = {}
+    local function SwitchLeftDock(owner, open)
+        for _, d in ipairs(leftDocks) do
+            if d ~= owner then
+                if open then d.Close() end
+                d.Handle(not open)
+            end
+        end
+    end
 
     local vp     = GetViewport()
     local FULL_W = math.floor(math.clamp(vp.X - 24, 300, 460))
@@ -1060,6 +2739,7 @@ function Library:CreateWindow(config)
         TextColor3 = ACCENT,
         ZIndex = 4
     }, MainFrame)
+    AttachMarquee(TitleLabel)
 
     local function HeaderButton(xOffset, color, text, textSize)
         local btn = New("TextButton", {
@@ -1078,7 +2758,7 @@ function Library:CreateWindow(config)
     end
 
     local CloseBtn    = HeaderButton(-38, Color3.fromRGB(250, 60, 60), "X", 14)
-    local MinimizeBtn = HeaderButton(-72, Color3.fromRGB(54, 59, 72), "–", 14)
+    local MinimizeBtn = HeaderButton(-72, STROKE_COL, "–", 14)
     local DestroyBtn  = HeaderButton(-106, Color3.fromRGB(180, 40, 40), "D", 13)
 
     local rainbowOn     = true
@@ -1115,13 +2795,21 @@ function Library:CreateWindow(config)
     end
     SetRainbow(true)
 
+    -- keep a manually chosen border colour in step with theme changes
+    Track(Library:OnThemeChanged(function()
+        local map = Themes.maps[Themes.epoch]
+        local n = map and map[ColorKey(borderColor)]
+        if n then borderColor = n end
+        if not rainbowOn then ApplyBorderColor(borderColor) end
+    end))
+
     local TabContainer = New("ScrollingFrame", {
         Name = "TabContainer",
         Size = UDim2.new(0, TAB_W, 1, -55),
         Position = UDim2.new(0, 12, 0, 45),
         BackgroundTransparency = 1,
         ScrollBarThickness = 2,
-        ScrollBarImageColor3 = Color3.fromRGB(80, 85, 100),
+        ScrollBarImageColor3 = SCROLL_COL,
         CanvasSize = UDim2.new(0, 0, 0, 0),
         AutomaticCanvasSize = Enum.AutomaticSize.Y,
         ScrollingDirection = Enum.ScrollingDirection.Y,
@@ -1214,7 +2902,7 @@ function Library:CreateWindow(config)
             Position = CenterOf(menuPos)
         })
 
-        task.delay(0.3, function()
+        Delay(0.3, function()
             if menuToken == token and MainFrame and MainFrame.Parent then
                 MainFrame.Visible = false
             end
@@ -1241,7 +2929,7 @@ function Library:CreateWindow(config)
         else
             MinimizeBtn.Text = "–"
             Tween(MainFrame, TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = FULL_SIZE })
-            task.delay(0.15, function()
+            Delay(0.15, function()
                 if menuToken == token and isVisible and not isMinimized then
                     SetPanelsVisible(true)
                 end
@@ -1316,11 +3004,14 @@ function Library:CreateWindow(config)
         local PAD          = 3
         local INFO_W       = math.max(90, math.floor(FULL_W / 3) - 6)
         local IN_W         = INFO_W - 12
-        local OPEN_X       = GAP
-        local CLOSED_X     = -INFO_W - 6
-        local ARROW_OPEN_X = GAP + INFO_W + GAP
-        local DOCK_W       = ARROW_OPEN_X + ARROW_W + 3
-        local infoOpen     = false
+        local DOCK_W         = 3 + ARROW_W + GAP + INFO_W + GAP
+        local OPEN_X         = 3 + ARROW_W + GAP
+        local CLOSED_X       = DOCK_W + 6
+        local ARROW_OPEN_X   = 3
+        local ARROW_CLOSED_X = DOCK_W - ARROW_W
+        local ARROW_Y        = -34
+        local infoOpen       = false
+        local infoEntry      = {}
         local fpsConn      = nil
         local fastInfo     = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
         local slideInfo    = TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
@@ -1367,6 +3058,7 @@ function Library:CreateWindow(config)
             Text = lp.DisplayName,
             ZIndex = 3
         }, Panel)
+        AttachMarquee(vDisplay)
 
         New("TextLabel", {
             Size = UDim2.new(1, -52, 0, 12),
@@ -1393,7 +3085,7 @@ function Library:CreateWindow(config)
             Position = UDim2.new(0, 4, 0, 50),
             BackgroundTransparency = 1,
             ScrollBarThickness = 2,
-            ScrollBarImageColor3 = Color3.fromRGB(80, 85, 100),
+            ScrollBarImageColor3 = SCROLL_COL,
             CanvasSize = UDim2.new(0, 0, 0, 0),
             AutomaticCanvasSize = Enum.AutomaticSize.Y,
             ScrollingDirection = Enum.ScrollingDirection.Y,
@@ -1614,16 +3306,77 @@ function Library:CreateWindow(config)
             Arrow(LvRow, "+", UDim2.new(1, -22, 0, 0), function() StepLevel(10) end)
             ShName.MouseButton1Click:Connect(function() StepPreset(1) end)
 
-            table.insert(Shader.Listeners, function(name, lv)
+            local shaderListener = function(name, lv)
                 for i, n in ipairs(names) do
                     if n == name then idx = i end
                 end
                 level = math.clamp(math.floor((tonumber(lv) or 1) * 10 + 0.5) * 10, 10, 100)
                 Paint()
+            end
+            table.insert(Shader.Listeners, shaderListener)
+            Track(function()
+                local i = table.find(Shader.Listeners, shaderListener)
+                if i then table.remove(Shader.Listeners, i) end
             end)
 
             OnLang(ShName, Paint)
             Paint()
+        end
+
+        Section("sec_theme")
+        do
+            local ThRow = New("Frame", {
+                Size = UDim2.new(1, -4, 0, 28),
+                BackgroundColor3 = BG_CONTROL,
+                LayoutOrder = NextOrder(),
+                ZIndex = 4
+            }, Scroll)
+            Corner(ThRow, UDim.new(0, 6))
+
+            local ThName = New("TextButton", {
+                Size = UDim2.new(1, -48, 1, 0),
+                Position = UDim2.new(0, 24, 0, 0),
+                BackgroundTransparency = 1,
+                Font = Enum.Font.GothamBold,
+                TextSize = 10,
+                TextColor3 = ACCENT,
+                Text = "",
+                AutoButtonColor = false,
+                ZIndex = 5
+            }, ThRow)
+            AttachMarquee(ThName)
+
+            local function PaintTheme()
+                ThName.Text = Library:GetTheme() or "-"
+            end
+
+            local function StepTheme(d)
+                local list = Themes.list
+                if #list == 0 then return end
+                local idx = table.find(list, Themes.current) or 1
+                idx = (idx - 1 + d) % #list + 1
+                ApplyTheme(list[idx].Name)
+            end
+
+            local function ThemeArrow(text, xPos, d)
+                local b = New("TextButton", {
+                    Size = UDim2.new(0, 22, 1, 0),
+                    Position = xPos,
+                    BackgroundTransparency = 1,
+                    Font = Enum.Font.GothamBold,
+                    TextSize = 14,
+                    TextColor3 = ACCENT,
+                    Text = text,
+                    ZIndex = 5
+                }, ThRow)
+                b.MouseButton1Click:Connect(function() StepTheme(d) end)
+            end
+            ThemeArrow("<", UDim2.new(0, 0, 0, 0), -1)
+            ThemeArrow(">", UDim2.new(1, -22, 0, 0), 1)
+            ThName.MouseButton1Click:Connect(function() StepTheme(1) end)
+
+            Track(Library:OnThemeChanged(PaintTheme))
+            PaintTheme()
         end
 
         Section("sec_border")
@@ -1712,7 +3465,7 @@ function Library:CreateWindow(config)
             local st = Stroke(btn, WHITE, 1.5, 1)
             table.insert(swatches, { btn = btn, stroke = st })
             btn.MouseButton1Click:Connect(function()
-                borderColor = col
+                borderColor = (i == 1) and ACCENT or col
                 SetRainbow(false)
                 UpdateSwitch()
                 MarkSwatch(btn)
@@ -1902,7 +3655,7 @@ function Library:CreateWindow(config)
                 ZIndex = 5
             }, f)
             OnLang(cap, function() cap.Text = L(label) end)
-            return New("TextLabel", {
+            local valueLbl = New("TextLabel", {
                 Size = UDim2.new(1, -10, 0, 14),
                 Position = UDim2.new(0, 6, 0, 15),
                 BackgroundTransparency = 1,
@@ -1914,6 +3667,8 @@ function Library:CreateWindow(config)
                 Text = "-",
                 ZIndex = 5
             }, f)
+            AttachMarquee(valueLbl)
+            return valueLbl
         end
 
         local vId    = Row("f_userid")
@@ -1966,7 +3721,7 @@ function Library:CreateWindow(config)
 
                 if ok then
                     Tween(posRow, fastInfo, { BackgroundColor3 = ACCENT_DARK })
-                    task.delay(0.15, function()
+                    Delay(0.15, function()
                         if posRow and posRow.Parent then
                             Tween(posRow, TweenInfo.new(0.3), { BackgroundColor3 = BG_CONTROL })
                         end
@@ -1984,7 +3739,7 @@ function Library:CreateWindow(config)
             vMem.Text = (lp.MembershipType == Enum.MembershipType.Premium) and L("premium") or L("standard")
         end)
 
-        task.spawn(function()
+        Spawn(function()
             local ok, img = pcall(function()
                 return Players:GetUserThumbnailAsync(lp.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
             end)
@@ -2027,12 +3782,12 @@ function Library:CreateWindow(config)
             Name = "InfoArrow",
             Size = UDim2.new(0, ARROW_W, 0, 64),
             AnchorPoint = Vector2.new(0, 0.5),
-            Position = UDim2.new(0, 0, 0.5, 0),
+            Position = UDim2.new(0, ARROW_CLOSED_X, 0.5, ARROW_Y),
             BackgroundColor3 = BG_MAIN,
-            Text = ">",
+            Text = "i",
             TextColor3 = ACCENT,
             Font = Enum.Font.GothamBold,
-            TextSize = 16,
+            TextSize = 14,
             AutoButtonColor = false,
             ZIndex = 6
         }, Dock)
@@ -2062,9 +3817,10 @@ function Library:CreateWindow(config)
 
         local function SetInfo(open)
             infoOpen = open
-            Arrow.Text = open and "<" or ">"
+            SwitchLeftDock(infoEntry, open)
+            Arrow.Text = open and ">" or "i"
             Tween(Panel, slideInfo, { Position = UDim2.new(0, open and OPEN_X or CLOSED_X, 0, PAD) })
-            Tween(Arrow, slideInfo, { Position = UDim2.new(0, open and ARROW_OPEN_X or 0, 0.5, 0) })
+            Tween(Arrow, slideInfo, { Position = UDim2.new(0, open and ARROW_OPEN_X or ARROW_CLOSED_X, 0.5, ARROW_Y) })
             if open then StartLive() else StopLive() end
         end
 
@@ -2072,12 +3828,16 @@ function Library:CreateWindow(config)
             SetInfo(not infoOpen)
         end)
 
+        infoEntry.Close  = function() if infoOpen then SetInfo(false) end end
+        infoEntry.Handle = function(v) Arrow.Visible = v end
+        table.insert(leftDocks, infoEntry)
+
         local function Sync()
             local sz, pos = MainFrame.Size, MainFrame.Position
             local ready = MainFrame.Visible and sz.X.Offset >= FULL_W - 2 and sz.Y.Offset >= FULL_H - 2
             if Dock.Visible ~= ready then Dock.Visible = ready end
             if ready then
-                Dock.Position = UDim2.new(pos.X.Scale, pos.X.Offset + sz.X.Offset, pos.Y.Scale, pos.Y.Offset - PAD)
+                Dock.Position = UDim2.new(pos.X.Scale, pos.X.Offset - DOCK_W, pos.Y.Scale, pos.Y.Offset - PAD)
                 if infoOpen then StartLive() end
             else
                 StopLive()
@@ -2100,6 +3860,8 @@ function Library:CreateWindow(config)
         local CLOSED_X       = DOCK_W + 6
         local ARROW_OPEN_X   = 3
         local ARROW_CLOSED_X = DOCK_W - ARROW_W
+        local ARROW_Y        = 34
+        local termEntry      = {}
         local panelOpen      = false
         local slideInfo      = TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 
@@ -2264,7 +4026,7 @@ function Library:CreateWindow(config)
             local ok = false
             if fn then ok = pcall(fn, report) end
             CopyBtn.Text = ok and "ok" or "no"
-            task.delay(1.2, function()
+            Delay(1.2, function()
                 CopyBtn.Text = "copy"
                 copyBusy = false
             end)
@@ -2274,12 +4036,12 @@ function Library:CreateWindow(config)
             Name = "TerminalArrow",
             Size = UDim2.new(0, ARROW_W, 0, 64),
             AnchorPoint = Vector2.new(0, 0.5),
-            Position = UDim2.new(0, ARROW_CLOSED_X, 0.5, 0),
+            Position = UDim2.new(0, ARROW_CLOSED_X, 0.5, ARROW_Y),
             BackgroundColor3 = BG_MAIN,
-            Text = "<",
+            Text = "fn",
             TextColor3 = ACCENT,
             Font = Enum.Font.GothamBold,
-            TextSize = 16,
+            TextSize = 14,
             AutoButtonColor = false,
             ZIndex = 6
         }, Dock)
@@ -2288,15 +4050,20 @@ function Library:CreateWindow(config)
 
         local function SetOpen(open)
             panelOpen = open
-            Arrow.Text = open and ">" or "<"
+            SwitchLeftDock(termEntry, open)
+            Arrow.Text = open and ">" or "fn"
             Tween(Panel, slideInfo, { Position = UDim2.new(0, open and OPEN_X or CLOSED_X, 0, PAD) })
-            Tween(Arrow, slideInfo, { Position = UDim2.new(0, open and ARROW_OPEN_X or ARROW_CLOSED_X, 0.5, 0) })
+            Tween(Arrow, slideInfo, { Position = UDim2.new(0, open and ARROW_OPEN_X or ARROW_CLOSED_X, 0.5, ARROW_Y) })
             if open then RunCheck() end
         end
 
         Arrow.MouseButton1Click:Connect(function()
             SetOpen(not panelOpen)
         end)
+
+        termEntry.Close  = function() if panelOpen then SetOpen(false) end end
+        termEntry.Handle = function(v) Arrow.Visible = v end
+        table.insert(leftDocks, termEntry)
 
         local function Sync()
             local sz, pos = MainFrame.Size, MainFrame.Position
@@ -2340,20 +4107,54 @@ function Library:CreateWindow(config)
         end))
     end
 
-    local function Cleanup()
+    -- Full teardown. Idempotent: calling it again is a no-op.
+    -- keepGui = true leaves the ScreenGui alive ONLY so the shatter fragments can finish
+    -- animating; every real UI element is already destroyed at that point.
+    local function Cleanup(keepGui)
         if destroyed then return end
         destroyed = true
         usedSlots[slot] = nil
+        Themes.roots[ScreenGui] = nil
+
         local ci = table.find(cmdWindows, cmdEntry)
         if ci then table.remove(cmdWindows, ci) end
-        for _, conn in ipairs(connections) do
-            pcall(function() conn:Disconnect() end)
-        end
-        table.clear(connections)
+        local wi = Window and table.find(allWindows, Window)
+        if wi then table.remove(allWindows, wi) end
+
+        if not keepGui then CancelTweensIn(ScreenGui) end
+        winJan:Cleanup()      -- connections, timers, spawned threads, restored properties, language/shader hooks
+
         if activeConfirmGui and activeConfirmGui.Parent then
-            activeConfirmGui:Destroy()
+            pcall(function() activeConfirmGui:Destroy() end)
         end
         activeConfirmGui = nil
+
+        if keepGui then
+            for _, child in ipairs(ScreenGui:GetChildren()) do
+                if child.Name ~= "CyberVibe_Shatter" then pcall(function() child:Destroy() end) end
+            end
+        else
+            pcall(function() ScreenGui:Destroy() end)
+        end
+
+        -- release references: every public method becomes a harmless no-op
+        if Window then
+            local function Noop() end
+            local function Release(tbl)
+                for k, v in pairs(tbl) do
+                    if type(v) == "function" then tbl[k] = Noop end
+                end
+            end
+            if type(Window.Secondary) == "table" then Release(Window.Secondary) end
+            Release(Window)
+            for _, field in ipairs({ "Pages", "TabButtons", "Flags" }) do
+                if type(Window[field]) == "table" then table.clear(Window[field]) end
+            end
+            Window.Secondary = nil
+            Window.Destroyed = true
+        end
+
+        if #allWindows == 0 then GlobalTeardown() end
     end
 
     ScreenGui.AncestryChanged:Connect(function(_, parent)
@@ -2429,9 +4230,9 @@ function Library:CreateWindow(config)
         local NoBtn = New("TextButton", {
             Size = UDim2.new(0, 120, 0, 34),
             Position = UDim2.new(0.5, 5, 1, -50),
-            BackgroundColor3 = Color3.fromRGB(50, 53, 65),
+            BackgroundColor3 = BG_OFF,
             Text = L("confirm_no"),
-            TextColor3 = Color3.fromRGB(200, 200, 200),
+            TextColor3 = TEXT_SUB,
             Font = Enum.Font.GothamBold,
             TextSize = 13,
             ZIndex = 102
@@ -2446,31 +4247,18 @@ function Library:CreateWindow(config)
         NoBtn.MouseButton1Click:Connect(CleanupConfirm)
 
         YesBtn.MouseButton1Click:Connect(function()
-            Tween(ConfirmFrame, TweenInfo.new(0.2), {
-                Size = UDim2.new(0, 0, 0, 0),
-                Position = UDim2.new(0.5, 0, 0.5, 0),
-                BackgroundTransparency = 1
-            })
-            task.wait(0.2)
             CleanupConfirm()
-
-            if MainFrame and MainFrame.Parent and MainFrame.Visible then
-                Tween(MainFrame, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.In), {
-                    Size = UDim2.new(0, 0, 0, 0),
-                    Position = CenterOf(menuPos),
-                    BackgroundTransparency = 1
-                })
-                task.wait(0.3)
-            end
-            if ScreenGui and ScreenGui.Parent then ScreenGui:Destroy() end
+            WindowDestroy()
         end)
     end)
 
     ParentGui(ScreenGui)
+    Themes.roots[ScreenGui] = true
     task.wait(0.1)
     OpenMenu()
 
-    local Window = { Pages = {}, TabButtons = {}, Flags = {} }
+    Window = { Pages = {}, TabButtons = {}, Flags = {}, Destroyed = false }
+    table.insert(allWindows, Window)
 
     local function HasFileSystem()
         return type(writefile) == "function" and type(readfile) == "function"
@@ -2483,9 +4271,76 @@ function Library:CreateWindow(config)
 
     function Window:Notify(cfg) return Library:Notify(cfg) end
 
-    function Window:Destroy()
-        if ScreenGui and ScreenGui.Parent then ScreenGui:Destroy() end
+    -- Window:Destroy([{ Instant = true }])
+    -- Real cleanup always runs first and synchronously; the shatter animation is built from a
+    -- snapshot and plays on its own fragments, so it can never delay or block the cleanup.
+    function Window:Destroy(opts)
+        if destroyed then return end
+        opts = type(opts) == "table" and opts or {}
+        local playing = false
+        if not opts.Instant then
+            local ok, total = pcall(function()
+                local targets = {}
+                if MainFrame.Visible then table.insert(targets, MainFrame) end
+                if MobileToggle.Visible then table.insert(targets, MobileToggle) end
+                if #targets == 0 then return nil end
+                CancelTweensIn(ScreenGui)
+                return PlayShatter(ScreenGui, targets)
+            end)
+            if ok and total then
+                playing = true
+                Debris:AddItem(ScreenGui, total + 0.6)    -- engine-side failsafe: the shell always disappears
+            end
+        end
+        Cleanup(playing)
     end
+    WindowDestroy = function(opts) Window:Destroy(opts) end
+
+    function Window:Track(item) return winJan:Add(item) end
+    function Window:Connect(signal, fn) return winJan:Connect(signal, fn) end
+    function Window:Delay(seconds, fn, ...) return winJan:Delay(seconds, fn, ...) end
+    function Window:Spawn(fn, ...) return winJan:Spawn(fn, ...) end
+    function Window:OnDestroy(fn)
+        if type(fn) == "function" then winJan:Add(fn) end
+    end
+
+    -- Window:SetProperty(inst, prop, value): change a property of any game object and have it
+    -- restored automatically (once, to its original value) when this window is destroyed.
+    local guardedProps = {}
+    function Window:SetProperty(inst, prop, value)
+        local byInst = guardedProps[inst]
+        if not byInst then
+            byInst = {}
+            guardedProps[inst] = byInst
+        end
+        if not byInst[prop] then
+            byInst[prop] = true
+            winJan:Add(function() Guard.Restore(inst, prop) end)
+        end
+        return Guard.Write(inst, prop, value)
+    end
+    function Window:RestoreProperty(inst, prop)
+        return Guard.Restore(inst, prop)
+    end
+
+    function Window:SetTheme(name) return ApplyTheme(name) end
+    function Window:GetTheme() return Library:GetTheme() end
+
+    -- Secondary UI (right-hand panel with independent child tabs)
+    local Secondary = CreateSecondaryUI({
+        New = New, Corner = Corner, Stroke = Stroke, Tween = Tween, SafeCall = SafeCall,
+        Attach = AttachMarquee, Pal = Pal, L = L, OnLang = OnLang,
+        Gui = ScreenGui, MainFrame = MainFrame, Width = FULL_W, Height = FULL_H,
+        BorderTargets = borderTargets,
+        Register = function(key, obj)
+            Window.Flags[key] = obj
+            return obj
+        end,
+        Unregister = function(key) Window.Flags[key] = nil end,
+    })
+    Window.Secondary = Secondary
+    function Window:GetSecondary() return Secondary end
+    function Window:CreateSecondaryTab(name) return Secondary:CreateTab(name) end
 
     function Window:Show() OpenMenu() end
 
@@ -2547,7 +4402,7 @@ function Library:CreateWindow(config)
             BackgroundTransparency = 1,
             Visible = false,
             ScrollBarThickness = 3,
-            ScrollBarImageColor3 = Color3.fromRGB(80, 85, 100),
+            ScrollBarImageColor3 = SCROLL_COL,
             CanvasSize = UDim2.new(0, 0, 0, 0),
             AutomaticCanvasSize = Enum.AutomaticSize.Y,
             ScrollingDirection = Enum.ScrollingDirection.Y,
@@ -2570,7 +4425,8 @@ function Library:CreateWindow(config)
             ZIndex = 4
         }, TabContainer)
         Corner(TabBtn, UDim.new(0, 6))
-        Stroke(TabBtn, Color3.fromRGB(40, 44, 54), 1)
+        Stroke(TabBtn, STROKE_SOFT, 1)
+        AttachMarquee(TabBtn, { PadRight = 4 })
 
         TabBtn.MouseButton1Click:Connect(function()
             CloseOpenDropdown()
@@ -2604,7 +4460,7 @@ function Library:CreateWindow(config)
             end
 
             local function MakeLabel(parent, text, widthScale, zindex)
-                return New("TextLabel", {
+                local lbl = New("TextLabel", {
                     Size = UDim2.new(widthScale, 0, 1, 0),
                     Text = text,
                     TextColor3 = TEXT_MAIN,
@@ -2615,6 +4471,8 @@ function Library:CreateWindow(config)
                     TextTruncate = Enum.TextTruncate.AtEnd,
                     ZIndex = zindex or 4
                 }, parent)
+                AttachMarquee(lbl)
+                return lbl
             end
 
             local function Register(flag, obj)
@@ -2687,7 +4545,7 @@ function Library:CreateWindow(config)
                     BackgroundColor3 = BG_CONTROL,
                     TextColor3 = ACCENT,
                     PlaceholderText = placeholder or "...",
-                    PlaceholderColor3 = Color3.fromRGB(100, 105, 115),
+                    PlaceholderColor3 = PLACEHOLDER_COL,
                     Text = lastValue,
                     TextSize = 12,
                     Font = Enum.Font.GothamBold,
@@ -2734,10 +4592,11 @@ function Library:CreateWindow(config)
                 }, Row)
                 Corner(ActionBtn, UDim.new(0, 6))
                 Stroke(ActionBtn, STROKE_COL, 1)
+                AttachMarquee(ActionBtn, { PadLeft = 6, PadRight = 6 })
 
                 ActionBtn.MouseButton1Click:Connect(function()
                     Tween(ActionBtn, TweenInfo.new(0.08), { BackgroundColor3 = ACCENT_DARK, TextColor3 = WHITE })
-                    task.delay(0.08, function()
+                    Delay(0.08, function()
                         if ActionBtn and ActionBtn.Parent then
                             Tween(ActionBtn, TweenInfo.new(0.1), { BackgroundColor3 = BG_CONTROL, TextColor3 = ACCENT })
                         end
@@ -2772,6 +4631,7 @@ function Library:CreateWindow(config)
                 }, Row)
                 Corner(MainBtn, UDim.new(0, 6))
                 Stroke(MainBtn, STROKE_COL, 1)
+                AttachMarquee(MainBtn, { PadLeft = 8, PadRight = 8 })
 
                 local ListFrame = New("ScrollingFrame", {
                     Visible = false,
@@ -2799,7 +4659,7 @@ function Library:CreateWindow(config)
                 local function RefreshColors()
                     for _, entry in ipairs(optionButtons) do
                         local selected = tostring(entry.value) == tostring(current)
-                        entry.btn.TextColor3 = selected and ACCENT or Color3.fromRGB(200, 200, 200)
+                        entry.btn.TextColor3 = selected and ACCENT or TEXT_SUB
                         entry.btn.BackgroundTransparency = selected and 0.85 or 1
                     end
                 end
@@ -2831,7 +4691,7 @@ function Library:CreateWindow(config)
                             BackgroundColor3 = ACCENT,
                             BackgroundTransparency = 1,
                             Text = tostring(opt),
-                            TextColor3 = Color3.fromRGB(200, 200, 200),
+                            TextColor3 = TEXT_SUB,
                             Font = Enum.Font.GothamMedium,
                             TextSize = 11,
                             TextTruncate = Enum.TextTruncate.AtEnd,
@@ -2840,6 +4700,7 @@ function Library:CreateWindow(config)
                             ZIndex = 52
                         }, ListFrame)
                         Corner(OptBtn, UDim.new(0, 4))
+                        AttachMarquee(OptBtn, { PadLeft = 4, PadRight = 4 })
                         OptBtn.MouseButton1Click:Connect(function() Select(opt) end)
                         table.insert(optionButtons, { btn = OptBtn, value = opt })
                     end
@@ -2941,6 +4802,7 @@ function Library:CreateWindow(config)
                 }, Row)
                 Corner(MainBtn, UDim.new(0, 6))
                 Stroke(MainBtn, STROKE_COL, 1)
+                AttachMarquee(MainBtn, { PadLeft = 8, PadRight = 8 })
 
                 local ListFrame = New("ScrollingFrame", {
                     Visible = false,
@@ -2979,7 +4841,7 @@ function Library:CreateWindow(config)
                 local function RefreshVisuals()
                     for _, entry in ipairs(optionButtons) do
                         local on = selected[Key(entry.value)] == true
-                        entry.label.TextColor3 = on and ACCENT or Color3.fromRGB(200, 200, 200)
+                        entry.label.TextColor3 = on and ACCENT or TEXT_SUB
                         entry.btn.BackgroundTransparency = on and 0.85 or 1
                         entry.box.BackgroundColor3 = on and ACCENT or BG_CONTROL
                         entry.tick.Visible = on
@@ -3042,7 +4904,7 @@ function Library:CreateWindow(config)
                             Size = UDim2.new(1, -32, 1, 0),
                             BackgroundTransparency = 1,
                             Text = tostring(opt),
-                            TextColor3 = Color3.fromRGB(200, 200, 200),
+                            TextColor3 = TEXT_SUB,
                             Font = Enum.Font.GothamMedium,
                             TextSize = 11,
                             TextXAlignment = Enum.TextXAlignment.Left,
@@ -3050,6 +4912,7 @@ function Library:CreateWindow(config)
                             ZIndex = 53
                         }, OptBtn)
 
+                        AttachMarquee(Lbl, { PadLeft = 0, PadRight = 4 })
                         OptBtn.MouseButton1Click:Connect(function() Apply(opt) end)
                         table.insert(optionButtons, { btn = OptBtn, label = Lbl, box = Box, tick = Tick, value = opt })
                     end
@@ -3191,7 +5054,7 @@ function Library:CreateWindow(config)
 
                 local Row = MakeRow(50)
 
-                New("TextLabel", {
+                AttachMarquee(New("TextLabel", {
                     Size = UDim2.new(1, -70, 0, 20),
                     BackgroundTransparency = 1,
                     Text = labelText,
@@ -3201,7 +5064,7 @@ function Library:CreateWindow(config)
                     TextXAlignment = Enum.TextXAlignment.Left,
                     TextTruncate = Enum.TextTruncate.AtEnd,
                     ZIndex = 4
-                }, Row)
+                }, Row))
 
                 local ValuePill = New("Frame", {
                     AnchorPoint = Vector2.new(1, 0),
@@ -3348,8 +5211,6 @@ function Library:CreateWindow(config)
                 local visToken    = 0
                 local hovering    = false
 
-                local COL_HOVER = Color3.fromRGB(42, 48, 61)
-                local COL_PRESS = Color3.fromRGB(24, 27, 34)
 
                 local Holder = MakeRow(0)
                 Holder.Name = "Section"
@@ -3397,6 +5258,7 @@ function Library:CreateWindow(config)
                     TextTruncate = Enum.TextTruncate.AtEnd,
                     ZIndex = 5
                 }, Header)
+                AttachMarquee(TitleLbl)
 
                 local Line = New("Frame", {
                     AnchorPoint = Vector2.new(0, 0.5),
@@ -3450,7 +5312,7 @@ function Library:CreateWindow(config)
 
                 local function LayoutHeader()
                     local ok, b = pcall(function()
-                        return TextService:GetTextSize(title, 13, Enum.Font.GothamBold, Vector2.new(1000, 40))
+                        return TextService:GetTextSize(title, 13, Themes.fonts.Bold, Vector2.new(1000, 40))
                     end)
                     local w = math.min((ok and b and b.X) or 80, 150)
                     TitleLbl.Text = title
@@ -3544,7 +5406,7 @@ function Library:CreateWindow(config)
                     else
                         if animate then
                             heightTween = Tween(Wrap, animInfo, { Size = UDim2.new(1, 0, 0, 0) })
-                            task.delay(0.27, function()
+                            Delay(0.27, function()
                                 if visToken == token and not isOpen and Wrap and Wrap.Parent then
                                     Wrap.Visible = false
                                 end
@@ -3556,7 +5418,7 @@ function Library:CreateWindow(config)
                     end
 
                     local arrowRot = isOpen and 0 or -90
-                    local hdrColor = hovering and COL_HOVER or BaseColor()
+                    local hdrColor = hovering and HOVER_COL or BaseColor()
                     if animate then
                         Tween(Arrow, animInfo, { Rotation = arrowRot, TextColor3 = isOpen and BG_MAIN or ACCENT })
                         Tween(Chip, fastInfo, { BackgroundColor3 = isOpen and ACCENT or BG_CONTROL })
@@ -3597,17 +5459,17 @@ function Library:CreateWindow(config)
 
                 Header.MouseEnter:Connect(function()
                     hovering = true
-                    Tween(Header, TweenInfo.new(0.15), { BackgroundColor3 = COL_HOVER })
+                    Tween(Header, TweenInfo.new(0.15), { BackgroundColor3 = HOVER_COL })
                 end)
                 Header.MouseLeave:Connect(function()
                     hovering = false
                     Tween(Header, TweenInfo.new(0.15), { BackgroundColor3 = BaseColor() })
                 end)
                 Header.MouseButton1Down:Connect(function()
-                    Tween(Header, TweenInfo.new(0.08), { BackgroundColor3 = COL_PRESS })
+                    Tween(Header, TweenInfo.new(0.08), { BackgroundColor3 = PRESS_COL })
                 end)
                 Header.MouseButton1Up:Connect(function()
-                    Tween(Header, TweenInfo.new(0.12), { BackgroundColor3 = hovering and COL_HOVER or BaseColor() })
+                    Tween(Header, TweenInfo.new(0.12), { BackgroundColor3 = hovering and HOVER_COL or BaseColor() })
                 end)
 
                 Header.MouseButton1Click:Connect(function()
