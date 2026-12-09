@@ -989,368 +989,14 @@ end)())
 
 RegisterTheme((function()
 
-local MONO = Enum.Font.Code
-
-local function Rgb(r, g, b) return Color3.fromRGB(r, g, b) end
-
-local function Hex(c)
-    return string.format("#%02x%02x%02x",
-        math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5))
-end
-
-local function Padding(inst)
-    local pad = inst:FindFirstChildOfClass("UIPadding")
-    if not pad then return 0, 0 end
-    return pad.PaddingLeft.Offset, pad.PaddingRight.Offset
-end
-
-local function Text(ctx, parent, props)
-    local base = {
-        BackgroundTransparency = 1, Font = MONO, TextSize = 12, Text = "", Active = false,
-        TextXAlignment = Enum.TextXAlignment.Left, ZIndex = (parent.ZIndex or 1) + 2,
-    }
-    for k, v in pairs(props) do base[k] = v end
-    return ctx:New("TextLabel", base, parent)
-end
-
-local function Rule(ctx, parent, props)
-    local base = { BorderSizePixel = 0, Active = false, ZIndex = (parent.ZIndex or 1) + 1 }
-    for k, v in pairs(props) do base[k] = v end
-    return ctx:New("Frame", base, parent)
-end
-
-local function Stroke(inst) return inst:FindFirstChildOfClass("UIStroke") end
-
-local function HideStroke(ctx, inst)
-    local s = Stroke(inst)
-    if s then ctx:Set(s, "Transparency", 1) end
-end
-
-local function Brackets(ctx, btn, color)
-    local pl, pr = Padding(btn)
-    local left = Text(ctx, btn, {
-        Text = "[", Size = UDim2.new(0, 8, 1, 0), Position = UDim2.new(0, -pl + 1, 0, 0), TextColor3 = color,
-    })
-    local right = Text(ctx, btn, {
-        Text = "]", Size = UDim2.new(0, 8, 1, 0), AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, pr - 1, 0, 0), TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = color,
-    })
-    return left, right
-end
-
-local function Slug(s)
-    s = string.lower(s):gsub("%s+", "-"):gsub("[^%w%-_]", "")
-    return s ~= "" and s or "user"
-end
-
-local Skin = {}
-
-Skin.Window = function(p, ctx, env)
-    local P = env.Pal
-    local root = p.Root
-    if p.Stroke then ctx:Set(p.Stroke, "Thickness", 1) end
-
-    local raw = p.Title.Text
-    local a, b = string.find(raw, "  |  By: ", 1, true)
-    if a then
-        local hub = string.gsub(string.sub(raw, 1, a - 1), "^%S+%s+", "")
-        local author = string.sub(raw, b + 1)
-        local prompt = string.format("%s@%s:~$ ", Slug(author), Slug(hub))
-        ctx:Set(p.Title, "TextSize", 13)
-        ctx:Set(p.Title, "Text", prompt)
-        local clock, on = 0, true
-        ctx:Connect(env.RunService.Heartbeat, function(dt)
-            clock = clock + dt
-            if clock >= 0.55 then
-                clock = 0
-                on = not on
-                if root.Visible then p.Title.Text = prompt .. (on and "█" or " ") end
-            end
-        end)
-    end
-
-    local function Bracketed(btn, color)
-        ctx:Set(btn, "BackgroundTransparency", 1)
-        ctx:Set(btn, "AutoButtonColor", false)
-        ctx:Set(btn, "TextColor3", color)
-        ctx:Set(btn, "TextSize", 13)
-        local l, r = Brackets(ctx, btn, color)
-        ctx:Connect(btn.MouseEnter, function()
-            btn.TextColor3 = P.TextMain; l.TextColor3 = P.TextMain; r.TextColor3 = P.TextMain
-        end)
-        ctx:Connect(btn.MouseLeave, function()
-            btn.TextColor3 = color; l.TextColor3 = color; r.TextColor3 = color
-        end)
-    end
-    Bracketed(p.Close, Rgb(248, 81, 73))
-    Bracketed(p.Minimize, P.TextDim)
-    Bracketed(p.Destroy, Rgb(210, 153, 34))
-
-    Rule(ctx, root, { Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 0, 40), BackgroundColor3 = P.Stroke })
-    local dividerX = p.Tabs.Position.X.Offset + p.Tabs.Size.X.Offset + 5
-    Rule(ctx, root, {
-        Size = UDim2.new(0, 1, 1, -48), Position = UDim2.new(0, dividerX, 0, 45), BackgroundColor3 = P.StrokeSoft,
-    })
-
-    local tg = Stroke(p.Toggle)
-    if tg then
-        ctx:Set(tg, "Thickness", 1)
-    else
-        ctx:New("UIStroke", { Color = P.Stroke, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, p.Toggle)
-    end
-end
-
-Skin.Tab = function(p, ctx, env)
-    local P = env.Pal
-    local btn = p.Root
-    HideStroke(ctx, btn)
-    if p.secondary then
-        local underline = Rule(ctx, btn, {
-            Size = UDim2.new(1, 0, 0, 2), AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 0, 1, 0),
-            BackgroundColor3 = P.Accent, ZIndex = btn.ZIndex + 2,
-        })
-        local function paint(sel) underline.Visible = sel end
-        paint(p.selected)
-        ctx:Listen(p, paint)
-        return
-    end
-
-    ctx:Set(btn, "Size", UDim2.new(1, -4, 0, 28))
-    local bar = Rule(ctx, btn, { Size = UDim2.new(0, 2, 1, 0), BackgroundColor3 = P.Accent, ZIndex = btn.ZIndex + 2 })
-    local marker = Text(ctx, btn, { Size = UDim2.new(0, 12, 1, 0), Position = UDim2.new(0, 2, 0, 0), TextSize = 11 })
-    local function paint(sel)
-        marker.Text = sel and "▸" or "·"
-        marker.TextColor3 = sel and P.Accent or P.TextDim
-        bar.Visible = sel
-    end
-    paint(p.selected)
-    ctx:Listen(p, paint)
-end
-
-Skin.Switch = function(p, ctx, env)
-    local P = env.Pal
-    ctx:Set(p.Track, "Visible", false)
-    if not p.secondary then ctx:Set(p.Root, "Size", UDim2.new(1, 0, 0, 30)) end
-
-    local right = p.Track.Position.X.Offset + p.Track.Size.X.Offset
-    local txt = Text(ctx, p.Track.Parent, {
-        AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, right, 0.5, 0),
-        Size = UDim2.new(0, 46, 0, 18), TextXAlignment = Enum.TextXAlignment.Right,
-        ZIndex = p.Track.ZIndex + 2,
-    })
-    local hover = false
-    local function paint(on)
-        txt.Text = on and "[ON ]" or "[OFF]"
-        txt.TextColor3 = on and P.Accent or P.TextDim
-        if hover then txt.TextColor3 = P.TextMain end
-    end
-    paint(p.state)
-    ctx:Listen(p, paint)
-    ctx:Connect(p.Click.MouseEnter, function() hover = true; paint(p.state) end)
-    ctx:Connect(p.Click.MouseLeave, function() hover = false; paint(p.state) end)
-end
-
-Skin.Button = function(p, ctx, env)
-    local P = env.Pal
-    local b = p.Button
-    if not p.secondary then
-        ctx:Set(p.Root, "Size", UDim2.new(1, 0, 0, 30))
-        ctx:Set(b, "Size", UDim2.new(0, b.Size.X.Offset, 0, 24))
-        ctx:Set(b, "Position", UDim2.new(b.Position.X.Scale, b.Position.X.Offset, 0.5, -12))
-    end
-    HideStroke(ctx, b)
-    local l, r = Brackets(ctx, b, P.TextDim)
-    ctx:Connect(b.MouseEnter, function()
-        b.BackgroundColor3 = P.Hover
-        l.TextColor3 = P.Accent; r.TextColor3 = P.Accent
-    end)
-    ctx:Connect(b.MouseLeave, function()
-        b.BackgroundColor3 = P.BgControl
-        l.TextColor3 = P.TextDim; r.TextColor3 = P.TextDim
-    end)
-end
-
-Skin.TextBox = function(p, ctx, env)
-    local P = env.Pal
-    local input = p.Input
-    if not p.secondary then
-        ctx:Set(p.Root, "Size", UDim2.new(1, 0, 0, 30))
-        ctx:Set(input, "Size", UDim2.new(0, input.Size.X.Offset, 0, 24))
-        ctx:Set(input, "Position", UDim2.new(input.Position.X.Scale, input.Position.X.Offset, 0.5, -12))
-    end
-    ctx:Set(input, "TextXAlignment", Enum.TextXAlignment.Left)
-    local pad = input:FindFirstChildOfClass("UIPadding")
-    if pad then
-        ctx:Set(pad, "PaddingLeft", UDim.new(0, 16))
-    else
-        ctx:New("UIPadding", { PaddingLeft = UDim.new(0, 16) }, input)
-    end
-    Text(ctx, input, { Text = ">", Size = UDim2.new(0, 10, 1, 0), Position = UDim2.new(0, -13, 0, 0), TextColor3 = P.Accent })
-
-    local stroke = Stroke(input)
-    if stroke then
-        ctx:Connect(input.Focused, function() stroke.Color = P.Accent end)
-        ctx:Connect(input.FocusLost, function() stroke.Color = P.Stroke end)
-    end
-end
-
-Skin.Dropdown = function(p, ctx, env)
-    local P = env.Pal
-    local b = p.Button
-    if not p.secondary then
-        ctx:Set(p.Root, "Size", UDim2.new(1, 0, 0, 30))
-        ctx:Set(b, "Size", UDim2.new(0, b.Size.X.Offset, 0, 24))
-        ctx:Set(b, "Position", UDim2.new(b.Position.X.Scale, b.Position.X.Offset, 0.5, -12))
-        local _, pr = Padding(b)
-        Text(ctx, b, {
-            Text = "▾", Size = UDim2.new(0, 8, 1, 0), AnchorPoint = Vector2.new(1, 0),
-            Position = UDim2.new(1, pr, 0, 0), TextColor3 = P.TextDim, TextXAlignment = Enum.TextXAlignment.Center,
-        })
-    end
-    local ls = Stroke(p.List)
-    if ls then ctx:Set(ls, "Thickness", 1) end
-end
-
-Skin.Option = function(p, ctx, env)
-    local P = env.Pal
-    local btn = p.Root
-    if p.multi then
-        ctx:Set(p.Box, "BackgroundTransparency", 1)
-        HideStroke(ctx, p.Box)
-        ctx:Set(p.Tick, "Visible", false)
-        local mark = Text(ctx, p.Box, {
-            Size = UDim2.new(0, 28, 0, 14), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0),
-            TextXAlignment = Enum.TextXAlignment.Center, ZIndex = p.Box.ZIndex + 2,
-        })
-        local function paint(sel)
-            mark.Text = sel and "[x]" or "[ ]"
-            mark.TextColor3 = sel and P.Accent or P.TextDim
-        end
-        paint(p.selected)
-        ctx:Listen(p, paint)
-    else
-        local pl = Padding(btn)
-        local num = Text(ctx, btn, {
-            Size = UDim2.new(0, 16, 1, 0), Position = UDim2.new(0, -pl + 3, 0, 0), TextSize = 11,
-        })
-        local function paint(sel)
-            num.Text = sel and ">" or tostring(p.index)
-            num.TextColor3 = sel and P.Accent or P.TextDim
-        end
-        paint(p.selected)
-        ctx:Listen(p, paint)
-    end
-end
-
-Skin.Slider = function(p, ctx, env)
-    local P = env.Pal
-    ctx:Set(p.Bar, "BackgroundTransparency", 1)
-    ctx:Set(p.Fill, "Visible", false)
-    ctx:Set(p.Knob, "Visible", false)
-    ctx:Set(p.Pill, "BackgroundTransparency", 1)
-    HideStroke(ctx, p.Pill)
-    ctx:Set(p.Value, "TextSize", 12)
-
-    local gauge = Text(ctx, p.Bar, {
-        Size = UDim2.new(1, 0, 0, 16), Position = UDim2.new(0, 0, 0.5, -8), RichText = true,
-        ZIndex = p.Bar.ZIndex + 2,
-    })
-    local function paint()
-        local width = p.Bar.AbsoluteSize.X
-        local cells = math.clamp(math.floor(width / 7.2) - 2, 8, 80)
-        local span = p.max - p.min
-        local pct = span > 0 and math.clamp((p.value - p.min) / span, 0, 1) or 0
-        local filled = math.floor(cells * pct + 0.5)
-        gauge.Text = string.format(
-            '[<font color="%s">%s</font><font color="%s">%s</font>]',
-            Hex(P.Accent), string.rep("#", filled), Hex(P.TextDim), string.rep("-", cells - filled)
-        )
-    end
-    paint()
-    ctx:Listen(p, paint)
-    ctx:Connect(p.Bar:GetPropertyChangedSignal("AbsoluteSize"), paint)
-end
-
-Skin.Section = function(p, ctx, env)
-    local P = env.Pal
-    ctx:Set(p.Header, "BackgroundTransparency", 1)
-    HideStroke(ctx, p.Header)
-    ctx:Set(p.Bar, "Visible", false)
-    ctx:Set(p.Chip, "BackgroundTransparency", 1)
-    ctx:Set(p.Arrow, "Visible", false)
-    ctx:Set(p.Wrap, "BackgroundTransparency", 1)
-
-    local glyph = Text(ctx, p.Header, {
-        Size = UDim2.new(0, 28, 1, 0), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -6, 0, 0),
-        TextXAlignment = Enum.TextXAlignment.Right, ZIndex = p.Header.ZIndex + 3,
-    })
-    local function paint(open)
-        glyph.Text = open and "[-]" or "[+]"
-        glyph.TextColor3 = open and P.Accent or P.TextDim
-    end
-    paint(p.open)
-    ctx:Listen(p, paint)
-end
-
-Skin.Panel = function(p, ctx, env)
-    local ps = Stroke(p.Root)
-    if ps then ctx:Set(ps, "Thickness", 1) end
-    local hs = Stroke(p.Handle)
-    if hs then ctx:Set(hs, "Thickness", 1) end
-end
-
-Skin.Notify = function(p, ctx, env)
-    if p.Stroke then ctx:Set(p.Stroke, "Thickness", 1) end
-    ctx:Set(p.Title, "Text", "> " .. p.Title.Text)
-end
-
-return {
-    Name = "Terminal",
-    Description = "Advanced developer terminal: monospace, flat panels, prompt, [ON]/[OFF] and ASCII gauges.",
-
-    Colors = {
-        Accent      = Rgb(63, 185, 80),
-        AccentDark  = Rgb(35, 134, 54),
-        BgMain      = Rgb(13, 17, 23),
-        BgPanel     = Rgb(16, 21, 29),
-        BgControl   = Rgb(22, 27, 34),
-        BgTab       = Rgb(14, 18, 25),
-        BgTabOn     = Rgb(24, 38, 33),
-        BgOff       = Rgb(48, 54, 61),
-        Stroke      = Rgb(56, 63, 72),
-        TextMain    = Rgb(201, 209, 217),
-        TextDim     = Rgb(110, 118, 129),
-        TextSub     = Rgb(139, 148, 158),
-        StrokeSoft  = Rgb(33, 38, 45),
-        Hover       = Rgb(28, 35, 44),
-        Press       = Rgb(9, 12, 17),
-        Scroll      = Rgb(72, 79, 88),
-        Placeholder = Rgb(84, 92, 102),
-        NotifText   = Rgb(150, 158, 168),
-    },
-
-    Fonts = { Regular = MONO, Medium = MONO, Bold = MONO },
-    CornerScale = 0,
-
-    Skin = Skin,
-}
-
-end)())
-
-RegisterTheme((function()
-
 local PIXEL = Enum.Font.Arcade
 
 local function Rgb(r, g, b) return Color3.fromRGB(r, g, b) end
 
 local BLACK  = Color3.new(0, 0, 0)
+local WHITE  = Color3.new(1, 1, 1)
 local SHADOW = Rgb(28, 28, 28)
-
-local function Padding(inst)
-    local pad = inst:FindFirstChildOfClass("UIPadding")
-    if not pad then return 0, 0, 0, 0 end
-    return pad.PaddingLeft.Offset, pad.PaddingRight.Offset, pad.PaddingTop.Offset, pad.PaddingBottom.Offset
-end
+local EDGE   = Rgb(70, 70, 70)
 
 local function Stroke(inst) return inst:FindFirstChildOfClass("UIStroke") end
 
@@ -1367,31 +1013,49 @@ local function Outline(ctx, inst, color, thickness)
     end
 end
 
-local function Bevel(ctx, frame, hi, lo, t, inset, hiAlpha, loAlpha)
-    t = t or 2
-    local pl, pr, pt, pb = Padding(frame)
-    local z = frame.ZIndex + 1
-    local function edge(size, pos, color, alpha)
-        return ctx:New("Frame", {
-            Size = size, Position = pos, BackgroundColor3 = color, BackgroundTransparency = alpha or 0,
-            BorderSizePixel = 0, Active = false, ZIndex = z,
-        }, frame)
-    end
-    if inset then
-        hi, lo = lo, hi
-        hiAlpha, loAlpha = loAlpha, hiAlpha
-    end
-    edge(UDim2.new(1, pl + pr, 0, t), UDim2.new(0, -pl, 0, -pt), hi, hiAlpha)
-    edge(UDim2.new(0, t, 1, pt + pb), UDim2.new(0, -pl, 0, -pt), hi, hiAlpha)
-    edge(UDim2.new(1, pl + pr, 0, t), UDim2.new(0, -pl, 1, pb - t), lo, loAlpha)
-    edge(UDim2.new(0, t, 1, pt + pb), UDim2.new(1, pr - t, 0, -pt), lo, loAlpha)
+local function Lit(c, amount) return c:Lerp(WHITE, amount) end
+
+-- Native bevel: no extra frames. A hard-stop vertical UIGradient on the control itself
+-- gives a light top edge and a dark bottom edge (swapped when `inset` is true).
+local HI, MID, LO = 1, 0.9, 0.5
+local function BevelSeq(t, inset)
+    local top, bot = HI, LO
+    if inset then top, bot = LO, HI end
+    local g = function(v) return Color3.new(v, v, v) end
+    return ColorSequence.new({
+        ColorSequenceKeypoint.new(0, g(top)),
+        ColorSequenceKeypoint.new(t, g(top)),
+        ColorSequenceKeypoint.new(math.min(t + 0.001, 0.998), g(MID)),
+        ColorSequenceKeypoint.new(math.max(1 - t - 0.001, 0.002), g(MID)),
+        ColorSequenceKeypoint.new(1 - t, g(bot)),
+        ColorSequenceKeypoint.new(1, g(bot)),
+    })
 end
 
-local function BevelFor(ctx, frame, _, t, inset)
-    Bevel(ctx, frame, Color3.new(1, 1, 1), Color3.new(0, 0, 0), t, inset, 0.62, 0.45)
+local function Shade(ctx, inst, inset, px)
+    px = px or 2
+    local grad = inst:FindFirstChildOfClass("UIGradient")
+    local function paint()
+        local h = inst.AbsoluteSize.Y
+        if h <= 0 then
+            h = inst.Size.Y.Scale == 0 and inst.Size.Y.Offset or 0
+            if h <= 0 then h = 28 end
+        end
+        local t = math.clamp(px / h, 0.004, 0.2)
+        local seq = BevelSeq(t, inset)
+        if grad then
+            grad.Color = seq
+        end
+        return seq
+    end
+    if grad then
+        ctx:Set(grad, "Rotation", 90)
+        ctx:Set(grad, "Color", paint())
+    else
+        grad = ctx:New("UIGradient", { Rotation = 90, Color = paint() }, inst)
+    end
+    ctx:Connect(inst:GetPropertyChangedSignal("AbsoluteSize"), paint)
 end
-
-local function Lit(c, amount) return c:Lerp(Color3.new(1, 1, 1), amount) end
 
 local function Shadowed(ctx, label)
     ctx:Set(label, "TextStrokeColor3", SHADOW)
@@ -1401,7 +1065,7 @@ end
 local function Label(ctx, parent, props)
     local base = {
         BackgroundTransparency = 1, Font = PIXEL, TextSize = 12, Text = "", Active = false,
-        TextColor3 = Color3.new(1, 1, 1), TextStrokeColor3 = SHADOW, TextStrokeTransparency = 0.35,
+        TextColor3 = WHITE, TextStrokeColor3 = SHADOW, TextStrokeTransparency = 0.35,
         ZIndex = (parent.ZIndex or 1) + 2,
     }
     for k, v in pairs(props) do base[k] = v end
@@ -1412,7 +1076,7 @@ local function StoneButton(ctx, btn, base)
     if base then ctx:Set(btn, "BackgroundColor3", base) end
     ctx:Set(btn, "AutoButtonColor", false)
     Outline(ctx, btn, BLACK, 1)
-    BevelFor(ctx, btn, base or btn.BackgroundColor3, 2)
+    Shade(ctx, btn, false, 2)
     Shadowed(ctx, btn)
 end
 
@@ -1421,8 +1085,9 @@ local Skin = {}
 Skin.Window = function(p, ctx, env)
     local P = env.Pal
     local root = p.Root
-    if p.Stroke then ctx:Set(p.Stroke, "Thickness", 1) end
-    Bevel(ctx, root, Rgb(150, 150, 150), Rgb(16, 16, 16), 3)
+
+    if p.Stroke then ctx:Set(p.Stroke, "Thickness", 2) end
+    Shade(ctx, root, false, 3)
 
     ctx:Set(p.Title, "TextSize", 14)
     Shadowed(ctx, p.Title)
@@ -1431,68 +1096,73 @@ Skin.Window = function(p, ctx, env)
     StoneButton(ctx, p.Minimize, P.BgControl)
     StoneButton(ctx, p.Destroy, Rgb(120, 32, 28))
     for _, b in ipairs({ p.Close, p.Minimize, p.Destroy }) do
-        ctx:Set(b, "TextColor3", Color3.new(1, 1, 1))
+        ctx:Set(b, "TextColor3", WHITE)
         ctx:Set(b, "TextSize", 13)
     end
 
-    local function Slot(guiObject, grow)
-        local pos, size = guiObject.Position, guiObject.Size
-        local slot = ctx:New("Frame", {
-            Position = UDim2.new(pos.X.Scale, pos.X.Offset - grow, pos.Y.Scale, pos.Y.Offset - grow),
-            Size = UDim2.new(size.X.Scale, size.X.Offset + grow * 2, size.Y.Scale, size.Y.Offset + grow * 2),
-            BackgroundColor3 = P.BgPanel, BorderSizePixel = 0, Active = false, ZIndex = 2,
-        }, root)
-        Bevel(ctx, slot, Rgb(110, 110, 110), Rgb(14, 14, 14), 2, true)
+    -- The tab list and the content area ARE the panels: they get a dark sunken
+    -- background directly instead of extra frames laid underneath them.
+    for _, box in ipairs({ p.Tabs, p.Content }) do
+        ctx:Set(box, "BackgroundColor3", P.BgPanel)
+        ctx:Set(box, "BackgroundTransparency", 0)
+        Outline(ctx, box, BLACK, 1)
+        Shade(ctx, box, true, 2)
+        ctx:New("UIPadding", {
+            PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 4),
+            PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4),
+        }, box)
     end
-    Slot(p.Tabs, 4)
-    Slot(p.Content, 4)
 
-    Outline(ctx, p.Toggle, BLACK, 2)
-    Bevel(ctx, p.Toggle, Rgb(160, 160, 160), Rgb(30, 30, 30), 3)
+    -- Mini menu button: the whole thing stays a circle (frame + image) so it matches the round icon.
+    local toggle, icon = p.Toggle, p.ToggleIcon
+    ctx:Set(toggle, "BackgroundColor3", Rgb(150, 150, 150))
+    local tc = toggle:FindFirstChildOfClass("UICorner")
+    if tc then ctx:Set(tc, "CornerRadius", UDim.new(1, 0)) end
+    Outline(ctx, toggle, BLACK, 2)
+    if icon then
+        ctx:Set(icon, "AnchorPoint", Vector2.new(0.5, 0.5))
+        ctx:Set(icon, "Position", UDim2.new(0.5, 0, 0.5, 0))
+        ctx:Set(icon, "Size", UDim2.new(1, -8, 1, -8))
+        local ic = icon:FindFirstChildOfClass("UICorner")
+        if ic then ctx:Set(ic, "CornerRadius", UDim.new(1, 0)) end
+    end
 end
 
 Skin.Tab = function(p, ctx, env)
-    local P = env.Pal
     local btn = p.Root
     Outline(ctx, btn, BLACK, 1)
-    BevelFor(ctx, btn, nil, 2)
+    Shade(ctx, btn, false, 2)
     Shadowed(ctx, btn)
     if not p.secondary then ctx:Set(btn, "Size", UDim2.new(1, -4, 0, 30)) end
 end
 
+-- The Track itself becomes the ON/OFF block (the library already tints it ON/OFF).
 Skin.Switch = function(p, ctx, env)
     local P = env.Pal
-    ctx:Set(p.Track, "Visible", false)
+    local track = p.Track
+    ctx:Set(p.Ball, "Visible", false)
 
-    local right = p.Track.Position.X.Offset + p.Track.Size.X.Offset
-    local block = ctx:New("TextLabel", {
-        AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, right, 0.5, 0),
-        Size = UDim2.new(0, 54, 0, 24), BorderSizePixel = 0, Active = false,
-        Font = PIXEL, TextSize = 12, Text = "", TextColor3 = Color3.new(1, 1, 1),
-        TextStrokeColor3 = SHADOW, TextStrokeTransparency = 0.35,
-        BackgroundColor3 = P.BgControl, ZIndex = p.Track.ZIndex + 2,
-    }, p.Track.Parent)
-    Outline(ctx, block, BLACK, 1)
+    local pos, size = track.Position, track.Size
+    local right = pos.X.Offset + size.X.Offset
+    ctx:Set(track, "Size", UDim2.new(0, 54, 0, 24))
+    ctx:Set(track, "Position", UDim2.new(pos.X.Scale, right - 54, 0.5, -12))
+    Outline(ctx, track, BLACK, 1)
+    Shade(ctx, track, false, 2)
 
-    local hover = false
-    local function paint(on)
-        local base = on and P.AccentDark or P.BgControl
-        if hover then base = Lit(base, 0.12) end
-        block.BackgroundColor3 = base
-        block.Text = on and "ON" or "OFF"
-    end
-    BevelFor(ctx, block, P.BgControl, 2)
+    local txt = Label(ctx, track, {
+        Size = UDim2.new(1, 0, 1, 0), TextXAlignment = Enum.TextXAlignment.Center,
+        ZIndex = track.ZIndex + 2,
+    })
+    local function paint(on) txt.Text = on and "ON" or "OFF" end
     paint(p.state)
     ctx:Listen(p, paint)
-    ctx:Connect(p.Click.MouseEnter, function() hover = true; paint(p.state) end)
-    ctx:Connect(p.Click.MouseLeave, function() hover = false; paint(p.state) end)
 end
 
 Skin.Button = function(p, ctx, env)
     local P = env.Pal
     local b = p.Button
     Outline(ctx, b, BLACK, 1)
-    BevelFor(ctx, b, P.BgControl, 2)
+    Shade(ctx, b, false, 2)
     Shadowed(ctx, b)
     ctx:Connect(b.MouseEnter, function() b.BackgroundColor3 = P.Hover end)
     ctx:Connect(b.MouseLeave, function() b.BackgroundColor3 = P.BgControl end)
@@ -1509,7 +1179,7 @@ Skin.TextBox = function(p, ctx, env)
     if not pad then ctx:New("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 4) }, input) end
     local stroke = Stroke(input)
     if stroke then
-        ctx:Connect(input.Focused, function() stroke.Color = Color3.new(1, 1, 1) end)
+        ctx:Connect(input.Focused, function() stroke.Color = WHITE end)
         ctx:Connect(input.FocusLost, function() stroke.Color = Rgb(160, 160, 160) end)
     end
 end
@@ -1518,13 +1188,14 @@ Skin.Dropdown = function(p, ctx, env)
     local P = env.Pal
     local b = p.Button
     Outline(ctx, b, BLACK, 1)
-    BevelFor(ctx, b, P.BgControl, 2)
+    Shade(ctx, b, false, 2)
     Shadowed(ctx, b)
     ctx:Connect(b.MouseEnter, function() b.BackgroundColor3 = P.Hover end)
     ctx:Connect(b.MouseLeave, function() b.BackgroundColor3 = P.BgControl end)
 
     if not p.secondary then
-        local _, pr = Padding(b)
+        local pad = b:FindFirstChildOfClass("UIPadding")
+        local pr = pad and pad.PaddingRight.Offset or 0
         Label(ctx, b, {
             Text = "v", Size = UDim2.new(0, 8, 1, 0), AnchorPoint = Vector2.new(1, 0),
             Position = UDim2.new(1, pr, 0, 0), TextXAlignment = Enum.TextXAlignment.Center, TextSize = 11,
@@ -1535,7 +1206,6 @@ Skin.Dropdown = function(p, ctx, env)
 end
 
 Skin.Option = function(p, ctx, env)
-    local P = env.Pal
     local btn = p.Root
     Shadowed(ctx, btn)
     if p.multi then
@@ -1546,20 +1216,33 @@ Skin.Option = function(p, ctx, env)
     end
 end
 
+-- Slider: same layout as the default Cyber slider (bar + coloured fill + knob),
+-- just squared off and recoloured. The dragged side now shows the fill colour.
 Skin.Slider = function(p, ctx, env)
     local P = env.Pal
     local bar = p.Bar
     local pos = bar.Position
+
     ctx:Set(bar, "BackgroundColor3", BLACK)
     ctx:Set(bar, "Size", UDim2.new(bar.Size.X.Scale, bar.Size.X.Offset, 0, 12))
     ctx:Set(bar, "Position", UDim2.new(pos.X.Scale, pos.X.Offset, pos.Y.Scale, pos.Y.Offset - 3))
-    Outline(ctx, bar, Rgb(70, 70, 70), 1)
-    ctx:Set(p.Fill, "Visible", false)
+    Outline(ctx, bar, EDGE, 1)
 
-    ctx:Set(p.Knob, "BackgroundColor3", Rgb(168, 168, 168))
+    local fillColor = Lit(P.AccentDark, 0.12)
+    ctx:Set(p.Fill, "Visible", true)
+    ctx:Set(p.Fill, "BackgroundColor3", fillColor)
+    local fg = p.Fill:FindFirstChildOfClass("UIGradient")
+    if fg then
+        ctx:Set(fg, "Rotation", 90)
+        ctx:Set(fg, "Color", BevelSeq(0.18, false))
+    else
+        ctx:New("UIGradient", { Rotation = 90, Color = BevelSeq(0.18, false) }, p.Fill)
+    end
+
+    ctx:Set(p.Knob, "BackgroundColor3", Rgb(176, 176, 176))
     local ks = Stroke(p.Knob)
     if ks then ctx:Set(ks, "Color", BLACK) end
-    BevelFor(ctx, p.Knob, nil, 2)
+    Shade(ctx, p.Knob, false, 2)
 
     ctx:Set(p.Pill, "BackgroundTransparency", 1)
     local ps = Stroke(p.Pill)
@@ -1573,12 +1256,8 @@ Skin.Section = function(p, ctx, env)
     ctx:Set(p.Bar, "Visible", false)
     ctx:Set(p.Chip, "BackgroundTransparency", 1)
     ctx:Set(p.Arrow, "Visible", false)
-    local hs = Stroke(p.Header)
-    if hs then
-        ctx:Set(hs, "Color", BLACK)
-        ctx:Set(hs, "Transparency", 0)
-    end
-    BevelFor(ctx, p.Header, P.BgControl, 2)
+    Outline(ctx, p.Header, BLACK, 1)
+    Shade(ctx, p.Header, false, 2)
     Shadowed(ctx, p.Title)
 
     local glyph = Label(ctx, p.Header, {
@@ -1587,7 +1266,7 @@ Skin.Section = function(p, ctx, env)
     })
     local function paint(open)
         glyph.Text = open and "-" or "+"
-        glyph.TextColor3 = open and P.Accent or Color3.new(1, 1, 1)
+        glyph.TextColor3 = open and P.Accent or WHITE
     end
     paint(p.open)
     ctx:Listen(p, paint)
@@ -1595,14 +1274,14 @@ end
 
 Skin.Panel = function(p, ctx, env)
     local P = env.Pal
-    Bevel(ctx, p.Root, Rgb(150, 150, 150), Rgb(16, 16, 16), 3)
+    Shade(ctx, p.Root, false, 3)
     local ps = Stroke(p.Root)
     if ps then ctx:Set(ps, "Thickness", 1) end
     ctx:Set(p.Handle, "BackgroundColor3", P.BgControl)
-    ctx:Set(p.Handle, "TextColor3", Color3.new(1, 1, 1))
+    ctx:Set(p.Handle, "TextColor3", WHITE)
     local hs = Stroke(p.Handle)
     if hs then ctx:Set(hs, "Thickness", 1) end
-    BevelFor(ctx, p.Handle, nil, 2)
+    Shade(ctx, p.Handle, false, 2)
     Shadowed(ctx, p.Handle)
 end
 
@@ -1618,19 +1297,19 @@ return {
 
     Colors = {
         Accent      = Rgb(255, 255, 85),
-        AccentDark  = Rgb(60, 133, 39),
-        BgMain      = Rgb(49, 49, 49),
-        BgPanel     = Rgb(33, 33, 33),
-        BgControl   = Rgb(111, 111, 111),
-        BgTab       = Rgb(98, 98, 98),
-        BgTabOn     = Rgb(135, 135, 135),
-        BgOff       = Rgb(72, 72, 72),
+        AccentDark  = Rgb(70, 150, 45),
+        BgMain      = Rgb(58, 58, 58),
+        BgPanel     = Rgb(36, 36, 36),
+        BgControl   = Rgb(122, 122, 122),
+        BgTab       = Rgb(108, 108, 108),
+        BgTabOn     = Rgb(148, 148, 148),
+        BgOff       = Rgb(84, 84, 84),
         Stroke      = Rgb(16, 16, 16),
         TextMain    = Rgb(240, 240, 240),
         TextDim     = Rgb(170, 170, 170),
         TextSub     = Rgb(214, 214, 214),
         StrokeSoft  = Rgb(26, 26, 26),
-        Hover       = Rgb(125, 125, 163),
+        Hover       = Rgb(135, 135, 175),
         Press       = Rgb(40, 40, 40),
         Scroll      = Rgb(139, 139, 139),
         Placeholder = Rgb(128, 128, 128),
@@ -2763,6 +2442,15 @@ return function(Env)
             SafeCall(callback, state)
         end)
 
+        if Env.TrackReset then
+            Env.TrackReset(function()
+                if state then
+                    state = false
+                    SafeCall(callback, false)
+                end
+            end)
+        end
+
         local obj = {}
         function obj:Set(v) Apply(v); SafeCall(callback, state) end
         function obj:Get() return state end
@@ -3163,6 +2851,12 @@ function Library:CreateWindow(config)
 
     local destroyed        = false
     local activeConfirmGui = nil
+    local resetters        = {}
+    local function RunResets()
+        local list = resetters
+        resetters = {}
+        for i = #list, 1, -1 do pcall(list[i]) end
+    end
     local Window
     local WindowDestroy
 
@@ -4652,6 +4346,7 @@ function Library:CreateWindow(config)
 
     local function Cleanup(keepGui)
         if destroyed then return end
+        RunResets()
         destroyed = true
         usedSlots[slot] = nil
         Themes.roots[ScreenGui] = nil
@@ -4835,6 +4530,7 @@ function Library:CreateWindow(config)
     end
     WindowDestroy = function(opts) Window:Destroy(opts) end
 
+    function Window:IsAlive() return not destroyed end
     function Window:Track(item) return winJan:Add(item) end
     function Window:Connect(signal, fn) return winJan:Connect(signal, fn) end
     function Window:Delay(seconds, fn, ...) return winJan:Delay(seconds, fn, ...) end
@@ -4873,6 +4569,7 @@ function Library:CreateWindow(config)
             return obj
         end,
         Unregister = function(key) Window.Flags[key] = nil end,
+        TrackReset = function(fn) table.insert(resetters, fn) end,
     })
     Window.Secondary = Secondary
     function Window:GetSecondary() return Secondary end
@@ -5070,6 +4767,13 @@ function Library:CreateWindow(config)
                 ClickBtn.MouseButton1Click:Connect(function()
                     Apply(not state)
                     SafeCall(callback, state)
+                end)
+
+                table.insert(resetters, function()
+                    if state then
+                        state = false
+                        SafeCall(callback, false)
+                    end
                 end)
 
                 local obj = {}
