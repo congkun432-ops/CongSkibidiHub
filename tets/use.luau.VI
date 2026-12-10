@@ -1,0 +1,185 @@
+═══════════════════════════════════════════════════
+ CYBERVIBE UI LIBRARY v3.1 — HƯỚNG DẪN NHANH (VI)
+═══════════════════════════════════════════════════
+
+LÀ GÌ
+Thư viện UI cho Roblox (Luau). Bạn tạo Window, thêm Tab, rồi đặt các
+control (switch, slider, dropdown...) vào. Có sẵn theme, panel phụ bên
+phải, thông báo, tự động lưu cài đặt và Destroy dọn sạch.
+
+───────────────────────────────────────────────────
+1. TẢI THƯ VIỆN
+───────────────────────────────────────────────────
+local Library = loadstring(game:HttpGet("LINK_RAW_CỦA_BẠN"))()
+-- hoặc: loadstring(readfile("CyberVibe_Library.luau"))()
+
+───────────────────────────────────────────────────
+2. TẠO WINDOW
+───────────────────────────────────────────────────
+local Window = Library:CreateWindow({
+    HubName    = "My Hub",
+    AuthorName = "Author",
+    ToggleKey  = Enum.KeyCode.RightShift,  -- false = tắt phím tắt
+    SaveFolder = "test/script",            -- tùy chọn, để tự lưu (xem mục 9)
+})
+
+- Nếu intro đang bật, CreateWindow sẽ đợi intro chạy xong.
+- Nút trên thanh tiêu đề: [D] hủy menu, [–] thu nhỏ, [X] ẩn.
+- Nút tròn để mở lại menu. Menu và nút tròn đều kéo được.
+- Window:Show() / Hide() / Toggle()
+
+───────────────────────────────────────────────────
+3. TAB VÀ CONTROL
+───────────────────────────────────────────────────
+local Tab = Window:CreateTab("Main")
+
+Switch (bật/tắt):
+  Tab:AddSwitch(label, default, callback(bool), flag)
+  trả về { Set, Get }
+
+TextBox (callback chạy khi bấm ra ngoài / Enter):
+  Tab:AddTextBox(label, default, callback(string), placeholder, flag)
+
+Button:
+  Tab:AddButton(label, buttonText, callback())
+
+Dropdown (chọn 1):
+  Tab:AddDropdown(label, {"A","B"}, callback(choice), flag)
+  trả về { Set, Get, Refresh(newOptions, keepCurrent) }
+
+Multi Dropdown (chọn nhiều):
+  Tab:AddMultiDropdown(label, options, callback(list, changed, state), flag, defaults)
+  trả về { Get, Set, Toggle, IsSelected, SelectAll, Clear, Refresh }
+
+Slider:
+  Tab:AddSlider(label, min, max, default, callback(v), decimals, flag)
+
+UI tự tạo:
+  Tab:GetPageContainer()  -- trả về ScrollingFrame của tab
+
+Lưu ý:
+- Callback KHÔNG chạy khi vừa tạo control.
+- Set() CÓ gọi callback.
+- flag = tên dùng cho SaveConfig / LoadConfig.
+
+───────────────────────────────────────────────────
+4. SECTION (nhóm có thể thu gọn)
+───────────────────────────────────────────────────
+local Sec = Tab:AddSection(title, defaultOpen, callback, flag)
+Sec:AddSwitch(...)  Sec:AddSlider(...)  -- dùng y như Tab
+Sec:AddSection(...)                     -- lồng section được
+Sec:Open() Close() Toggle() IsOpen() SetTitle(text)
+(AddSubTab = AddSection)
+
+───────────────────────────────────────────────────
+5. SECONDARY UI (panel phụ bên phải)
+───────────────────────────────────────────────────
+Panel riêng, có child tab riêng, mỗi child tab có trạng thái riêng.
+Chỉ có 3 loại control: Toggle, Dropdown, Textbox.
+Panel mặc định đóng; bấm tay nắm ở mép phải để mở
+(tay nắm chỉ xuất hiện khi đã có ít nhất 1 child tab).
+
+local Combat = Window:CreateSecondaryTab("Combat")
+Combat:AddToggle(label, default, callback(bool), flag)
+Combat:AddDropdown(label, options, callback(choice), flag)
+Combat:AddTextbox(label, default, callback(text, enter), placeholder, flag)
+
+Window.Secondary:Open() / Close() / SelectTab("Tên")
+Combat:Remove()
+
+Key của flag có tiền tố: "secondary.<tênTab>.<flag>"
+(nên flag trùng tên ở các tab khác nhau không đụng nhau)
+
+───────────────────────────────────────────────────
+6. THEME VÀ CHỮ DÀI
+───────────────────────────────────────────────────
+Có sẵn: Cyber (mặc định), Midnight, Crimson, Daylight, Terminal.
+Library:SetTheme("Midnight")   -- đổi ngay, không mất trạng thái gì
+Library:GetTheme() / GetThemes()
+Cũng đổi được trong menu: panel Info (tab "i") → THEME.
+
+Theme riêng: Library:RegisterTheme({ Name=..., Colors={...}, Fonts={...}, CornerScale=1 })
+Nạp từ file/URL: Library:LoadTheme("đường/dẫn/hoặc/url")
+
+Chữ quá dài sẽ chạy cuộn thay vì hiện "...".
+Library:SetMarquee({ Enabled=true, Speed=30, Pause=1.2, Gap=28 })
+
+───────────────────────────────────────────────────
+7. LEFT DOCK (thanh bên trái)
+───────────────────────────────────────────────────
+"i"  = Info/Settings: ngôn ngữ (EN/VI), bật/tắt intro, Save settings,
+       đồ họa/shader, theme, viền, nền, thông tin người chơi, ping, FPS.
+"fn" = Functions: kiểm tra executor có những hàm nào, copy được báo cáo.
+Chỉ mở được 1 panel tại một thời điểm.
+
+───────────────────────────────────────────────────
+8. THÔNG BÁO (NOTIFY)
+───────────────────────────────────────────────────
+Library:Notify({
+    Type = "info"|"success"|"warning"|"error",
+    Title = "...", Content = "...", Duration = 4,
+    Color = Color3, Silent = false, SoundId = "rbxassetid://..."
+})
+Gọi nhanh: Library:Info / Success / Warning / Error(title, content, duration)
+
+───────────────────────────────────────────────────
+9. LƯU CÀI ĐẶT
+───────────────────────────────────────────────────
+A) TỰ ĐỘNG LƯU (v3.1, nên dùng)
+- Chỉ cần thêm SaveFolder vào CreateWindow.
+- Trong menu: panel Info → SAVE → bật "Save settings".
+- Lưu mọi control (switch, textbox, slider, dropdown, secondary UI).
+  Section chỉ lưu nếu có flag. Button không được lưu.
+- Lần chạy sau tự khôi phục bằng cách gọi Set() → callback của bạn sẽ chạy.
+- Ghi file có độ trễ 0.5s. Destroy sẽ ghi ngay.
+- File: settings.json, settings.bak.json, settings.corrupt.json
+- Cần executor có writefile/readfile.
+- Control không có flag được nhận diện bằng tab + loại + label,
+  nên đổi label sau này sẽ mất giá trị đã lưu → hãy đặt flag.
+- Định nghĩa hàm callback TRƯỚC khi tạo control.
+- API: Window:SetSaveSettings(bool) GetSaveSettings() FlushSettings()
+       ClearSavedSettings() GetSettingsPath()
+
+B) CONFIG THỦ CÔNG
+Window:SaveConfig("tên") / Window:LoadConfig("tên")
+Lưu vào CyberVibe/<tên>.json. Chỉ control có flag mới được lưu.
+
+───────────────────────────────────────────────────
+10. DESTROY VÀ DỌN DẸP
+───────────────────────────────────────────────────
+Window:Destroy()                     -- có hiệu ứng vỡ hạt
+Window:Destroy({ Instant = true })   -- không hiệu ứng
+Library:Destroy()                    -- hủy tất cả menu
+
+Destroy sẽ dừng connection, vòng lặp, tween, âm thanh, lệnh chat, khôi phục
+lighting/shader, xóa GUI. Gọi nhiều lần vẫn an toàn. Sau khi hủy, mọi hàm
+của Window không làm gì nữa (kiểm tra Window.Destroyed).
+
+Dùng các hàm này để đồ của bạn được dọn tự động:
+  Window:Connect(signal, fn)         Window:Spawn(fn, ...)
+  Window:Delay(giây, fn, ...)        Window:Track(item)
+  Window:OnDestroy(fn)
+  Window:SetProperty(inst, prop, value)   Window:RestoreProperty(inst, prop)
+
+Lighting chỉ được khôi phục nếu game không tự đổi giá trị đó trong lúc đó.
+
+───────────────────────────────────────────────────
+11. KHÁC
+───────────────────────────────────────────────────
+Nhiều window: mỗi lần CreateWindow là một menu độc lập. Theme, ngôn ngữ và
+marquee dùng chung cho tất cả.
+Shader: Library:ApplyShader(tên, 0..1) / ResetShader()
+        Window:CreateShaderTab() / Tab:AddShader(label, flag)
+Ngôn ngữ: Library:SetLanguage("en"|"vi")
+Lệnh chat: /closemenu (ẩn hết)  /openmenu (hiện lại)
+
+───────────────────────────────────────────────────
+12. XỬ LÝ LỖI
+───────────────────────────────────────────────────
+- Không thấy panel phải → tạo ít nhất 1 secondary tab rồi bấm tay nắm.
+- Chữ hiện "..." → Library:GetMarquee().Enabled phải là true.
+- Giá trị không được khôi phục → "Save settings" đã bật chưa? Executor có
+  writefile/readfile không? Kiểm tra Window:GetSettingsPath(). Hãy dùng flag.
+- Switch khôi phục bị lỗi → định nghĩa phần callback cần dùng trước khi tạo control.
+- Lighting không trở lại → game tự đổi giá trị đó.
+- Hàm không làm gì → window đã bị destroy, hãy tạo window mới.
