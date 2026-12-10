@@ -4,10 +4,13 @@ return function(ctx)
     local ACCENT, WHITE, TEXT_MAIN, TEXT_DIM = Col.ACCENT, Col.WHITE, Col.TEXT_MAIN, Col.TEXT_DIM
     local BG_CONTROL, BG_OFF = Col.BG_CONTROL, Col.BG_OFF
 
-    local RunService   = game:GetService("RunService")
-    local TextService  = game:GetService("TextService")
-    local Lighting     = game:GetService("Lighting")
-    local TweenService = game:GetService("TweenService")
+    local RunService       = game:GetService("RunService")
+    local TextService      = game:GetService("TextService")
+    local Lighting         = game:GetService("Lighting")
+    local TweenService     = game:GetService("TweenService")
+    local UserInputService = game:GetService("UserInputService")
+    local GuiService       = game:GetService("GuiService")
+    local Debris           = game:GetService("Debris")
 
     local PURPLE    = Color3.fromRGB(150, 90, 255)
     local EYE_GAP   = 50
@@ -15,6 +18,9 @@ return function(ctx)
     local LOGO_Y    = 60
     local BLUR_SIZE = 18
     local PARTICLES = 18
+    local LETTERBOX = 0.085                    -- chiều cao dải đen điện ảnh (scale)
+    local MAX_TIME  = ctx.MaxTime or 25        -- failsafe: tối đa bao nhiêu giây
+    local SKIPPABLE = ctx.Skippable ~= false   -- chạm để bỏ qua
     local TITLE     = ctx.Title or "COURIER CAT"
     local SUBTITLE  = ctx.Subtitle
 
@@ -36,11 +42,12 @@ return function(ctx)
         { 1.00, 0.5, 0.15 },
     }
 
-    local Q, S, B, QD = Enum.EasingStyle.Quint, Enum.EasingStyle.Sine, Enum.EasingStyle.Back, Enum.EasingStyle.Quad
+    local Q, S, B, QD, LIN = Enum.EasingStyle.Quint, Enum.EasingStyle.Sine, Enum.EasingStyle.Back, Enum.EasingStyle.Quad, Enum.EasingStyle.Linear
     local OUT, IN, INOUT = Enum.EasingDirection.Out, Enum.EasingDirection.In, Enum.EasingDirection.InOut
     local function TI(t, style, dir)
         return TweenInfo.new(t, style or Q, dir or OUT)
     end
+    local NSK = NumberSequenceKeypoint.new
 
     local conns = {}
     local vp = ctx.GetViewport()
@@ -73,14 +80,84 @@ return function(ctx)
     end
 
     local function Run()
+        local skipped    = false
+        local loaderDone = false
+
+        -- Wait luôn yield ít nhất 1 frame (tránh vòng lặp đứng máy khi skip).
+        -- hard = true: không bị skip làm gián đoạn (dùng cho Outro).
+        local function Wait(t, hard)
+            local e = 0
+            repeat
+                e = e + task.wait()
+            until e >= t or (skipped and not hard)
+        end
+
+        ------------------------------------------------------------------
+        -- NỀN: dim, hạt bay, scanline, letterbox
+        ------------------------------------------------------------------
         local Dim = New("Frame", {
             Size = UDim2.fromScale(1, 1),
             BackgroundColor3 = Color3.fromRGB(6, 7, 11),
             BackgroundTransparency = 1,
+            BorderSizePixel = 0,
             Active = true,
             ZIndex = 1
         }, gui)
 
+        local Fx = New("Frame", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ZIndex = 1
+        }, gui)
+
+        local Scan = New("Frame", {
+            Size = UDim2.new(1, 0, 0, 2),
+            Position = UDim2.fromScale(0, 0),
+            BackgroundColor3 = ACCENT,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ZIndex = 1
+        }, gui)
+        New("UIGradient", {
+            Transparency = NumberSequence.new({ NSK(0, 1), NSK(0.5, 0), NSK(1, 1) })
+        }, Scan)
+
+        local LetterT = New("Frame", {
+            Size = UDim2.fromScale(1, 0),
+            BackgroundColor3 = Color3.new(0, 0, 0),
+            BorderSizePixel = 0,
+            ZIndex = 1
+        }, gui)
+        local LetterB = New("Frame", {
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.fromScale(0, 1),
+            Size = UDim2.fromScale(1, 0),
+            BackgroundColor3 = Color3.new(0, 0, 0),
+            BorderSizePixel = 0,
+            ZIndex = 1
+        }, gui)
+
+        local SkipHint
+        if SKIPPABLE then
+            SkipHint = New("TextButton", {
+                AnchorPoint = Vector2.new(1, 1),
+                Position = UDim2.new(1, -12, 1, -4),
+                Size = UDim2.new(0, 84, 0, 30),
+                BackgroundTransparency = 1,
+                AutoButtonColor = false,
+                Font = Enum.Font.GothamMedium,
+                Text = "SKIP  >",
+                TextSize = 11,
+                TextColor3 = TEXT_DIM,
+                TextTransparency = 1,
+                ZIndex = 3
+            }, gui)
+        end
+
+        ------------------------------------------------------------------
+        -- LOGO / TIÊU ĐỀ (Root)
+        ------------------------------------------------------------------
         local Root = New("Frame", {
             AnchorPoint = Vector2.new(0.5, 0.5),
             Position = UDim2.fromScale(0.5, 0.5),
@@ -114,16 +191,23 @@ return function(ctx)
         local RingGrad = New("UIGradient", {
             Color = ColorSequence.new(ACCENT, PURPLE),
             Transparency = NumberSequence.new({
-                NumberSequenceKeypoint.new(0, 0),
-                NumberSequenceKeypoint.new(0.4, 0.65),
-                NumberSequenceKeypoint.new(0.75, 1),
-                NumberSequenceKeypoint.new(1, 1),
+                NSK(0, 0), NSK(0.4, 0.65), NSK(0.75, 1), NSK(1, 1),
             })
         }, RingStroke)
 
         local Shock = Circle(20, WHITE, 1, 3)
         local ShockStroke = Stroke(Shock, ACCENT, 3, 1)
 
+        local function Shockwave(from, to, t, strokeT, color)
+            Shock.Size = UDim2.fromOffset(from, from)
+            ShockStroke.Color = color or ACCENT
+            ShockStroke.Transparency = strokeT
+            Tween(Shock, TI(t, Q, OUT), { Size = UDim2.fromOffset(to, to) })
+            Tween(ShockStroke, TI(t, S, OUT), { Transparency = 1 })
+        end
+
+        -- Hai "chữ C" = hai con mắt; mỗi chữ có 2 bóng ma (aberration màu) để glitch
+        local ghosts = {}
         local function MakeC(startX, rot)
             local lbl = New("TextLabel", {
                 AnchorPoint = Vector2.new(0.5, 0.5),
@@ -143,10 +227,46 @@ return function(ctx)
                 Color = ACCENT, Thickness = 2, Transparency = 1,
                 ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
             }, lbl)
+            local function Ghost(color, sign)
+                local g = New("TextLabel", {
+                    AnchorPoint = Vector2.new(0.5, 0.5),
+                    Position = UDim2.fromScale(0.5, 0.5),
+                    Size = UDim2.fromScale(1, 1),
+                    BackgroundTransparency = 1,
+                    Font = Enum.Font.GothamBlack,
+                    Text = "C",
+                    TextSize = 100,
+                    TextColor3 = color,
+                    TextTransparency = 1,
+                    ZIndex = 3
+                }, lbl)
+                ghosts[#ghosts + 1] = { lbl = g, sign = sign }
+            end
+            Ghost(ACCENT, -1)
+            Ghost(PURPLE, 1)
             return lbl, grad, st
         end
         local CL, GradL, StL = MakeC(-EYE_GAP - 150, 0)
         local CR, GradR, StR = MakeC(EYE_GAP + 150, 180)
+
+        local function Glitch(strong)
+            task.spawn(function()
+                for _ = 1, strong and 4 or 2 do
+                    if not CL.Parent then return end
+                    local d = math.random(3, strong and 10 or 6)
+                    for _, g in ipairs(ghosts) do
+                        g.lbl.Position = UDim2.new(0.5, g.sign * d, 0.5, math.random(-2, 2))
+                        g.lbl.TextTransparency = 0.45
+                    end
+                    task.wait(0.035)
+                end
+                for _, g in ipairs(ghosts) do
+                    if g.lbl.Parent then
+                        Tween(g.lbl, TI(0.15, S), { TextTransparency = 1, Position = UDim2.fromScale(0.5, 0.5) })
+                    end
+                end
+            end)
+        end
 
         local Iris = Circle(0, BG_CONTROL, 0, 5)
         Iris.ClipsDescendants = true
@@ -213,6 +333,22 @@ return function(ctx)
             }, holder)
         end
 
+        -- Hiệu ứng "giải mã": ký tự nhảy loạn rồi chốt về đúng chữ
+        local GLYPHS = "01#$%&*<>/|=+"
+        local function Decrypt(lbl)
+            local final = lbl.Text
+            if final == " " or final == "" then return end
+            task.spawn(function()
+                for _ = 1, 7 do
+                    if not lbl.Parent then return end
+                    local k = math.random(1, #GLYPHS)
+                    lbl.Text = GLYPHS:sub(k, k)
+                    task.wait(0.04)
+                end
+                if lbl.Parent then lbl.Text = final end
+            end)
+        end
+
         local Sub
         if SUBTITLE and SUBTITLE ~= "" then
             Sub = New("TextLabel", {
@@ -229,6 +365,9 @@ return function(ctx)
             }, Root)
         end
 
+        ------------------------------------------------------------------
+        -- THANH TIẾN TRÌNH (có shimmer quét ánh sáng)
+        ------------------------------------------------------------------
         local BarTrack = New("Frame", {
             AnchorPoint = Vector2.new(0.5, 0),
             Position = UDim2.new(0.5, 0, 0, 196),
@@ -246,6 +385,27 @@ return function(ctx)
         }, BarTrack)
         Corner(BarFill, UDim.new(1, 0))
         New("UIGradient", { Color = ColorSequence.new(ACCENT, PURPLE) }, BarFill)
+
+        -- ShimClip bám theo kích thước BarFill (không dùng ClipsDescendants trên BarFill
+        -- vì sẽ cắt mất nửa BarTip)
+        local ShimClip = New("Frame", {
+            Size = UDim2.new(0, 0, 1, 0),
+            BackgroundTransparency = 1,
+            ClipsDescendants = true,
+            ZIndex = 5
+        }, BarTrack)
+        local Shimmer = New("Frame", {
+            Position = UDim2.fromScale(-0.4, 0),
+            Size = UDim2.fromScale(0.35, 1),
+            BackgroundColor3 = WHITE,
+            BackgroundTransparency = 1,
+            ZIndex = 6
+        }, ShimClip)
+        New("UIGradient", {
+            Transparency = NumberSequence.new({ NSK(0, 1), NSK(0.5, 0), NSK(1, 1) })
+        }, Shimmer)
+        TweenService:Create(Shimmer, TweenInfo.new(1.1, LIN, OUT, -1), { Position = UDim2.fromScale(1.1, 0) }):Play()
+
         local BarTip = New("Frame", {
             AnchorPoint = Vector2.new(0.5, 0.5),
             Position = UDim2.fromScale(1, 0.5),
@@ -283,17 +443,61 @@ return function(ctx)
             ZIndex = 4
         }, Root)
 
-        table.insert(conns, RunService.Heartbeat:Connect(function()
-            Pct.Text = string.format("%d%%", math.floor(BarFill.Size.X.Scale * 100 + 0.5))
-        end))
+        ------------------------------------------------------------------
+        -- INPUT: con mắt nhìn theo chuột/ngón tay + chạm để bỏ qua
+        ------------------------------------------------------------------
+        local pointerPos, lastPointer = nil, 0
+        local pupilPos, pupilTarget = Vector2.zero, Vector2.zero
+        local idleDirs = {
+            Vector2.new(-6, 0), Vector2.new(6, -1), Vector2.new(0, 0),
+            Vector2.new(5, 2), Vector2.new(-5, -2), Vector2.new(0, 0),
+        }
+        local idleN, idleT = 1, 0
 
-        local function Wait(t)
-            local e = 0
-            while e < t do
-                e = e + task.wait()
+        local function TrackPointer(input)
+            local t = input.UserInputType
+            if t == Enum.UserInputType.MouseMovement or t == Enum.UserInputType.Touch
+                or t == Enum.UserInputType.MouseButton1 then
+                local inset = GuiService:GetGuiInset()
+                pointerPos = Vector2.new(input.Position.X, input.Position.Y) + inset
+                lastPointer = os.clock()
             end
         end
+        -- chạm xuống, kéo ngón tay, di chuột: mắt đều nhìn theo
+        table.insert(conns, UserInputService.InputBegan:Connect(TrackPointer))
+        table.insert(conns, UserInputService.InputChanged:Connect(TrackPointer))
 
+        -- Bỏ qua CHỈ qua nút SKIP, không còn dính tới thao tác chạm/kéo
+        if SkipHint then
+            table.insert(conns, SkipHint.Activated:Connect(function()
+                skipped = true
+            end))
+        end
+
+        table.insert(conns, RunService.Heartbeat:Connect(function(dt)
+            Pct.Text = string.format("%d%%", math.floor(BarFill.Size.X.Scale * 100 + 0.5))
+            ShimClip.Size = BarFill.Size
+
+            if pointerPos and os.clock() - lastPointer < 2 then
+                local center = Iris.AbsolutePosition + Iris.AbsoluteSize / 2
+                local d = pointerPos - center
+                local m = d.Magnitude
+                pupilTarget = (m > 1) and d.Unit * math.min(7, m / 40) or Vector2.zero
+            else
+                idleT = idleT + dt
+                if idleT > 0.9 then
+                    idleT = 0
+                    idleN = idleN % #idleDirs + 1
+                end
+                pupilTarget = idleDirs[idleN]
+            end
+            pupilPos = pupilPos:Lerp(pupilTarget, math.min(1, dt * 10))
+            Pupil.Position = UDim2.new(0.5, pupilPos.X, 0.5, pupilPos.Y)
+        end))
+
+        ------------------------------------------------------------------
+        -- HIỆU ỨNG PHỤ
+        ------------------------------------------------------------------
         local function SetStatus(text, isLast)
             Tween(Status, TI(0.14, S, IN), { TextTransparency = 1 })
             Wait(0.15)
@@ -331,16 +535,73 @@ return function(ctx)
             end
         end
 
-        local loaderDone = false
-
-        local function Loader()
-            Wait(0.3)
-            for i, p in ipairs(PLAN) do
-                SetStatus(STEPS[i] or "...", i == #PLAN)
-                Tween(BarFill, TweenInfo.new(p[2], QD, INOUT), { Size = UDim2.new(p[1], 0, 1, 0) })
-                Wait(p[2] + p[3])
+        -- Hạt sáng bay lên liên tục toàn màn hình trong lúc loading
+        local function AmbientLoop()
+            while not loaderDone and gui.Parent do
+                local x = math.random()
+                local sz = math.random(2, 4)
+                local rise = 3 + math.random() * 2
+                local m = New("Frame", {
+                    AnchorPoint = Vector2.new(0.5, 0.5),
+                    Position = UDim2.new(x, 0, 1.03, 0),
+                    Size = UDim2.fromOffset(sz, sz),
+                    BackgroundColor3 = (math.random() < 0.5) and ACCENT or PURPLE,
+                    BackgroundTransparency = 1,
+                    BorderSizePixel = 0,
+                    ZIndex = 1
+                }, Fx)
+                Corner(m, UDim.new(1, 0))
+                Tween(m, TI(0.6, S), { BackgroundTransparency = 0.7 })
+                Tween(m, TweenInfo.new(rise, LIN), {
+                    Position = UDim2.new(math.clamp(x + (math.random() - 0.5) * 0.12, 0, 1), 0, 0.3 + math.random() * 0.3, 0)
+                })
+                task.delay(math.max(0, rise - 0.7), function()
+                    if m.Parent then Tween(m, TI(0.7, S), { BackgroundTransparency = 1 }) end
+                end)
+                Debris:AddItem(m, rise + 0.1)
+                task.wait(0.14)
             end
-            Wait(0.2)
+        end
+
+        -- Nhịp "Ready!": sóng tím + vòng nảy + glitch mạnh
+        local function Pulse()
+            Shockwave(60, 220, 0.7, 0.25, PURPLE)
+            Tween(Ring, TI(0.12, QD, OUT), { Size = UDim2.fromOffset(92, 92) })
+            task.delay(0.12, function()
+                if Ring.Parent then Tween(Ring, TI(0.45, B, OUT), { Size = UDim2.fromOffset(78, 78) }) end
+            end)
+            Glitch(true)
+        end
+
+        ------------------------------------------------------------------
+        -- LOADER (đã có pcall: lỗi không còn làm treo intro)
+        ------------------------------------------------------------------
+        local function Loader()
+            local ok, err = pcall(function()
+                Wait(0.3)
+                for i, p in ipairs(PLAN) do
+                    if skipped then break end
+                    SetStatus(STEPS[i] or "...", i == #PLAN)
+                    if i == #PLAN then Pulse() end
+                    Tween(BarFill, TweenInfo.new(p[2], QD, INOUT), { Size = UDim2.new(p[1], 0, 1, 0) })
+                    Wait(p[2] + p[3])
+
+                    -- Tuỳ chọn: giữ ở ~91% cho tới khi ctx.IsReady() trả về true
+                    if i == #PLAN - 1 and ctx.IsReady then
+                        local t0 = os.clock()
+                        while not skipped and not ctx.IsReady() and os.clock() - t0 < MAX_TIME do
+                            task.wait(0.1)
+                        end
+                    end
+                end
+                if skipped then
+                    Tween(BarFill, TI(0.25, QD, OUT), { Size = UDim2.new(1, 0, 1, 0) })
+                    SetStatus(STEPS[#PLAN] or "Ready!", true)
+                    Wait(0.3, true)
+                end
+                Wait(0.2)
+            end)
+            if not ok then warn("[CyberVibe Intro] Loader: " .. tostring(err)) end
             loaderDone = true
         end
 
@@ -351,17 +612,31 @@ return function(ctx)
             Wait(0.2)
         end
 
+        ------------------------------------------------------------------
+        -- INTRO
+        ------------------------------------------------------------------
         local function Intro()
+            task.delay(MAX_TIME, function() loaderDone = true end)  -- failsafe
+
             Tween(Dim, TI(0.5, S), { BackgroundTransparency = 0.25 })
             Tween(RootScale, TI(1.4), { Scale = scale })
             if blur then Tween(blur, TI(0.9, S), { Size = BLUR_SIZE }) end
 
+            -- dải đen điện ảnh + scanline
+            local bar = UDim2.fromScale(1, LETTERBOX)
+            Tween(LetterT, TI(0.8, Q, OUT), { Size = bar })
+            Tween(LetterB, TI(0.8, Q, OUT), { Size = bar })
+            Tween(Scan, TI(0.6, S), { BackgroundTransparency = 0.82 })
+            TweenService:Create(Scan, TweenInfo.new(3.2, LIN, OUT, -1), { Position = UDim2.fromScale(0, 1) }):Play()
+
             Tween(BarTrack, TI(0.5, S), { BackgroundTransparency = 0 })
             Tween(BarFill, TI(0.5, S), { BackgroundTransparency = 0 })
             Tween(BarTip, TI(0.5, S), { BackgroundTransparency = 0.1 })
+            Tween(Shimmer, TI(0.5, S), { BackgroundTransparency = 0.55 })
             Tween(Pct, TI(0.5, S), { TextTransparency = 0.2 })
 
             SpawnParticles()
+            task.spawn(AmbientLoop)
             Wait(0.15)
 
             local slide = TI(1.0, Q, OUT)
@@ -369,8 +644,8 @@ return function(ctx)
             Tween(CR, slide, { Position = UDim2.new(0.5, EYE_GAP, 0, LOGO_Y), TextTransparency = 0 })
             Tween(StL, slide, { Transparency = 0.5 })
             Tween(StR, slide, { Transparency = 0.5 })
-            Tween(GradL, TweenInfo.new(6, Enum.EasingStyle.Linear), { Rotation = 405 })
-            Tween(GradR, TweenInfo.new(6, Enum.EasingStyle.Linear), { Rotation = 405 })
+            Tween(GradL, TweenInfo.new(6, LIN), { Rotation = 405 })
+            Tween(GradR, TweenInfo.new(6, LIN), { Rotation = 405 })
             for _, g in ipairs(glowTargets) do
                 Tween(g[1], TI(1.4), {
                     Size = UDim2.fromOffset(g[2], g[2]),
@@ -378,16 +653,14 @@ return function(ctx)
                 })
             end
             Wait(0.8)
+            Glitch(true)  -- hai chữ C chạm nhau → glitch
 
             task.spawn(Loader)
 
             Tween(Iris, TI(0.6, B, OUT), { Size = UDim2.fromOffset(30, 30) })
             Tween(IrisStroke, TI(0.4, S), { Transparency = 0 })
 
-            Shock.Size = UDim2.fromOffset(20, 20)
-            ShockStroke.Transparency = 0.1
-            Tween(Shock, TI(0.9, Q, OUT), { Size = UDim2.fromOffset(300, 300) })
-            Tween(ShockStroke, TI(0.9, S, OUT), { Transparency = 1 })
+            Shockwave(20, 300, 0.9, 0.1, ACCENT)
 
             Tween(RootScale, TI(0.12, QD, OUT), { Scale = scale * 1.05 })
             task.delay(0.12, function()
@@ -396,11 +669,12 @@ return function(ctx)
 
             Tween(Ring, TI(0.7, B, OUT), { Size = UDim2.fromOffset(78, 78) })
             Tween(RingStroke, TI(0.6, S), { Transparency = 0.1 })
-            TweenService:Create(RingGrad, TweenInfo.new(2.2, Enum.EasingStyle.Linear, OUT, -1), { Rotation = 360 }):Play()
+            TweenService:Create(RingGrad, TweenInfo.new(2.2, LIN, OUT, -1), { Rotation = 360 }):Play()
 
             for i, l in ipairs(letters) do
                 task.delay(0.05 + (i - 1) * 0.045, function()
                     if l.Parent then
+                        Decrypt(l)
                         Tween(l, TI(0.55, Q, OUT), {
                             TextTransparency = 0,
                             Position = UDim2.fromOffset(0, 0),
@@ -414,22 +688,30 @@ return function(ctx)
                     if Sub.Parent then Tween(Sub, TI(0.6, S), { TextTransparency = 0.1 }) end
                 end)
             end
+            if SkipHint then
+                task.delay(1.2, function()
+                    if SkipHint.Parent and not skipped then
+                        Tween(SkipHint, TI(0.6, S), { TextTransparency = 0.5 })
+                    end
+                end)
+            end
             Wait(0.75)
 
-            local look = TI(0.3, S, INOUT)
-            local dirs = { -6, 6, 0, 5, -5, 0 }
+            -- Chờ loader xong; mắt nhìn theo con trỏ (xử lý ở Heartbeat), thỉnh thoảng chớp + glitch nhẹ
             local n = 0
             while not loaderDone do
                 n = n + 1
-                local x = dirs[(n - 1) % #dirs + 1]
-                Tween(Pupil, look, { Position = UDim2.new(0.5, x, 0.5, 0) })
                 Wait(0.55)
-                if n % 3 == 0 and not loaderDone then Blink() end
+                if loaderDone then break end
+                if n % 3 == 0 then Blink() end
+                if math.random() < 0.3 then Glitch(false) end
             end
-            Tween(Pupil, look, { Position = UDim2.fromScale(0.5, 0.5) })
-            Wait(0.3)
+            Wait(0.3, true)
         end
 
+        ------------------------------------------------------------------
+        -- OUTRO
+        ------------------------------------------------------------------
         local function Outro()
             local d = 0.6
             local fade = TI(d, QD, IN)
@@ -439,10 +721,7 @@ return function(ctx)
             Tween(Ring, fade, { Size = UDim2.fromOffset(0, 0) })
             Tween(RingStroke, fade, { Transparency = 1 })
 
-            Shock.Size = UDim2.fromOffset(10, 10)
-            ShockStroke.Transparency = 0.2
-            Tween(Shock, TI(0.6, Q, OUT), { Size = UDim2.fromOffset(420, 420) })
-            Tween(ShockStroke, TI(0.6, S, OUT), { Transparency = 1 })
+            Shockwave(10, 420, 0.6, 0.2, ACCENT)
 
             Tween(CL, fade, { TextTransparency = 1, Position = UDim2.new(0.5, -EYE_GAP * 0.55, 0, LOGO_Y) })
             Tween(CR, fade, { TextTransparency = 1, Position = UDim2.new(0.5, EYE_GAP * 0.55, 0, LOGO_Y) })
@@ -450,16 +729,22 @@ return function(ctx)
             Tween(StR, fade, { Transparency = 1 })
             for _, l in ipairs(letters) do Tween(l, fade, { TextTransparency = 1 }) end
             if Sub then Tween(Sub, fade, { TextTransparency = 1 }) end
+            if SkipHint then Tween(SkipHint, fade, { TextTransparency = 1 }) end
             Tween(BarTrack, fade, { BackgroundTransparency = 1 })
             Tween(BarFill, fade, { BackgroundTransparency = 1 })
             Tween(BarTip, fade, { BackgroundTransparency = 1 })
+            Tween(Shimmer, fade, { BackgroundTransparency = 1 })
             Tween(Pct, fade, { TextTransparency = 1 })
             Tween(Status, fade, { TextTransparency = 1 })
+            Tween(Scan, fade, { BackgroundTransparency = 1 })
             for _, g in ipairs(glowTargets) do Tween(g[1], fade, { BackgroundTransparency = 1 }) end
+
+            Tween(LetterT, TI(d, Q, IN), { Size = UDim2.fromScale(1, 0) })
+            Tween(LetterB, TI(d, Q, IN), { Size = UDim2.fromScale(1, 0) })
             Tween(RootScale, TI(d, Q, OUT), { Scale = scale * 1.12 })
             Tween(Dim, TI(d, S, IN), { BackgroundTransparency = 1 })
             if blur then Tween(blur, TI(d, S, IN), { Size = 0 }) end
-            Wait(d + 0.05)
+            Wait(d + 0.05, true)
         end
 
         Intro()
