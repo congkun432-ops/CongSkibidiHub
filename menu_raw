@@ -1,5 +1,5 @@
 local Library = {}
-Library.Version = "3.0"
+Library.Version = "3.1"
 
 local Players          = game:GetService("Players")
 local TweenService     = game:GetService("TweenService")
@@ -397,6 +397,533 @@ local function LoadSettings()
     end)
 end
 LoadSettings()
+
+-- ════════════════════════════════════════════════════════════════════
+--  PERSISTENT SETTINGS SYSTEM (v3.1)
+--  Library-level store: it does NOT depend on any UI object, on
+--  Window.Flags or on a Save Settings toggle written by a script.
+--  It keeps working (and flushes) while a window is being destroyed.
+-- ════════════════════════════════════════════════════════════════════
+local Persist = (function()
+    local P = {}
+
+    local FORMAT      = 1
+    local DEBOUNCE    = 0.5       -- seconds; bursts (slider drag, typing) collapse into one write
+    local MAX_ENTRIES = 2000      -- hard cap of stored values (unused ones are dropped first)
+    local FILE_MAIN   = "settings.json"
+    local FILE_BAK    = "settings.bak.json"
+    local FILE_BAD    = "settings.corrupt.json"
+
+    local KINDS = { switch = true, textbox = true, slider = true, dropdown = true, multi = true, section = true }
+
+    local stores  = {}
+    local suspend = 0
+    P._stores = stores
+
+    local Flush -- forward declaration
+
+    ---------------------------------------------------------------- helpers
+    local function HasFS()
+        return type(writefile) == "function" and type(readfile) == "function"
+    end
+
+    local function IsFinite(n)
+        return type(n) == "number" and n == n and n > -math.huge and n < math.huge
+    end
+
+    local function Clone(v)
+        if type(v) ~= "table" then return v end
+        local out = {}
+        for i, x in ipairs(v) do out[i] = x end
+        return out
+    end
+
+    local function Equal(a, b)
+        if type(a) ~= type(b) then return false end
+        if type(a) ~= "table" then return a == b end
+        if #a ~= #b then return false end
+        for i = 1, #a do
+            if a[i] ~= b[i] then return false end
+        end
+        return true
+    end
+
+    local function SameSet(a, b)
+        local ma, mb, na, nb = {}, {}, 0, 0
+        for _, x in ipairs(a) do
+            local k = tostring(x)
+            if not ma[k] then ma[k] = true; na = na + 1 end
+        end
+        for _, x in ipairs(b) do
+            local k = tostring(x)
+            if not mb[k] then mb[k] = true; nb = nb + 1 end
+        end
+        if na ~= nb then return false end
+        for k in pairs(ma) do
+            if not mb[k] then return false end
+        end
+        return true
+    end
+
+    -- "same value" as seen by a control (numbers within rounding, strings vs numbers in dropdowns)
+    local function Same(kind, a, b)
+        if a == nil or b == nil then return false end
+        if kind == "slider" then
+            return type(a) == "number" and type(b) == "number" and math.abs(a - b) < 1e-6
+        elseif kind == "dropdown" then
+            return tostring(a) == tostring(b)
+        elseif kind == "multi" then
+            return type(a) == "table" and type(b) == "table" and SameSet(a, b)
+        end
+        return a == b
+    end
+
+    -- live control value -> storable value (nil = nothing storable)
+    local function Normalize(kind, raw)
+        if kind == "switch" or kind == "section" then
+            return raw and true or false
+        elseif kind == "textbox" then
+            if raw == nil then return "" end
+            return tostring(raw)
+        elseif kind == "slider" then
+            if type(raw) ~= "number" then raw = tonumber(raw) end
+            if IsFinite(raw) then return raw end
+            return nil
+        elseif kind == "dropdown" then
+            if raw == nil then return nil end
+            if type(raw) == "string" or IsFinite(raw) then return raw end
+            return tostring(raw)
+        elseif kind == "multi" then
+            if type(raw) ~= "table" then return nil end
+            local out = {}
+            for _, x in ipairs(raw) do
+                if type(x) == "string" or IsFinite(x) then out[#out + 1] = x else out[#out + 1] = tostring(x) end
+            end
+            return out
+        end
+        return nil
+    end
+
+    -- value read from disk -> validated value (strict, no coercion). Returns ok, value
+    local function Check(kind, v)
+        if kind == "switch" or kind == "section" then
+            if type(v) == "boolean" then return true, v end
+        elseif kind == "textbox" then
+            if type(v) == "string" then return true, v end
+        elseif kind == "slider" then
+            if IsFinite(v) then return true, v end
+        elseif kind == "dropdown" then
+            if type(v) == "string" or IsFinite(v) then return true, v end
+        elseif kind == "multi" then
+            if type(v) == "table" then
+                local n = 0
+                for _ in pairs(v) do n = n + 1 end
+                if n ~= #v then return false end
+                local out = {}
+                for _, x in ipairs(v) do
+                    if type(x) == "string" or IsFinite(x) then out[#out + 1] = x else return false end
+                end
+                return true, out
+            end
+        end
+        return false
+    end
+
+    ------------------------------------------------------------ file system
+    -- "test/script" -> "test/script"; strips "..", illegal characters, empty segments
+    local function NormalizeFolder(path)
+        if type(path) ~= "string" then return nil end
+        path = path:gsub("\\", "/")
+        local parts = {}
+        for seg in path:gmatch("[^/]+") do
+            seg = seg:gsub("[<>:\"|%?%*%c]", "_")
+            seg = seg:gsub("^%s+", "")
+            seg = seg:gsub("%s+$", "")
+            if seg == ".." then seg = "_" end
+            if seg ~= "" and seg ~= "." then
+                if #seg > 80 then seg = seg:sub(1, 80) end
+                parts[#parts + 1] = seg
+            end
+        end
+        if #parts == 0 then return nil end
+        return table.concat(parts, "/")
+    end
+
+    local function EnsureFolder(dir)
+        if type(makefolder) ~= "function" then return end
+        local path = ""
+        for seg in dir:gmatch("[^/]+") do
+            path = (path == "") and seg or (path .. "/" .. seg)
+            local exists = false
+            if type(isfolder) == "function" then
+                local ok, r = pcall(isfolder, path)
+                exists = ok and r and true or false
+            end
+            if not exists then pcall(makefolder, path) end
+        end
+    end
+
+    -- returns data, nil, raw | nil, "missing" | "unreadable" | "corrupt", raw
+    local function ReadStore(path)
+        if type(isfile) == "function" then
+            local okf, exists = pcall(isfile, path)
+            if okf and not exists then return nil, "missing" end
+        end
+        local okr, raw = pcall(readfile, path)
+        if not okr or type(raw) ~= "string" then return nil, "unreadable" end
+        if raw:match("^%s*$") then return nil, "corrupt", raw end
+        local okd, data = pcall(function() return HttpService:JSONDecode(raw) end)
+        if not okd or type(data) ~= "table" or type(data.values) ~= "table" then
+            return nil, "corrupt", raw
+        end
+        return data, nil, raw
+    end
+
+    local function Sanitize(data)
+        local out = {}
+        for key, ent in pairs(data.values) do
+            if type(key) == "string" and type(ent) == "table" and KINDS[ent.t] and ent.v ~= nil then
+                local ok, v = Check(ent.t, ent.v)
+                if ok then out[key] = { t = ent.t, v = v } end
+            end
+        end
+        return out, data.enabled == true
+    end
+
+    local function Load(s)
+        if not s.hasFS then return end
+        local mainPath = s.dir .. "/" .. FILE_MAIN
+        local data, why, raw = ReadStore(mainPath)
+        if data == nil and why == "corrupt" then
+            warn("[CyberVibe] Settings file is corrupted (" .. mainPath .. "), trying the backup")
+            local badPath = s.dir .. "/" .. FILE_BAD
+            local haveBad = false
+            if type(isfile) == "function" then
+                local ok, r = pcall(isfile, badPath)
+                haveBad = ok and r and true or false
+            end
+            if not haveBad and type(raw) == "string" and #raw > 0 then
+                EnsureFolder(s.dir)
+                pcall(writefile, badPath, raw)
+            end
+            local bdata = ReadStore(s.dir .. "/" .. FILE_BAK)
+            if bdata ~= nil then
+                data = bdata
+                s.recovered = true
+            end
+        elseif data ~= nil then
+            s.rawAtLoad = raw
+        end
+        if data == nil then return end
+        local values, enabled = Sanitize(data)
+        s.values  = values
+        s.enabled = enabled
+    end
+
+    ------------------------------------------------------------- store / io
+    local function Schedule(s)
+        if s.scheduled then return end
+        s.scheduled = true
+        task.delay(DEBOUNCE, function()
+            s.scheduled = false
+            Flush(s)
+        end)
+    end
+
+    Flush = function(s)
+        if s.rev == s.savedRev then return true end
+        if not s.hasFS then
+            s.savedRev = s.rev
+            return false
+        end
+        local rev = s.rev
+
+        -- keep the file within the cap; values of controls that are not on screen go first
+        local keys = {}
+        for k in pairs(s.values) do keys[#keys + 1] = k end
+        local excess = #keys - MAX_ENTRIES
+        if excess > 0 then
+            for _, k in ipairs(keys) do
+                if excess <= 0 then break end
+                if not s.seen[k] then s.values[k] = nil; excess = excess - 1 end
+            end
+        end
+
+        local okEnc, encoded = pcall(function()
+            return HttpService:JSONEncode({ format = FORMAT, enabled = s.enabled, values = s.values })
+        end)
+        if not okEnc or type(encoded) ~= "string" then
+            if not s.warned then s.warned = true; warn("[CyberVibe] Could not encode the settings") end
+            return false
+        end
+
+        EnsureFolder(s.dir)
+        if not s.backedUp then
+            s.backedUp = true
+            if s.rawAtLoad then pcall(writefile, s.dir .. "/" .. FILE_BAK, s.rawAtLoad) end
+            s.rawAtLoad = nil
+        end
+        local okW, err = pcall(writefile, s.dir .. "/" .. FILE_MAIN, encoded)
+        if not okW then
+            if not s.warned then s.warned = true; warn("[CyberVibe] Could not write the settings: " .. tostring(err)) end
+            return false
+        end
+        s.warned = false
+        s.savedRev = rev
+        return true
+    end
+
+    local function OpenStore(dir)
+        local s = stores[dir]
+        if s then return s end
+        s = {
+            dir = dir, path = dir .. "/" .. FILE_MAIN, hasFS = HasFS(),
+            enabled = false, values = {}, seen = {},
+            rev = 0, savedRev = 0, scheduled = false, warned = false, backedUp = false,
+            handles = {}, usedOrd = {}, queue = {}, applyScheduled = false,
+        }
+        stores[dir] = s
+        Load(s)
+        if s.recovered and s.enabled then
+            s.rev = s.rev + 1
+            Schedule(s)
+        end
+        return s
+    end
+
+    local function Write(s, entry, v)
+        local old = s.values[entry.key]
+        if old and old.t == entry.kind and Equal(old.v, v) then return false end
+        s.values[entry.key] = { t = entry.kind, v = v }
+        s.rev = s.rev + 1
+        Schedule(s)
+        return true
+    end
+
+    -- read the live control and store it (no enabled check: used when saving is switched on)
+    local function PullEntry(s, entry)
+        if entry.dead or entry.obj == nil or entry.pending ~= nil then return end
+        local ok, raw = pcall(entry.obj.Get, entry.obj)
+        if not ok then return end
+        local v = Normalize(entry.kind, raw)
+        if v == nil then return end
+        Write(s, entry, v)
+    end
+
+    -- a control reported a change (called from its callback wrapper)
+    local function Touch(entry)
+        if suspend > 0 or entry.dead or entry.obj == nil then return end
+        local s = entry.store
+        if not s.enabled then return end
+        local ok, raw = pcall(entry.obj.Get, entry.obj)
+        if not ok then return end
+        local v = Normalize(entry.kind, raw)
+        if v == nil then return end
+        if not entry.restoring then entry.pending = nil end
+        Write(s, entry, v)
+    end
+
+    -- push the saved value into a control
+    local function TryApply(entry)
+        local s = entry.store
+        if entry.dead or entry.obj == nil or entry.pending == nil then return end
+        if not s.enabled then entry.pending = nil; return end
+        local want = entry.pending
+        local kind = entry.kind
+
+        local okGet, raw = pcall(entry.obj.Get, entry.obj)
+        local cur = nil
+        if okGet then cur = Normalize(kind, raw) end
+        if cur ~= nil and Same(kind, cur, want) then
+            entry.pending = nil
+            return
+        end
+
+        entry.restoring = true
+        pcall(entry.obj.Set, entry.obj, Clone(want))
+        entry.restoring = false
+
+        local okAfter, rawAfter = pcall(entry.obj.Get, entry.obj)
+        local after = nil
+        if okAfter then after = Normalize(kind, rawAfter) end
+        if after ~= nil and Same(kind, after, want) then
+            entry.pending = nil
+        elseif kind == "dropdown" or kind == "multi" then
+            -- the option list may not contain the saved value yet: Refresh() retries
+        else
+            entry.pending = nil
+        end
+    end
+
+    local function QueueApply(entry)
+        local s = entry.store
+        s.queue[#s.queue + 1] = entry
+        if s.applyScheduled then return end
+        s.applyScheduled = true
+        -- deferred: the script finishes building its menu before any saved value is applied
+        task.defer(function()
+            s.applyScheduled = false
+            local q = s.queue
+            s.queue = {}
+            for _, e in ipairs(q) do
+                if not e.dead then pcall(TryApply, e) end
+            end
+        end)
+    end
+
+    function P.Suspend() suspend = suspend + 1 end
+    function P.Resume() if suspend > 0 then suspend = suspend - 1 end end
+    function P.Flush(s) return Flush(s) end
+
+    ------------------------------------------------------------ window handle
+    function P.OpenWindow(folder, fallbackName)
+        local dir = NormalizeFolder(folder)
+        if dir == nil then
+            if folder ~= nil then warn("[CyberVibe] Invalid SaveFolder, using the default folder") end
+            local name = tostring(fallbackName or "default"):gsub("[^%w_%-]", "_")
+            if name == "" then name = "default" end
+            dir = "CyberVibe/Settings/" .. name
+        end
+        local s = OpenStore(dir)
+
+        local PW = { Path = s.path, Folder = dir }
+        local entries, keys, listeners = {}, {}, {}
+        local closed = false
+        local ord = 1
+        while s.usedOrd[ord] do ord = ord + 1 end
+        s.usedOrd[ord] = true
+        s.handles[PW] = true
+        PW._entries = entries
+
+        function PW._notify()
+            for _, fn in ipairs({ table.unpack(listeners) }) do pcall(fn, s.enabled) end
+        end
+
+        function PW.IsEnabled() return s.enabled end
+        function PW.CanSave() return s.hasFS end
+        function PW.IsClosed() return closed end
+
+        function PW.OnEnabledChanged(fn)
+            listeners[#listeners + 1] = fn
+            return function()
+                for i, f in ipairs(listeners) do
+                    if f == fn then table.remove(listeners, i) break end
+                end
+            end
+        end
+
+        function PW.SetEnabled(v)
+            v = v and true or false
+            if closed then return false, "closed" end
+            if s.enabled == v then return true end
+            if v and not s.hasFS then return false, "nofs" end
+            s.enabled = v
+            if v then
+                for h in pairs(s.handles) do
+                    for _, e in ipairs(h._entries) do PullEntry(s, e) end
+                end
+            end
+            s.rev = s.rev + 1
+            Flush(s)
+            for h in pairs(s.handles) do pcall(h._notify) end
+            return true
+        end
+
+        function PW.Flush()
+            return Flush(s)
+        end
+
+        function PW.Clear()
+            if closed then return false end
+            s.values = {}
+            if s.enabled then
+                for h in pairs(s.handles) do
+                    for _, e in ipairs(h._entries) do PullEntry(s, e) end
+                end
+            end
+            s.rev = s.rev + 1
+            return Flush(s)
+        end
+
+        function PW.Begin(kind, label, flag, scope, idOverride)
+            if closed or not KINDS[kind] then return nil end
+            local raw
+            if flag ~= nil then
+                raw = "f:" .. tostring(flag)
+            elseif idOverride ~= nil then
+                raw = tostring(scope) .. "|id:" .. tostring(idOverride)
+            else
+                raw = tostring(scope) .. "|" .. kind .. ":" .. tostring(label)
+            end
+            local n = (keys[raw] or 0) + 1
+            keys[raw] = n
+            local key = (n == 1) and raw or (raw .. "#" .. n)
+            if ord > 1 then key = "w" .. ord .. ":" .. key end
+
+            local entry = { key = key, kind = kind, store = s }
+            entries[#entries + 1] = entry
+            local ctl = { Key = key }
+
+            function ctl.Wrap(cb)
+                return function(...)
+                    pcall(Touch, entry)
+                    if type(cb) == "function" then return cb(...) end
+                end
+            end
+
+            function ctl.Bind(obj)
+                if closed or entry.dead or type(obj) ~= "table" then return end
+                entry.obj = obj
+                s.seen[key] = true
+
+                if (kind == "dropdown" or kind == "multi") and type(obj.Refresh) == "function" then
+                    local orig = obj.Refresh
+                    obj.Refresh = function(self, ...)
+                        local r = orig(self, ...)
+                        if entry.pending ~= nil then pcall(TryApply, entry) else pcall(Touch, entry) end
+                        return r
+                    end
+                end
+
+                if s.enabled then
+                    local saved = s.values[key]
+                    if saved and saved.t == kind then
+                        entry.pending = Clone(saved.v)
+                        QueueApply(entry)
+                    end
+                end
+            end
+
+            function ctl.Detach()
+                entry.dead = true
+                entry.obj = nil
+            end
+
+            return ctl
+        end
+
+        function PW.Close()
+            if closed then return end
+            closed = true
+            if s.enabled then
+                for _, e in ipairs(entries) do PullEntry(s, e) end
+            end
+            for _, e in ipairs(entries) do
+                e.dead = true
+                e.obj = nil
+            end
+            s.handles[PW] = nil
+            s.usedOrd[ord] = nil
+            table.clear(listeners)
+            Flush(s)
+        end
+
+        return PW
+    end
+
+    return P
+end)()
+
 
 local TOKEN_ORDER = {
     "Accent", "AccentDark", "BgMain", "BgPanel", "BgControl", "BgTab", "BgTabOn", "BgOff",
@@ -1331,7 +1858,7 @@ end
 local STRINGS = {
     en = {
         n_info = "Notice", n_success = "Success", n_warning = "Warning", n_error = "Error",
-        sec_shader = "GRAPHICS", shader_off = "Off", sec_lang = "LANGUAGE", sec_startup = "STARTUP", intro_anim = "Intro animation",
+        sec_shader = "GRAPHICS", shader_off = "Off", sec_lang = "LANGUAGE", sec_startup = "STARTUP", intro_anim = "Intro animation", sec_save = "SAVE", save_settings = "Save settings",
         sec_border = "MENU BORDER", rainbow = "Rainbow",
         sec_bg = "MENU BACKGROUND", tile_icon = "Mini menu", tile_plain = "Plain",
         id_ph = "Image ID + Enter", bg_title = "Background", bg_invalid = "Invalid image ID",
@@ -1350,7 +1877,7 @@ local STRINGS = {
     },
     vi = {
         n_info = "Thông Báo", n_success = "Thành Công", n_warning = "Cảnh Báo", n_error = "Lỗi",
-        sec_shader = "ĐỒ HỌA", shader_off = "Tắt", sec_lang = "NGÔN NGỮ", sec_startup = "KHỞI ĐỘNG", intro_anim = "Hoạt ảnh mở đầu",
+        sec_shader = "ĐỒ HỌA", shader_off = "Tắt", sec_lang = "NGÔN NGỮ", sec_startup = "KHỞI ĐỘNG", intro_anim = "Hoạt ảnh mở đầu", sec_save = "LƯU TRỮ", save_settings = "Lưu cài đặt",
         sec_border = "VIỀN MENU", rainbow = "Cầu vồng",
         sec_bg = "NỀN MENU", tile_icon = "Menu nhỏ", tile_plain = "Trơn",
         id_ph = "ID ảnh + Enter", bg_title = "Hình nền", bg_invalid = "ID ảnh không hợp lệ",
@@ -2391,6 +2918,19 @@ return function(Env)
         return obj
     end
 
+    local function PBegin(tab, kind, label, flag)
+        local PersistEnv = Env.Persist
+        if not PersistEnv then return nil end
+        local fk = nil
+        if flag ~= nil then fk = "secondary." .. tab.Key .. "." .. tostring(flag) end
+        local ctl = PersistEnv.Begin(kind, label, fk, "secondary/" .. tab.Key)
+        if ctl then
+            tab._persist = tab._persist or {}
+            table.insert(tab._persist, ctl)
+        end
+        return ctl
+    end
+
     local function Stack(card)
         New("UIPadding", {
             PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6),
@@ -2400,6 +2940,8 @@ return function(Env)
     end
 
     local function AddToggle(tab, labelText, default, callback, flag)
+        local pctl = PBegin(tab, "switch", labelText, flag)
+        if pctl then callback = pctl.Wrap(callback) end
         local card = MakeCard(tab, 32)
         local state = default and true or false
 
@@ -2454,10 +2996,13 @@ return function(Env)
         local obj = {}
         function obj:Set(v) Apply(v); SafeCall(callback, state) end
         function obj:Get() return state end
+        if pctl then pctl.Bind(obj) end
         return Register(tab, flag, obj)
     end
 
     local function AddTextbox(tab, labelText, default, callback, placeholder, flag)
+        local pctl = PBegin(tab, "textbox", labelText, flag)
+        if pctl then callback = pctl.Wrap(callback) end
         local card = MakeCard(tab)
         Stack(card)
         MakeLabel(card, labelText)
@@ -2487,10 +3032,13 @@ return function(Env)
             SafeCall(callback, last, false)
         end
         function obj:Get() return Input.Text end
+        if pctl then pctl.Bind(obj) end
         return Register(tab, flag, obj)
     end
 
     local function AddDropdown(tab, labelText, options, callback, flag)
+        local pctl = PBegin(tab, "dropdown", labelText, flag)
+        if pctl then callback = pctl.Wrap(callback) end
         options = options or {}
         local card = MakeCard(tab)
         Stack(card)
@@ -2625,6 +3173,7 @@ return function(Env)
             end
             Build()
         end
+        if pctl then pctl.Bind(obj) end
         return Register(tab, flag, obj)
     end
 
@@ -2717,6 +3266,9 @@ return function(Env)
         if not tab then return false end
         tab._closeDropdown()
         for key in pairs(tab._flags) do Env.Unregister(key) end
+        if tab._persist then
+            for _, c in ipairs(tab._persist) do c.Detach() end
+        end
         usedKeys[tab.Key] = nil
         table.remove(tabs, table.find(tabs, tab))
         tab._page:Destroy()
@@ -2856,6 +3408,11 @@ function Library:CreateWindow(config)
         local list = resetters
         resetters = {}
         for i = #list, 1, -1 do pcall(list[i]) end
+    end
+    local okPersist, PW = pcall(Persist.OpenWindow, config.SaveFolder or config.SettingsFolder, HubName)
+    if not okPersist then
+        warn("[CyberVibe] Settings system unavailable: " .. tostring(PW))
+        PW = nil
     end
     local Window
     local WindowDestroy
@@ -3454,6 +4011,72 @@ function Library:CreateWindow(config)
                 SaveSettings()
                 PaintIntro(true)
             end)
+        end
+
+        Section("sec_save")
+        do
+            local SaveRow = New("TextButton", {
+                Size = UDim2.new(1, -4, 0, 28),
+                BackgroundColor3 = BG_CONTROL,
+                Text = "",
+                AutoButtonColor = false,
+                LayoutOrder = NextOrder(),
+                ZIndex = 4
+            }, Scroll)
+            Corner(SaveRow, UDim.new(0, 6))
+
+            local SaveLbl = New("TextLabel", {
+                Size = UDim2.new(1, -40, 1, 0),
+                Position = UDim2.new(0, 6, 0, 0),
+                BackgroundTransparency = 1,
+                Font = Enum.Font.GothamMedium,
+                TextSize = 10,
+                TextScaled = true,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextColor3 = TEXT_MAIN,
+                ZIndex = 5
+            }, SaveRow)
+            New("UITextSizeConstraint", { MaxTextSize = 10, MinTextSize = 7 }, SaveLbl)
+            OnLang(SaveLbl, function() SaveLbl.Text = L("save_settings") end)
+
+            local SaveTrack = New("Frame", {
+                Size = UDim2.new(0, 26, 0, 14),
+                Position = UDim2.new(1, -32, 0.5, -7),
+                BackgroundColor3 = BG_OFF,
+                ZIndex = 5
+            }, SaveRow)
+            Corner(SaveTrack, UDim.new(1, 0))
+            local SaveKnob = New("Frame", {
+                Size = UDim2.new(0, 10, 0, 10),
+                Position = UDim2.new(0, 2, 0.5, -5),
+                BackgroundColor3 = WHITE,
+                ZIndex = 6
+            }, SaveTrack)
+            Corner(SaveKnob, UDim.new(1, 0))
+
+            local function PaintSave(animate)
+                local on = PW ~= nil and PW.IsEnabled()
+                local col = on and ACCENT or BG_OFF
+                local pos = on and UDim2.new(1, -12, 0.5, -5) or UDim2.new(0, 2, 0.5, -5)
+                if animate then
+                    Tween(SaveTrack, fastInfo, { BackgroundColor3 = col })
+                    Tween(SaveKnob, fastInfo, { Position = pos })
+                else
+                    SaveTrack.BackgroundColor3 = col
+                    SaveKnob.Position = pos
+                end
+            end
+            PaintSave(false)
+
+            SaveRow.MouseButton1Click:Connect(function()
+                if not PW then return end
+                local ok = PW.SetEnabled(not PW.IsEnabled())
+                if not ok then
+                    Library:Notify({ Type = "warning", Content = L("err_nowrite") })
+                end
+                PaintSave(true)
+            end)
+            if PW then PW.OnEnabledChanged(function() PaintSave(true) end) end
         end
 
         Section("sec_shader")
@@ -4346,7 +4969,12 @@ function Library:CreateWindow(config)
 
     local function Cleanup(keepGui)
         if destroyed then return end
-        RunResets()
+        -- settings are final-synced and flushed first; the reset callbacks below
+        -- (switches forced to off) must never overwrite what was saved
+        if PW then pcall(PW.Close) end
+        Persist.Suspend()
+        pcall(RunResets)
+        Persist.Resume()
         destroyed = true
         usedSlots[slot] = nil
         Themes.roots[ScreenGui] = nil
@@ -4570,6 +5198,7 @@ function Library:CreateWindow(config)
         end,
         Unregister = function(key) Window.Flags[key] = nil end,
         TrackReset = function(fn) table.insert(resetters, fn) end,
+        Persist = PW,
     })
     Window.Secondary = Secondary
     function Window:GetSecondary() return Secondary end
@@ -4624,6 +5253,25 @@ function Library:CreateWindow(config)
             if obj and obj.Set then pcall(obj.Set, obj, value) end
         end
         return true
+    end
+
+    function Window:SetSaveSettings(on)
+        if not PW then return false, "unavailable" end
+        return PW.SetEnabled(on)
+    end
+    function Window:GetSaveSettings()
+        return PW ~= nil and PW.IsEnabled() or false
+    end
+    function Window:FlushSettings()
+        if not PW then return false end
+        return PW.Flush()
+    end
+    function Window:ClearSavedSettings()
+        if not PW then return false end
+        return PW.Clear()
+    end
+    function Window:GetSettingsPath()
+        return PW and PW.Path or nil
     end
 
     function Window:CreateTab(name)
@@ -4686,7 +5334,7 @@ function Library:CreateWindow(config)
         table.insert(Window.Pages, Page)
         table.insert(Window.TabButtons, TabBtn)
 
-        local function BuildControls(Container)
+        local function BuildControls(Container, scope)
             local order = 0
             local function MakeRow(height, zindex)
                 order = order + 1
@@ -4719,9 +5367,19 @@ function Library:CreateWindow(config)
                 return obj
             end
 
+            local pidOverride = nil
+            local function PBegin(kind, label, flag)
+                local id = pidOverride
+                pidOverride = nil
+                if not PW then return nil end
+                return PW.Begin(kind, label, flag, scope, id)
+            end
+
             local Api = {}
 
             function Api:AddSwitch(labelText, default, callback, flag)
+                local pctl = PBegin("switch", labelText, flag)
+                if pctl then callback = pctl.Wrap(callback) end
                 local Row = MakeRow(38)
                 local rowLabel = MakeLabel(Row, labelText, 0.6)
 
@@ -4782,10 +5440,13 @@ function Library:CreateWindow(config)
                     SafeCall(callback, state)
                 end
                 function obj:Get() return state end
+                if pctl then pctl.Bind(obj) end
                 return Register(flag, obj)
             end
 
             function Api:AddTextBox(labelText, default, callback, placeholder, flag)
+                local pctl = PBegin("textbox", labelText, flag)
+                if pctl then callback = pctl.Wrap(callback) end
                 local Row = MakeRow(38)
                 local rowLabel = MakeLabel(Row, labelText, 0.5)
 
@@ -4825,6 +5486,7 @@ function Library:CreateWindow(config)
                     SafeCall(callback, Input.Text)
                 end
                 function obj:Get() return Input.Text end
+                if pctl then pctl.Bind(obj) end
                 return Register(flag, obj)
             end
 
@@ -4864,6 +5526,8 @@ function Library:CreateWindow(config)
             end
 
             function Api:AddDropdown(labelText, options, callback, flag)
+                local pctl = PBegin("dropdown", labelText, flag)
+                if pctl then callback = pctl.Wrap(callback) end
                 options = options or {}
 
                 local Row = MakeRow(38, 10)
@@ -5030,10 +5694,13 @@ function Library:CreateWindow(config)
                     end
                     Build()
                 end
+                if pctl then pctl.Bind(obj) end
                 return Register(flag, obj)
             end
 
             function Api:AddMultiDropdown(labelText, options, callback, flag, defaults)
+                local pctl = PBegin("multi", labelText, flag)
+                if pctl then callback = pctl.Wrap(callback) end
                 options = options or {}
 
                 local Row = MakeRow(38, 10)
@@ -5284,6 +5951,7 @@ function Library:CreateWindow(config)
                     UpdateText()
                     Build()
                 end
+                if pctl then pctl.Bind(obj) end
                 return Register(flag, obj)
             end
 
@@ -5291,11 +5959,13 @@ function Library:CreateWindow(config)
                 local intensity = 1
                 local current = "Off"
 
+                pidOverride = (flag == nil) and "shader" or nil
                 local dd = Api:AddDropdown(labelText or L("shader_label"), Shader.Names, function(name)
                     current = name
                     Shader.Apply(name, intensity)
                 end, flag)
 
+                pidOverride = (flag == nil) and "shader_intensity" or nil
                 local sl = Api:AddSlider(L("shader_intensity"), 0, 100, 100, function(v)
                     intensity = v / 100
                     if current ~= "Off" then Shader.Apply(current, intensity, 0.15) end
@@ -5311,6 +5981,8 @@ function Library:CreateWindow(config)
             end
 
             function Api:AddSlider(labelText, minValue, maxValue, defaultValue, callback, decimals, flag)
+                local pctl = PBegin("slider", labelText, flag)
+                if pctl then callback = pctl.Wrap(callback) end
                 minValue = tonumber(minValue) or 0
                 maxValue = tonumber(maxValue) or 100
                 if maxValue <= minValue then maxValue = minValue + 1 end
@@ -5479,11 +6151,15 @@ function Library:CreateWindow(config)
                 function obj:Get()
                     return currentValue
                 end
+                if pctl then pctl.Bind(obj) end
                 return Register(flag, obj)
             end
 
             function Api:AddSection(title, defaultOpen, callback, flag)
                 title = tostring(title or "Section")
+                local pctl = nil
+                if flag ~= nil then pctl = PBegin("section", title, flag) end
+                if pctl then callback = pctl.Wrap(callback) end
                 local isOpen      = defaultOpen and true or false
                 local PAD_V       = 6
                 local HEADER_H    = 34
@@ -5764,7 +6440,7 @@ function Library:CreateWindow(config)
                     SafeCall(callback, isOpen)
                 end)
 
-                local Section = BuildControls(Body)
+                local Section = BuildControls(Body, scope .. "/" .. title)
 
                 local function SetState(v)
                     v = v and true or false
@@ -5785,6 +6461,7 @@ function Library:CreateWindow(config)
                 end
                 function Section:GetContainer() return Body end
 
+                if pctl then pctl.Bind(Section) end
                 return Register(flag, Section)
             end
 
@@ -5793,7 +6470,7 @@ function Library:CreateWindow(config)
             return Api
         end
 
-        local Tab = BuildControls(Page)
+        local Tab = BuildControls(Page, "tab:" .. name)
 
         function Tab:GetPageContainer()
             return Page
