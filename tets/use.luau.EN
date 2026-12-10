@@ -1,0 +1,184 @@
+═══════════════════════════════════════════════════
+ CYBERVIBE UI LIBRARY v3.1 — QUICK GUIDE (EN)
+═══════════════════════════════════════════════════
+
+WHAT IT IS
+A Roblox Luau UI library. You make a Window, add Tabs, put controls
+(switch, slider, dropdown...) in them. Includes themes, a right-side
+secondary panel, notifications, auto-save of settings, and a clean Destroy.
+
+───────────────────────────────────────────────────
+1. LOAD THE LIBRARY
+───────────────────────────────────────────────────
+local Library = loadstring(game:HttpGet("YOUR_RAW_URL"))()
+-- or: loadstring(readfile("CyberVibe_Library.luau"))()
+
+───────────────────────────────────────────────────
+2. CREATE A WINDOW
+───────────────────────────────────────────────────
+local Window = Library:CreateWindow({
+    HubName    = "My Hub",
+    AuthorName = "Author",
+    ToggleKey  = Enum.KeyCode.RightShift,  -- false = no shortcut
+    SaveFolder = "test/script",            -- optional, for auto-save (see 9)
+})
+
+- If the intro is on, CreateWindow waits for it to finish.
+- Title bar buttons: [D] destroy, [–] minimize, [X] hide.
+- Round button reopens the menu. Menu and button are draggable.
+- Window:Show() / Hide() / Toggle()
+
+───────────────────────────────────────────────────
+3. TABS AND CONTROLS
+───────────────────────────────────────────────────
+local Tab = Window:CreateTab("Main")
+
+Switch (on/off):
+  Tab:AddSwitch(label, default, callback(bool), flag)
+  returns { Set, Get }
+
+TextBox (callback runs when focus is lost):
+  Tab:AddTextBox(label, default, callback(string), placeholder, flag)
+
+Button:
+  Tab:AddButton(label, buttonText, callback())
+
+Dropdown (pick 1):
+  Tab:AddDropdown(label, {"A","B"}, callback(choice), flag)
+  returns { Set, Get, Refresh(newOptions, keepCurrent) }
+
+Multi Dropdown (pick many):
+  Tab:AddMultiDropdown(label, options, callback(list, changed, state), flag, defaults)
+  returns { Get, Set, Toggle, IsSelected, SelectAll, Clear, Refresh }
+
+Slider:
+  Tab:AddSlider(label, min, max, default, callback(v), decimals, flag)
+
+Custom UI:
+  Tab:GetPageContainer()  -- returns the ScrollingFrame
+
+Notes:
+- Callbacks are NOT called when a control is created.
+- Set() DOES call the callback.
+- flag = name used by SaveConfig / LoadConfig.
+
+───────────────────────────────────────────────────
+4. SECTIONS (collapsible groups)
+───────────────────────────────────────────────────
+local Sec = Tab:AddSection(title, defaultOpen, callback, flag)
+Sec:AddSwitch(...)  Sec:AddSlider(...)  -- same controls as Tab
+Sec:AddSection(...)                     -- nesting works
+Sec:Open() Close() Toggle() IsOpen() SetTitle(text)
+(AddSubTab = AddSection)
+
+───────────────────────────────────────────────────
+5. SECONDARY UI (right panel)
+───────────────────────────────────────────────────
+Separate panel with its own child tabs. Each child tab has its own state.
+Only 3 control types: Toggle, Dropdown, Textbox.
+The panel starts closed; a handle on the right edge opens it
+(handle appears once a child tab exists).
+
+local Combat = Window:CreateSecondaryTab("Combat")
+Combat:AddToggle(label, default, callback(bool), flag)
+Combat:AddDropdown(label, options, callback(choice), flag)
+Combat:AddTextbox(label, default, callback(text, enter), placeholder, flag)
+
+Window.Secondary:Open() / Close() / SelectTab("Name")
+Combat:Remove()
+
+Flag keys are namespaced: "secondary.<tabName>.<flag>"
+
+───────────────────────────────────────────────────
+6. THEMES AND LONG TEXT
+───────────────────────────────────────────────────
+Built-in: Cyber (default), Midnight, Crimson, Daylight, Terminal.
+Library:SetTheme("Midnight")   -- switches live, nothing resets
+Library:GetTheme() / GetThemes()
+Also in menu: Info panel ("i" tab) → THEME.
+
+Custom theme: Library:RegisterTheme({ Name=..., Colors={...}, Fonts={...}, CornerScale=1 })
+Load from file/URL: Library:LoadTheme("path/or/url")
+
+Long labels scroll instead of showing "...".
+Library:SetMarquee({ Enabled=true, Speed=30, Pause=1.2, Gap=28 })
+
+───────────────────────────────────────────────────
+7. LEFT DOCK
+───────────────────────────────────────────────────
+"i"  = Info/Settings: language (EN/VI), intro on/off, Save settings,
+       graphics/shader, theme, border, background, player info, ping, FPS.
+"fn" = Functions: checks which executor functions exist, can copy report.
+Only one panel open at a time.
+
+───────────────────────────────────────────────────
+8. NOTIFICATIONS
+───────────────────────────────────────────────────
+Library:Notify({
+    Type = "info"|"success"|"warning"|"error",
+    Title = "...", Content = "...", Duration = 4,
+    Color = Color3, Silent = false, SoundId = "rbxassetid://..."
+})
+Shortcuts: Library:Info / Success / Warning / Error(title, content, duration)
+
+───────────────────────────────────────────────────
+9. SAVING SETTINGS
+───────────────────────────────────────────────────
+A) AUTO-SAVE (v3.1, recommended)
+- Add SaveFolder in CreateWindow. That is all.
+- In menu: Info panel → SAVE → turn on "Save settings".
+- Saves every control (switch, textbox, slider, dropdowns, secondary UI).
+  Sections only if they have a flag. Buttons are not saved.
+- Restored on next run by calling Set() → your callbacks run.
+- Writes are debounced (0.5s). Destroy writes immediately.
+- Files: settings.json, settings.bak.json, settings.corrupt.json
+- Needs writefile/readfile in the executor.
+- Controls without a flag are matched by tab + type + label.
+  Give a flag if you may rename labels later.
+- Define callback functions BEFORE creating controls.
+- API: Window:SetSaveSettings(bool) GetSaveSettings() FlushSettings()
+       ClearSavedSettings() GetSettingsPath()
+
+B) MANUAL CONFIG
+Window:SaveConfig("name") / Window:LoadConfig("name")
+Saved to CyberVibe/<name>.json. Only controls with a flag are included.
+
+───────────────────────────────────────────────────
+10. DESTROY AND CLEANUP
+───────────────────────────────────────────────────
+Window:Destroy()                     -- with particle animation
+Window:Destroy({ Instant = true })   -- no animation
+Library:Destroy()                    -- all menus
+
+Destroy stops connections, loops, tweens, sounds, chat commands, restores
+lighting/shader, removes GUI. Safe to call many times. After it, all Window
+methods do nothing (check Window.Destroyed).
+
+Use these helpers so your own stuff is cleaned up automatically:
+  Window:Connect(signal, fn)         Window:Spawn(fn, ...)
+  Window:Delay(sec, fn, ...)         Window:Track(item)
+  Window:OnDestroy(fn)
+  Window:SetProperty(inst, prop, value)   Window:RestoreProperty(inst, prop)
+
+Lighting is restored only if the game did not change it meanwhile.
+
+───────────────────────────────────────────────────
+11. OTHER
+───────────────────────────────────────────────────
+Multiple windows: each CreateWindow is independent. Themes, language, and
+marquee settings are shared by all.
+Shader: Library:ApplyShader(name, 0..1) / ResetShader()
+        Window:CreateShaderTab() / Tab:AddShader(label, flag)
+Language: Library:SetLanguage("en"|"vi")
+Chat commands: /closemenu (hide all)  /openmenu (show all)
+
+───────────────────────────────────────────────────
+12. TROUBLESHOOTING
+───────────────────────────────────────────────────
+- Right panel missing → create at least one secondary tab, then click the handle.
+- Text shows "..." → Library:GetMarquee().Enabled must be true.
+- Values not restored → "Save settings" on? writefile/readfile available?
+  Check Window:GetSettingsPath(). Use flags.
+- Restored switch errors → define callback dependencies before the controls.
+- Lighting not restored → the game changed it itself.
+- Methods do nothing → window was destroyed; create a new one.
