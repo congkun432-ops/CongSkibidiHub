@@ -1,5 +1,5 @@
 local Library = {}
-Library.Version = "3,4"
+Library.Version = "3.2"
 
 local Players          = game:GetService("Players")
 local TweenService     = game:GetService("TweenService")
@@ -41,10 +41,10 @@ local PLACEHOLDER_COL  = Color3.fromRGB(98, 110, 132)
 local NOTIF_TEXT       = Color3.fromRGB(162, 174, 194)
 
 local NOTIFY_TYPES = {
-    info    = { Color = Color3.fromRGB(56, 189, 248),  Bg = Color3.fromRGB(16, 36, 52), Icon = "i",  Badge = "INFO", TitleKey = "n_info" },
-    success = { Color = Color3.fromRGB(52, 211, 153),  Bg = Color3.fromRGB(15, 42, 34), Icon = "✓",  Badge = "OK",   TitleKey = "n_success" },
-    warning = { Color = Color3.fromRGB(251, 191, 36),  Bg = Color3.fromRGB(48, 36, 14), Icon = "!",  Badge = "WARN", TitleKey = "n_warning" },
-    error   = { Color = Color3.fromRGB(248, 113, 113), Bg = Color3.fromRGB(48, 18, 22), Icon = "×",  Badge = "ERR",  TitleKey = "n_error" },
+    info    = { Icon = "ℹ", TitleKey = "n_info" },
+    success = { Color = Color3.fromRGB(80, 220, 120), Icon = "✔", TitleKey = "n_success" },
+    warning = { Color = Color3.fromRGB(255, 190, 60), Icon = "⚠", TitleKey = "n_warning" },
+    error   = { Color = Color3.fromRGB(255, 85, 85),  Icon = "✖", TitleKey = "n_error" },
 }
 
 local DEFAULT_SOUNDS = {
@@ -377,55 +377,14 @@ local function Hoverable(button)
     button.MouseLeave:Connect(function() Tween(button, info, { BackgroundColor3 = BG_CONTROL }) end)
 end
 
--- Forward declaration for the Interactive Assistant (Dynamic Island) engine.
--- Populated later in the file so all library modules can safely report telemetry & register real controls.
-local Assistant = {
-    _noop = true,
-    RegisterControl = function() return nil end,
-    UnregisterOwner = function() end,
-    NotifyToggle = function() end,
-    ReportError = function() end,
-    SetEnabled = function() end,
-    IsEnabled = function() return false end,
-    RefreshLang = function() end,
-    Destroy = function() end,
-}
-
-local function SanitizeErr(err)
-    local msg = tostring(err or "Unknown error")
-    msg = msg:gsub("[%c]+", " ")
-    if #msg > 140 then msg = msg:sub(1, 137) .. "..." end
-    return msg
-end
-
 local function SafeCall(cb, ...)
-    if type(cb) ~= "function" then return true end
-    local ok, err = xpcall(cb, function(e)
-        return SanitizeErr(e)
-    end, ...)
-    if not ok then
-        warn("[CyberVibe] " .. tostring(err))
-    end
-    return ok, err
-end
-
-local function TrackedCall(meta, cb, ...)
-    if type(cb) ~= "function" then return true end
-    local ok, err = xpcall(cb, function(e)
-        return SanitizeErr(e)
-    end, ...)
-    if not ok then
-        local label = (type(meta) == "table" and meta.name) or "Chức năng"
-        warn("[CyberVibe] [" .. tostring(label) .. "] " .. tostring(err))
-        if type(Assistant.ReportError) == "function" then
-            pcall(Assistant.ReportError, label, tostring(err), meta)
-        end
-    end
-    return ok, err
+    if type(cb) ~= "function" then return end
+    local ok, err = pcall(cb, ...)
+    if not ok then warn("[CyberVibe] " .. tostring(err)) end
 end
 
 local SETTINGS_FILE = "CyberVibe_Settings.json"
-local Settings      = { Language = "en", Intro = true, Assistant = true }
+local Settings      = { Language = "en", Intro = true, Assistant = false }
 local introPlayed   = false
 
 local function SaveSettings()
@@ -2153,7 +2112,7 @@ local STRINGS = {
         sec_border = "MENU BORDER", rainbow = "Rainbow",
         sec_bg = "MENU BACKGROUND", tile_icon = "Mini menu", tile_plain = "Plain",
         id_ph = "Image ID + Enter", bg_title = "Background", bg_invalid = "Invalid image ID",
-        sec_info = "INFO", sec_theme = "THEME", sec_title = "Extra", shader_label = "Shader", shader_intensity = "Intensity", shader_tab = "Graphics", md_none = "None", md_count = "%d selected", intro_s1 = "Setting up...", intro_s2 = "Connecting to server...", intro_s3 = "Downloading data...", intro_s4 = "Verifying...", intro_s5 = "Building interface...", intro_s6 = "Ready!",
+        sec_info = "INFO", assistant = "Assistant", sec_theme = "THEME", sec_title = "Extra", shader_label = "Shader", shader_intensity = "Intensity", shader_tab = "Graphics", md_none = "None", md_count = "%d selected", intro_s1 = "Setting up...", intro_s2 = "Connecting to server...", intro_s3 = "Downloading data...", intro_s4 = "Verifying...", intro_s5 = "Building interface...", intro_s6 = "Ready!",
         f_userid = "User ID", f_age = "Account age", f_plan = "Plan", f_team = "Team",
         f_hp = "Health", f_speed = "Walk speed", f_jump = "Jump power", f_pos = "Position",
         f_ping = "Ping", f_fps = "FPS",
@@ -2165,21 +2124,6 @@ local STRINGS = {
         err_nowrite = "Executor doesn't support writefile", err_encode = "Couldn't encode config",
         err_noread = "Executor doesn't support readfile", err_nofile = "Config file not found",
         err_badfile = "Config file is corrupted",
-        sec_assistant = "ASSISTANT",
-        assistant_toggle = "Interactive Assistant",
-        di_search_ph = "Search features...",
-        di_no_result = "No matching features found",
-        di_suggest_msg = "This feature looks pretty cool!",
-        di_suggest_enable = "Enable",
-        di_fps_msg = "This feature uses too much FPS, turn it off >.<",
-        di_fps_disable = "Turn off",
-        di_err_msg = "Error somewhere, feature isn't running!",
-        di_dismiss = "Dismiss",
-        di_close = "Close",
-        di_on = "ON",
-        di_off = "OFF",
-        di_run = "RUN",
-        di_hold_hint = "Hold pill to search • Click to interact",
     },
     vi = {
         n_info = "Thông Báo", n_success = "Thành Công", n_warning = "Cảnh Báo", n_error = "Lỗi",
@@ -2187,7 +2131,7 @@ local STRINGS = {
         sec_border = "VIỀN MENU", rainbow = "Cầu vồng",
         sec_bg = "NỀN MENU", tile_icon = "Menu nhỏ", tile_plain = "Trơn",
         id_ph = "ID ảnh + Enter", bg_title = "Hình nền", bg_invalid = "ID ảnh không hợp lệ",
-        sec_info = "THÔNG TIN", sec_theme = "GIAO DIỆN", sec_title = "Mở rộng", shader_label = "Shader", shader_intensity = "Cường độ", shader_tab = "Đồ họa", md_none = "Chưa chọn", md_count = "Đã chọn %d", intro_s1 = "Đang thiết lập...", intro_s2 = "Đang kết nối máy chủ...", intro_s3 = "Đang tải dữ liệu...", intro_s4 = "Đang xác thực...", intro_s5 = "Đang khởi tạo giao diện...", intro_s6 = "Hoàn tất!",
+        sec_info = "THÔNG TIN", assistant = "Trợ lý", sec_theme = "GIAO DIỆN", sec_title = "Mở rộng", shader_label = "Shader", shader_intensity = "Cường độ", shader_tab = "Đồ họa", md_none = "Chưa chọn", md_count = "Đã chọn %d", intro_s1 = "Đang thiết lập...", intro_s2 = "Đang kết nối máy chủ...", intro_s3 = "Đang tải dữ liệu...", intro_s4 = "Đang xác thực...", intro_s5 = "Đang khởi tạo giao diện...", intro_s6 = "Hoàn tất!",
         f_userid = "User ID", f_age = "Tuổi tài khoản", f_plan = "Gói", f_team = "Đội",
         f_hp = "Máu", f_speed = "Tốc độ chạy", f_jump = "Sức nhảy", f_pos = "Vị trí",
         f_ping = "Ping", f_fps = "FPS",
@@ -2199,21 +2143,6 @@ local STRINGS = {
         err_nowrite = "Executor không hỗ trợ writefile", err_encode = "Không thể mã hóa cấu hình",
         err_noread = "Executor không hỗ trợ readfile", err_nofile = "Không tìm thấy file cấu hình",
         err_badfile = "File cấu hình bị lỗi",
-        sec_assistant = "TRỢ LÝ",
-        assistant_toggle = "Trợ lý tương tác",
-        di_search_ph = "Tìm kiếm chức năng...",
-        di_no_result = "Không tìm thấy chức năng nào",
-        di_suggest_msg = "Chức năng này có vẻ hay đấy!",
-        di_suggest_enable = "Bật ngay",
-        di_fps_msg = "Chức năng này tốn FPS quá, tắt đi nhé >.<",
-        di_fps_disable = "Tắt nhanh",
-        di_err_msg = "Lỗi ở đâu đó, chức năng không chạy!",
-        di_dismiss = "Bỏ qua",
-        di_close = "Đóng",
-        di_on = "BẬT",
-        di_off = "TẮT",
-        di_run = "CHẠY",
-        di_hold_hint = "Nhấn giữ để mở tìm kiếm • Click để tương tác",
     },
 }
 
@@ -2357,45 +2286,1236 @@ local function PlayNotifySound(customId)
     end)
 end
 
-local NOTIF_W = 264
+-- ════════════════════════════════════════════════════════════════════
+--  INTERACTIVE ASSISTANT - "Dynamic Island"
+--  * The control registry is pure data and always available.
+--  * GUI, connections and monitoring exist ONLY while the assistant is on.
+--  * One Heartbeat drives everything: no extra threads or loops.
+--  * The island never expands by itself: only a long press opens it.
+-- ════════════════════════════════════════════════════════════════════
+local Assist = (function(Env)
+    local A = {}
 
-local function GetNotifWidth()
-    local ok, vp = pcall(GetViewport)
-    if ok and vp and vp.X > 0 then
-        return math.clamp(math.floor(vp.X - 24), 210, NOTIF_W)
+    local HOLD_TIME, MOVE_LIMIT = 0.45, 12
+    local IDLE_TIME, AMBIENT_LEN, AMBIENT_GAP = 40, 14, 18
+    local FPS_DROP_RATIO, FPS_DROP_MIN, FPS_SUSTAIN = 0.75, 8, 15
+    local MAX_RESULTS = 25
+
+    local RED    = Color3.fromRGB(255, 78, 88)
+    local ORANGE = Color3.fromRGB(255, 159, 48)
+    local GREEN  = Color3.fromRGB(64, 224, 128)
+    local INK    = Color3.fromRGB(240, 246, 255)
+    local MUTED  = Color3.fromRGB(142, 150, 168)
+    local PINK   = Color3.fromRGB(255, 122, 160)
+    local ICE    = Color3.fromRGB(150, 215, 255)
+
+    local TEXT = {
+        vi = {
+            search = "Tìm chức năng...", empty = "Không tìm thấy chức năng nào",
+            hint = "Gõ tên chức năng để tìm", more = "Còn %d kết quả, hãy gõ thêm",
+            suggest = "Chức năng này có vẻ hay đấy!", heavy = "Chức năng này tốn FPS quá, tắt đi nhé >.<",
+            broken = "Lỗi ở đâu đó, chức năng không chạy!",
+            on = "Đang bật", off = "Đang tắt", run = "Chạy", open = "Mở", enable = "Bật",
+            disable = "Tắt", quickoff = "Tắt ngay", skip = "Bỏ qua", find = "Xem", done = "Đã chạy", failed = "Lỗi!",
+            holdMe = "Giữ để xem nhé",
+            chat = { "Hello!", "Bạn khỏe không?", "Hôm nay chơi vui nhé!", "Tôi vẫn ở đây nè!",
+                "Đừng quên nghỉ ngơi nhé!", "Hình như bạn đang bận nhỉ…" },
+        },
+        en = {
+            search = "Search features...", empty = "No matching feature",
+            hint = "Type a feature name", more = "%d more, keep typing",
+            suggest = "This feature looks fun!", heavy = "This feature eats FPS, turn it off >.<",
+            broken = "Something broke, the feature did not run!",
+            on = "On", off = "Off", run = "Run", open = "Open", enable = "Enable",
+            disable = "Disable", quickoff = "Turn off", skip = "Dismiss", find = "Show", done = "Done", failed = "Error!",
+            holdMe = "Hold to see",
+            chat = { "Hello!", "How are you?", "Have fun today!", "I'm still here!",
+                "Remember to take a break!", "You seem busy…" },
+        },
+    }
+
+    local function T() return TEXT[Env.Lang()] or TEXT.en end
+
+    ----------------------------------------------------------- registry
+    local records = {}
+    local listeners = {}
+    local enabled = false
+    local S = nil          -- live state; nil while the assistant is off
+    local rng = Random.new()
+
+    local UPPER = "À Á Ả Ã Ạ Ă Ằ Ắ Ẳ Ẵ Ặ Â Ầ Ấ Ẩ Ẫ Ậ Đ È É Ẻ Ẽ Ẹ Ê Ề Ế Ể Ễ Ệ Ì Í Ỉ Ĩ Ị Ò Ó Ỏ Õ Ọ Ô Ồ Ố Ổ Ỗ Ộ Ơ Ờ Ớ Ở Ỡ Ợ Ù Ú Ủ Ũ Ụ Ư Ừ Ứ Ử Ữ Ự Ỳ Ý Ỷ Ỹ Ỵ"
+    local LOWER = "à á ả ã ạ ă ằ ắ ẳ ẵ ặ â ầ ấ ẩ ẫ ậ đ è é ẻ ẽ ẹ ê ề ế ể ễ ệ ì í ỉ ĩ ị ò ó ỏ õ ọ ô ồ ố ổ ỗ ộ ơ ờ ớ ở ỡ ợ ù ú ủ ũ ụ ư ừ ứ ử ữ ự ỳ ý ỷ ỹ ỵ"
+    local foldMap = {}
+    do
+        local low = {}
+        for c in LOWER:gmatch("%S+") do low[#low + 1] = c end
+        local i = 0
+        for c in UPPER:gmatch("%S+") do
+            i = i + 1
+            foldMap[c] = low[i]
+        end
     end
-    return NOTIF_W
-end
+    local function Fold(s)
+        return (string.lower(tostring(s)):gsub(utf8.charpattern, foldMap))
+    end
+
+    local function Alive(rec)
+        return not rec.dead and rec.ready and rec.row ~= nil and rec.row.Parent ~= nil
+    end
+
+    local function ReadState(rec)
+        if not rec.get then return nil end
+        local ok, v = pcall(rec.get)
+        if ok then return v end
+        return nil
+    end
+
+    local function Dirty()
+        if S then S.dirty = true end
+    end
+
+    local function CleanError(msg)
+        local s = tostring(msg):gsub("[%c]+", " ")
+        if #s > 150 then
+            local cut = 147
+            while cut > 1 and (s:byte(cut + 1) or 0) >= 128 and (s:byte(cut + 1) or 0) < 192 do cut = cut - 1 end
+            s = s:sub(1, cut) .. "..."
+        end
+        return s
+    end
+
+    local function SetError(rec, msg, arg)
+        rec.error = CleanError(msg)
+        rec.errorArg = arg
+        rec.errorSerial = (rec.errorSerial or 0) + 1
+        Dirty()
+    end
+
+    local function ClearError(rec, arg)
+        -- turning a broken switch OFF successfully does not prove that ON works
+        if rec.error and (rec.kind ~= "switch" or rec.errorArg == arg) then
+            rec.error = nil
+            Dirty()
+        end
+    end
+
+    function A.NewRecord(window, kind, name, path, row, reveal)
+        local rec = { win = window, kind = kind, name = tostring(name), path = (tostring(path or ""):gsub("^tab:", ""):gsub("/", " › ")), row = row, reveal = reveal }
+        records[#records + 1] = rec
+        return rec
+    end
+
+    function A.Publish(rec, get, run)
+        rec.get, rec.run, rec.ready = get, run, true
+        if rec.kind == "switch" then rec.on = ReadState(rec) == true end
+        Dirty()
+    end
+
+    local OnSwitch -- forward
+
+    -- isolates a control callback: the error is recorded, then re-raised so the
+    -- library's own SafeCall still reports it exactly as before
+    function A.Wrap(rec, cb)
+        if type(cb) ~= "function" then return cb end
+        return function(...)
+            local first = ...
+            if rec.kind == "switch" then pcall(OnSwitch, rec, first == true) end
+            local res = table.pack(xpcall(cb, function(m) return tostring(m) end, ...))
+            if res[1] then
+                pcall(ClearError, rec, first)
+                return table.unpack(res, 2, res.n)
+            end
+            pcall(SetError, rec, res[2], first)
+            error(res[2], 0)
+        end
+    end
+
+    -- for scripts whose own loops fail outside a control callback
+    function A.Report(name, message)
+        local target = Fold(name)
+        for _, rec in ipairs(records) do
+            if Alive(rec) and Fold(rec.name) == target then
+                SetError(rec, message, true)
+                return true
+            end
+        end
+        return false
+    end
+
+    function A.RemoveWindow(window)
+        for i = #records, 1, -1 do
+            if records[i].win == window then
+                records[i].dead = true
+                table.remove(records, i)
+            end
+        end
+        Dirty()
+    end
+
+    ----------------------------------------------------------- FPS monitor
+    local function Median(list, from)
+        local copy = {}
+        for i = from or 1, #list do copy[#copy + 1] = list[i] end
+        table.sort(copy)
+        return copy[math.ceil(#copy / 2)] or 0
+    end
+
+    OnSwitch = function(rec, on)
+        if rec.on == on then return end
+        rec.on = on
+        Dirty()
+        if not S then return end
+        local M = S.fps
+        if on and S.suggest == rec then S.suggest = nil end
+        -- two features changing close together cannot be told apart
+        local crowded = M.test ~= nil or (S.now - M.lastChange) < 3
+        M.lastChange = S.now
+        if M.test then M.test = nil end
+        if M.watch then M.watch = nil end
+        if not on then
+            if M.warn == rec then M.warn = nil end
+            return
+        end
+        if not crowded and not rec.fpsIgnored and #M.samples >= 4 then
+            M.test = { rec = rec, base = Median(M.samples), skip = 2, got = {} }
+        end
+    end
+
+    local function FpsSample(fps)
+        local M = S.fps
+        local samples = M.samples
+        samples[#samples + 1] = fps
+        if #samples > 6 then table.remove(samples, 1) end
+
+        local test = M.test
+        if test then
+            if test.skip > 0 then
+                test.skip = test.skip - 1
+            else
+                test.got[#test.got + 1] = fps
+                if #test.got >= 5 then
+                    M.test = nil
+                    local limit, low = test.base * FPS_DROP_RATIO, 0
+                    for _, v in ipairs(test.got) do
+                        if v < limit then low = low + 1 end
+                    end
+                    if low >= 4 and test.base - Median(test.got) >= FPS_DROP_MIN then
+                        local rec = test.rec
+                        rec.fpsHits = (rec.fpsHits or 0) + 1
+                        if rec.fpsHits >= 2 then
+                            M.warn, M.warnBase = rec, test.base
+                        else
+                            M.watch = { rec = rec, base = test.base, n = 0, low = 0 }
+                        end
+                        Dirty()
+                    else
+                        test.rec.fpsHits = 0
+                    end
+                end
+            end
+        end
+
+        local watch = M.watch
+        if watch then
+            watch.n = watch.n + 1
+            if fps < watch.base * FPS_DROP_RATIO and watch.base - fps >= FPS_DROP_MIN then
+                watch.low = watch.low + 1
+            end
+            if watch.n >= FPS_SUSTAIN then
+                M.watch = nil
+                if watch.low >= FPS_SUSTAIN - 2 then
+                    M.warn, M.warnBase = watch.rec, watch.base
+                    Dirty()
+                end
+            end
+        end
+
+        if M.warn and #samples >= 5 then
+            local recovered = true
+            for i = #samples - 4, #samples do
+                if samples[i] < M.warnBase * 0.85 then recovered = false end
+            end
+            if recovered then
+                M.warn = nil
+                Dirty()
+            end
+        end
+    end
+
+    ----------------------------------------------------------- drawing kit
+    local function New(class, props, parent) return Env.New(class, props, parent) end
+
+    local function Round(inst, radius)
+        return New("UICorner", { CornerRadius = radius or UDim.new(1, 0) }, inst)
+    end
+
+    local function Tw(inst, time, props, style, dir)
+        return Env.Tween(inst, TweenInfo.new(time, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out), props)
+    end
+
+    local function Box(parent, x, y, w, h, color, z, rot)
+        local f = New("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(x, y),
+            Size = UDim2.fromOffset(w, h), BackgroundColor3 = color or INK, ZIndex = z or 12,
+            Rotation = rot or 0,
+        }, parent)
+        Round(f)
+        return f
+    end
+
+    -- half of a stroked circle, clipped: smile / frown / ^ eye
+    local function Arc(parent, x, y, d, bottom)
+        local clip = New("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(x, y),
+            Size = UDim2.fromOffset(d + 4, d / 2 + 2), BackgroundTransparency = 1,
+            ClipsDescendants = true, ZIndex = 12,
+        }, parent)
+        local ring = New("Frame", {
+            Position = UDim2.fromOffset(2, bottom and -d / 2 or 2), Size = UDim2.fromOffset(d, d),
+            BackgroundTransparency = 1, ZIndex = 12,
+        }, clip)
+        Round(ring)
+        New("UIStroke", { Color = INK, Thickness = 1.6 }, ring)
+        return clip
+    end
+
+    local function BuildFace(holder)
+        local F = { eyes = {}, brows = {}, blush = {} }
+        for i, x in ipairs({ 15, 33 }) do
+            local side = i == 1 and 1 or -1
+            local eye = {
+                x = x,
+                dot = Box(holder, x, 8, 5, 7),
+                arc = Arc(holder, x, 8, 7, false),
+                chevA = Box(holder, x, 6, 7, 2, INK, 12, 28 * side),
+                chevB = Box(holder, x, 10, 7, 2, INK, 12, -28 * side),
+            }
+            F.eyes[i] = eye
+            F.brows[i] = Box(holder, x, 1, 8, 2, INK, 12, 22 * side)
+        end
+        F.smile = Arc(holder, 24, 17, 9, true)
+        F.frown = Arc(holder, 24, 17, 9, false)
+        F.flat = Box(holder, 24, 17, 8, 2)
+        F.open = Box(holder, 24, 17, 5, 5)
+        for i = 1, 6 do
+            local x = i <= 3 and (2 + i * 3) or (31 + i * 3)
+            F.blush[i] = Box(holder, x, 15, 1.5, 6, PINK, 12, 32)
+        end
+        return F
+    end
+
+    local MOODS = {
+        normal   = { eye = "dot", w = 5, h = 7, mouth = "smile" },
+        happy    = { eye = "arc", mouth = "smile" },
+        annoyed  = { eye = "dot", w = 9, h = 2, mouth = "flat" },          -- -_-
+        angry    = { eye = "dot", w = 5, h = 5, mouth = "frown", brows = true }, -- >:(
+        shy      = { eye = "chevron", mouth = "flat", blush = true },      -- >.<  ///
+        sleepy   = { eye = "dot", w = 7, h = 3, mouth = "flat" },
+        yawn     = { eye = "dot", w = 8, h = 2, mouth = "open", open = 9 },
+        confused = { eye = "dot", w = 6, h = 6, mouth = "flat", uneven = true },
+        cold     = { eye = "chevron", mouth = "frown" },
+        sad      = { eye = "dot", w = 5, h = 6, mouth = "frown" },
+        wow      = { eye = "dot", w = 7, h = 8, mouth = "open", open = 5 },
+        relax    = { eye = "arc", mouth = "flat" },
+    }
+
+    local function SetMood(name)
+        if S.mood == name then return end
+        S.mood = name
+        local m, F = MOODS[name] or MOODS.normal, S.face
+        for i, eye in ipairs(F.eyes) do
+            eye.dot.Visible = m.eye == "dot"
+            eye.arc.Visible = m.eye == "arc"
+            eye.chevA.Visible = m.eye == "chevron"
+            eye.chevB.Visible = m.eye == "chevron"
+            if m.eye == "dot" then
+                local w, h = m.w, m.h
+                if m.uneven and i == 2 then w, h = w - 2, h - 2 end
+                Tw(eye.dot, 0.18, { Size = UDim2.fromOffset(w, h) })
+            end
+            F.brows[i].Visible = m.brows == true
+        end
+        F.smile.Visible = m.mouth == "smile"
+        F.frown.Visible = m.mouth == "frown"
+        F.flat.Visible = m.mouth == "flat"
+        F.open.Visible = m.mouth == "open"
+        if m.mouth == "open" then
+            F.open.Size = UDim2.fromOffset(4, 2)
+            Tw(F.open, 0.6, { Size = UDim2.fromOffset(m.open * 0.8, m.open) }, Enum.EasingStyle.Sine)
+        end
+        for _, b in ipairs(F.blush) do b.Visible = m.blush == true end
+    end
+
+    local function AlertState()
+        local err
+        for _, rec in ipairs(records) do
+            if rec.error and Alive(rec) then err = rec break end
+        end
+        local heavy = S.fps.warn
+        if heavy and not (Alive(heavy) and heavy.on) then heavy = nil end
+        local sug = S.suggest
+        if sug and not (Alive(sug) and ReadState(sug) == false) then sug = nil end
+        return err, heavy, sug
+    end
+
+    local function CurrentMood()
+        if S.temp and S.now < S.tempUntil then return S.temp end
+        if S.ambient then return S.ambientMood end
+        if S.hasError then return "sad" end
+        return "normal"
+    end
+
+    local function TempMood(name, seconds)
+        S.temp, S.tempUntil = name, S.now + seconds
+        SetMood(name)
+    end
+
+    ----------------------------------------------------------- ambient
+    local AMBIENTS = { "snow", "rain", "frost", "dizzy", "glitch", "sleepy", "relax", "stars" }
+    local AMBIENT_MOOD = {
+        snow = "happy", rain = "sad", frost = "cold", dizzy = "confused",
+        glitch = "wow", sleepy = "sleepy", relax = "relax", stars = "wow",
+    }
+
+    local function HideParticles()
+        for _, p in ipairs(S.particles) do
+            p.f.Visible = false
+        end
+        S.zed.Visible = false
+        S.pill.Position = UDim2.fromOffset(0, 0)
+        S.face.eyes[1].dot.Position = UDim2.fromOffset(15, 8)
+        S.face.eyes[2].dot.Position = UDim2.fromOffset(33, 8)
+        S.faceHolder.Rotation = 0
+        Tw(S.stroke, 0.6, { Color = INK, Transparency = 0.84 })
+        Tw(S.glow, 0.6, { Transparency = 1 })
+        Tw(S.scale, 0.4, { Scale = 1 })
+    end
+
+    local function StopAmbient()
+        if not S.ambient then return end
+        S.ambient = nil
+        HideParticles()
+        SetMood(CurrentMood())
+    end
+
+    local function ResetParticle(p, kind, initial)
+        local w = S.size.x
+        p.x = rng:NextNumber(-22, w + 22)
+        p.phase = rng:NextNumber(0, 6.28)
+        local f = p.f
+        f.Rotation = 0
+        if kind == "snow" then
+            local d = rng:NextNumber(2, 4.5)
+            p.y, p.vy, p.vx = rng:NextNumber(-6, initial and 60 or 4), rng:NextNumber(10, 22), 0
+            f.Size = UDim2.fromOffset(d, d)
+            f.BackgroundColor3 = INK
+        elseif kind == "rain" then
+            p.y, p.vy, p.vx = rng:NextNumber(-10, initial and 60 or 0), rng:NextNumber(90, 135), -18
+            f.Size = UDim2.fromOffset(1.2, rng:NextNumber(7, 11))
+            f.BackgroundColor3 = ICE
+            f.Rotation = 9
+        elseif kind == "stars" then
+            p.y, p.vy, p.vx = rng:NextNumber(-4, 52), 0, 0
+            p.life = rng:NextNumber(1.2, 2.6)
+            p.age = initial and rng:NextNumber(0, p.life) or 0
+            f.Size = UDim2.fromOffset(3, 3)
+            f.BackgroundColor3 = Color3.fromRGB(255, 232, 160)
+            f.Rotation = 45
+        end
+    end
+
+    local function StartAmbient(kind)
+        S.ambient, S.ambientUntil, S.ambientT = kind, S.now + AMBIENT_LEN, 0
+        S.ambientMood = AMBIENT_MOOD[kind]
+        SetMood(CurrentMood())
+        local lowFps = (S.fps.samples[#S.fps.samples] or 60) < 30
+        if kind == "snow" or kind == "rain" or kind == "stars" then
+            for i, p in ipairs(S.particles) do
+                p.f.Visible = not lowFps or i <= 5
+                ResetParticle(p, kind, i % 2 == 0)
+            end
+        elseif kind == "frost" then
+            -- icicles hanging from the lower rim
+            for i = 1, 9 do
+                local p = S.particles[i]
+                p.f.Visible = true
+                p.f.Rotation = 0
+                p.f.BackgroundColor3 = ICE
+                p.f.BackgroundTransparency = 0.25
+                p.f.Size = UDim2.fromOffset(3, 0)
+                p.f.Position = UDim2.fromOffset(S.size.x * (i / 10), S.size.y - 1)
+                Tw(p.f, 1.2 + i * 0.12, { Size = UDim2.fromOffset(2 + i % 2, 4 + (i * 5) % 9) })
+            end
+            Tw(S.stroke, 1.5, { Color = ICE, Transparency = 0.2 })
+            Tw(S.glow, 1.5, { Color = ICE, Transparency = 0.8 })
+        elseif kind == "relax" then
+            Tw(S.glow, 1.5, { Color = Color3.fromRGB(170, 140, 255), Transparency = 0.7 })
+        elseif kind == "glitch" then
+            for i = 1, 6 do
+                local p = S.particles[i]
+                p.f.Rotation = 0
+                p.f.BackgroundColor3 = (i % 2 == 0) and Color3.fromRGB(0, 240, 255) or Color3.fromRGB(255, 50, 170)
+            end
+        end
+    end
+
+    local function AmbientStep(dt)
+        local kind, t = S.ambient, S.ambientT + dt
+        S.ambientT = t
+        local fade = math.min(t / 1.2, 1, math.max(0, (S.ambientUntil - S.now) / 1.2))
+        if kind == "snow" or kind == "rain" or kind == "stars" then
+            for _, p in ipairs(S.particles) do
+                if p.f.Visible then
+                    local alpha
+                    if kind == "stars" then
+                        p.age = p.age + dt
+                        if p.age > p.life then ResetParticle(p, kind) end
+                        local k = math.sin(math.pi * math.min(p.age / p.life, 1))
+                        alpha = k
+                        p.f.Size = UDim2.fromOffset(1 + 3 * k, 1 + 3 * k)
+                    else
+                        p.y = p.y + p.vy * dt
+                        p.x = p.x + (p.vx + (kind == "snow" and math.sin(t * 1.7 + p.phase) * 9 or 0)) * dt
+                        if p.y > 68 then ResetParticle(p, kind) end
+                        alpha = math.clamp((68 - p.y) / 26, 0, 1)
+                    end
+                    p.f.Position = UDim2.fromOffset(p.x, p.y)
+                    p.f.BackgroundTransparency = 1 - alpha * fade * 0.85
+                end
+            end
+        elseif kind == "frost" then
+            local burst = (t % 3.2) < 0.7
+            S.pill.Position = UDim2.fromOffset(burst and math.sin(t * 70) * 1.4 or 0, 0)
+        elseif kind == "dizzy" then
+            S.face.eyes[1].dot.Position = UDim2.fromOffset(15 + math.sin(t * 3.1) * 3, 8 + math.cos(t * 3.1) * 2)
+            S.face.eyes[2].dot.Position = UDim2.fromOffset(33 + math.cos(t * 2.2) * 3, 8 + math.sin(t * 2.2) * 2)
+            S.faceHolder.Rotation = math.sin(t * 1.6) * 7
+        elseif kind == "glitch" then
+            local active = (t % 1.8) < 0.3
+            S.pill.Position = UDim2.fromOffset(active and rng:NextInteger(-3, 3) or 0, active and rng:NextInteger(-1, 1) or 0)
+            S.stroke.Color = active and Color3.fromRGB(0, 240, 255) or INK
+            for i = 1, 6 do
+                local f = S.particles[i].f
+                f.Visible = active
+                if active then
+                    f.Size = UDim2.fromOffset(rng:NextInteger(10, 46), rng:NextInteger(1, 3))
+                    f.Position = UDim2.fromOffset(rng:NextInteger(0, S.size.x), rng:NextInteger(0, S.size.y))
+                    f.BackgroundTransparency = rng:NextNumber(0.2, 0.6)
+                end
+            end
+        elseif kind == "sleepy" then
+            local cycle = t % 6
+            if cycle > 3.4 and cycle < 4.8 then SetMood("yawn") else SetMood("sleepy") end
+            local k = (t % 2.4) / 2.4
+            S.zed.Visible = true
+            S.zed.Position = UDim2.fromOffset(S.size.x - 8 + k * 16, 20 - k * 22)
+            S.zed.TextTransparency = 1 - math.sin(math.pi * k) * fade
+            S.zed.TextSize = 9 + math.floor(k * 6)
+            S.scale.Scale = 1 + math.sin(t * 1.3) * 0.015
+        elseif kind == "relax" then
+            S.scale.Scale = 1 + math.sin(t * 1.5) * 0.03
+        end
+    end
+
+    ----------------------------------------------------------- layout
+    local function Layout(instant)
+        local vp = Env.GetViewport()
+        local w, h, radius, faceX, faceY = 124, 34, 17, 62, 17
+        if S.state == "peek" then
+            w, faceX = math.min(236, vp.X - 24), 32
+        elseif S.state == "expanded" then
+            w = math.floor(math.min(340, vp.X - 24))
+            h = math.floor(math.clamp(vp.Y - 70, 190, 300))
+            radius, faceX, faceY = 24, 34, 25
+        elseif S.shy and S.now < S.shy then
+            w, h, radius, faceX, faceY = 74, 28, 14, 37, 14
+        end
+        S.size = { x = w, y = h }
+        local time = instant and 0 or 0.42
+        local style = S.state == "expanded" and Enum.EasingStyle.Quint or Enum.EasingStyle.Back
+        Tw(S.root, time, { Size = UDim2.fromOffset(w, h) }, style)
+        Tw(S.corner, time, { CornerRadius = UDim.new(0, radius) })
+        Tw(S.glowCorner, time, { CornerRadius = UDim.new(0, radius) })
+        Tw(S.faceHolder, time, { Position = UDim2.fromOffset(faceX, faceY) })
+        S.hit.Size = S.state == "expanded" and UDim2.fromOffset(60, 50) or UDim2.new(1, 0, 1, 0)
+        S.label.Visible = S.state == "peek"
+        S.panel.Visible = S.state == "expanded"
+        S.dots.Visible = S.state == "compact" and not (S.shy and S.now < S.shy)
+    end
+
+    local function Peek(text, seconds)
+        if S.state == "expanded" then return end
+        S.state, S.peekUntil = "peek", S.now + seconds
+        S.label.Text = text
+        S.label.TextTransparency = 1
+        Layout()
+        Tw(S.label, 0.35, { TextTransparency = 0 })
+    end
+
+    ----------------------------------------------------------- panel
+    local function MakeItem(index)
+        local item = {}
+        local frame = New("Frame", {
+            BackgroundColor3 = Color3.fromRGB(28, 30, 38), ZIndex = 13, LayoutOrder = index,
+        }, S.list)
+        Round(frame, UDim.new(0, 12))
+        item.frame = frame
+        item.dot = Box(frame, 11, 13, 7, 7, GREEN, 14)
+        item.title = New("TextLabel", {
+            BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = INK,
+            TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 14,
+        }, frame)
+        item.sub = New("TextLabel", {
+            BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = MUTED,
+            TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+            TextWrapped = true, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 14,
+        }, frame)
+        for n = 1, 2 do
+            local b = New("TextButton", {
+                AnchorPoint = Vector2.new(1, 1), Size = UDim2.fromOffset(64, 26), AutoButtonColor = true,
+                Font = Enum.Font.GothamBold, TextSize = 11, ZIndex = 15, Text = "",
+            }, frame)
+            Round(b, UDim.new(0, 9))
+            item["b" .. n] = b
+            S.jan:Connect(b.MouseButton1Click, function()
+                local fn = item["act" .. n]
+                if fn then
+                    local ok, err = pcall(fn, b)
+                    if not ok then warn("[CyberVibe] assistant action: " .. tostring(err)) end
+                    Dirty()
+                end
+            end)
+        end
+        return item
+    end
+
+    local function Item(index)
+        local item = S.items[index]
+        if not item then
+            item = MakeItem(index)
+            S.items[index] = item
+        end
+        item.frame.Visible = true
+        return item
+    end
+
+    local function Button(item, n, text, color, fn)
+        local b = item["b" .. n]
+        b.Visible = text ~= nil
+        item["act" .. n] = fn
+        if not text then return end
+        b.Text = text
+        b.BackgroundColor3 = color or Color3.fromRGB(48, 52, 66)
+        b.TextColor3 = color and Color3.fromRGB(8, 10, 14) or INK
+    end
+
+    local function Collapse()
+        if not S or S.state ~= "expanded" then return end
+        pcall(function() S.search:ReleaseFocus() end)
+        S.state, S.lastTouch = "compact", S.now
+        SetMood(CurrentMood())
+        Layout()
+    end
+
+    local function Locate(rec)
+        Collapse()
+        if Alive(rec) and rec.reveal then
+            local ok, err = pcall(rec.reveal, rec.row)
+            if not ok then warn("[CyberVibe] assistant locate: " .. tostring(err)) end
+        end
+    end
+
+    local function RunRecord(rec, button)
+        if not Alive(rec) then return end
+        if rec.kind ~= "switch" and rec.kind ~= "button" then return Locate(rec) end
+        local before = rec.errorSerial
+        local ok = pcall(rec.run)
+        if not ok or rec.errorSerial ~= before then
+            TempMood("sad", 2)
+            if button then button.Text = T().failed end
+        elseif rec.kind == "button" and button then
+            button.Text = T().done
+        end
+    end
+
+    local function CardItem(index, color, rec, message, detail)
+        local item = Item(index)
+        item.frame.Size = UDim2.new(1, -4, 0, detail and 104 or 88)
+        item.dot.BackgroundColor3 = color
+        item.dot.Visible = true
+        item.title.Position = UDim2.fromOffset(21, 5)
+        item.title.Size = UDim2.new(1, -28, 0, 16)
+        item.title.Text = rec.name
+        item.sub.Position = UDim2.fromOffset(10, 23)
+        item.sub.Size = UDim2.new(1, -18, 0, detail and 46 or 30)
+        item.sub.Text = detail and (message .. "\n" .. detail) or message
+        item.b1.Position = UDim2.new(1, -8, 1, -7)
+        item.b2.Position = UDim2.new(1, -80, 1, -7)
+        return item
+    end
+
+    local function Render()
+        S.dirty = false
+        local str = T()
+        local query = Fold(S.search.Text):gsub("^%s+", ""):gsub("%s+$", "")
+        local count, note = 0, nil
+
+        if query == "" then
+            local err, heavy, sug = AlertState()
+            for _, rec in ipairs(records) do
+                if rec.error and Alive(rec) and count < 5 then
+                    count = count + 1
+                    local item = CardItem(count, RED, rec, str.broken, rec.error)
+                    Button(item, 1, str.find, nil, function() Locate(rec) end)
+                    Button(item, 2, str.skip, nil, function() rec.error = nil end)
+                end
+            end
+            if heavy then
+                count = count + 1
+                local item = CardItem(count, ORANGE, heavy, str.heavy)
+                Button(item, 1, str.quickoff, ORANGE, function(b)
+                    if heavy.on then RunRecord(heavy, b) end
+                    S.fps.warn = nil
+                end)
+                Button(item, 2, str.skip, nil, function()
+                    heavy.fpsIgnored = true
+                    S.fps.warn = nil
+                end)
+            end
+            if sug then
+                count = count + 1
+                local item = CardItem(count, GREEN, sug, str.suggest)
+                Button(item, 1, str.enable, GREEN, function(b)
+                    if ReadState(sug) == false then RunRecord(sug, b) end
+                    S.suggest = nil
+                end)
+                Button(item, 2, str.skip, nil, function()
+                    sug.noSuggest = true
+                    S.suggest = nil
+                end)
+            end
+            if count == 0 then note = str.hint end
+        else
+            local total = 0
+            for _, rec in ipairs(records) do
+                if Alive(rec) and Fold(rec.name):find(query, 1, true) then
+                    total = total + 1
+                    if count < MAX_RESULTS then
+                        count = count + 1
+                        local item = Item(count)
+                        item.frame.Size = UDim2.new(1, -4, 0, 42)
+                        item.title.Position = UDim2.fromOffset(21, 5)
+                        item.title.Size = UDim2.new(1, -126, 0, 17)
+                        item.title.Text = rec.name
+                        item.sub.Position = UDim2.fromOffset(10, 24)
+                        item.sub.Size = UDim2.new(1, -112, 0, 13)
+                        local state = ReadState(rec)
+                        local sub = rec.path
+                        item.dot.Visible = true
+                        item.dot.BackgroundColor3 = rec.error and RED or (state == true and Env.Pal.Accent or MUTED)
+                        item.b1.Position = UDim2.new(1, -8, 1, -8)
+                        item.b2.Position = UDim2.new(1, -76, 1, -8)
+                        if rec.kind == "switch" then
+                            sub = (state and str.on or str.off) .. " · " .. sub
+                            Button(item, 1, state and str.disable or str.enable, (not state) and Env.Pal.Accent or nil,
+                                function(b) RunRecord(rec, b) end)
+                        elseif rec.kind == "button" then
+                            Button(item, 1, str.run, Env.Pal.Accent, function(b) RunRecord(rec, b) end)
+                        else
+                            if type(state) == "table" then
+                                local parts = {}
+                                for i, v in ipairs(state) do parts[i] = tostring(v) end
+                                state = table.concat(parts, ", ")
+                            end
+                            if state ~= nil and state ~= "" then sub = tostring(state) .. " · " .. sub end
+                            Button(item, 1, str.open, nil, function() Locate(rec) end)
+                        end
+                        Button(item, 2, nil)
+                        item.sub.Text = sub
+                    end
+                end
+            end
+            if total == 0 then
+                note = str.empty
+            elseif total > count then
+                note = string.format(str.more, total - count)
+            end
+        end
+
+        for i = count + 1, #S.items do
+            local item = S.items[i]
+            item.frame.Visible = false
+            item.act1, item.act2 = nil, nil
+        end
+        S.note.Visible = note ~= nil
+        S.note.Text = note or ""
+    end
+
+    local function Expand()
+        StopAmbient()
+        S.state = "expanded"
+        S.search.Text = ""
+        S.search.PlaceholderText = T().search
+        S.temp = nil
+        SetMood(S.hasError and "sad" or "happy")
+
+        -- opening again and again makes it bashful (it never locks)
+        local opens = S.opens
+        opens[#opens + 1] = S.now
+        while opens[1] and S.now - opens[1] > 20 do table.remove(opens, 1) end
+        if #opens >= 4 then
+            table.clear(opens)
+            S.shyPending = true
+            TempMood("shy", 2.5)
+        end
+        Layout()
+        Render()
+        S.list.CanvasPosition = Vector2.new(0, 0)
+    end
+
+    local function CloseByUser()
+        Collapse()
+        if S.shyPending then
+            S.shyPending = false
+            S.shy = S.now + 3.5
+            TempMood("shy", 3.5)
+            Layout()
+        end
+    end
+
+    local function Click()
+        if S.state == "expanded" then return CloseByUser() end
+        local clicks = S.clicks
+        clicks[#clicks + 1] = S.now
+        while clicks[1] and S.now - clicks[1] > 3 do table.remove(clicks, 1) end
+        Tw(S.scale, 0.08, { Scale = 1.07 })
+        S.bounceAt = S.now + 0.09
+        if #clicks >= 9 then
+            TempMood("angry", 3)
+        elseif #clicks >= 5 then
+            TempMood("annoyed", 2.5)
+        else
+            TempMood("happy", 1.2)
+            local err, heavy, sug = AlertState()
+            if S.state == "peek" then
+                S.state = "compact"
+                Layout()
+            elseif err or heavy or sug then
+                Peek(T().holdMe, 2.4)
+            elseif #clicks == 1 then
+                local chat = T().chat
+                Peek(chat[rng:NextInteger(1, #chat)], 2.6)
+            end
+        end
+    end
+
+    local function Touch()
+        S.lastTouch = S.now
+        StopAmbient()
+    end
+
+    ----------------------------------------------------------- main step
+    local function Tick()
+        local now = S.now
+        if S.temp and now >= S.tempUntil then S.temp = nil end
+        if S.bounceAt and now >= S.bounceAt then
+            S.bounceAt = nil
+            Tw(S.scale, 0.3, { Scale = 1 }, Enum.EasingStyle.Back)
+        end
+        if S.shy and now >= S.shy then
+            S.shy = nil
+            Layout()
+        end
+        if S.state == "peek" and now >= S.peekUntil then
+            S.state = "compact"
+            Layout()
+        end
+
+        local err, heavy, sug = AlertState()
+        S.hasError = err ~= nil
+        local shown = { err ~= nil, heavy ~= nil, sug ~= nil }
+        local x = 0
+        for i = 1, 3 do
+            local d = S.dot[i]
+            d.Visible = shown[i]
+            if shown[i] then
+                d.Position = UDim2.new(1, -4 - x, 0.5, 0)
+                d.BackgroundTransparency = 0.15 + 0.15 * math.sin(now * 3)
+                x = x + 8
+            end
+        end
+
+        if S.state == "compact" and not S.press then
+            if now >= S.nextSuggest then
+                S.nextSuggest = now + rng:NextInteger(150, 300)
+                if not sug then
+                    local pool = {}
+                    for _, rec in ipairs(records) do
+                        if rec.kind == "switch" and not rec.noSuggest and not rec.error
+                            and Alive(rec) and ReadState(rec) == false then
+                            pool[#pool + 1] = rec
+                        end
+                    end
+                    if #pool > 0 then S.suggest = pool[rng:NextInteger(1, #pool)] end
+                end
+            end
+            if now >= S.nextChat then
+                S.nextChat = now + rng:NextInteger(100, 220)
+                if not S.ambient then
+                    local chat = T().chat
+                    Peek(chat[rng:NextInteger(1, #chat)], 3.5)
+                end
+            end
+            if S.ambient then
+                if now >= S.ambientUntil then
+                    StopAmbient()
+                    S.nextAmbient = now + AMBIENT_GAP
+                end
+            elseif now - S.lastTouch >= IDLE_TIME and now >= S.nextAmbient and S.focused then
+                local pick = rng:NextInteger(1, #AMBIENTS)
+                if AMBIENTS[pick] == S.lastAmbient then pick = pick % #AMBIENTS + 1 end
+                S.lastAmbient = AMBIENTS[pick]
+                StartAmbient(AMBIENTS[pick])
+            end
+        elseif S.ambient and S.state ~= "compact" then
+            StopAmbient()
+        end
+
+        if not S.ambient then
+            SetMood(CurrentMood())
+            if S.mood == "normal" then
+                if now >= S.nextBlink then
+                    S.nextBlink = now + rng:NextNumber(2.5, 5.5)
+                    S.blinkEnd = now + 0.12
+                    for _, eye in ipairs(S.face.eyes) do Tw(eye.dot, 0.08, { Size = UDim2.fromOffset(6, 1) }) end
+                end
+                if now >= S.nextLook then
+                    S.nextLook = now + rng:NextNumber(2, 4.5)
+                    local dx = rng:NextInteger(-2, 2)
+                    for _, eye in ipairs(S.face.eyes) do Tw(eye.dot, 0.3, { Position = UDim2.fromOffset(eye.x + dx, 8) }) end
+                end
+            end
+        end
+        if S.blinkEnd and now >= S.blinkEnd then
+            S.blinkEnd = nil
+            if S.mood == "normal" then
+                for _, eye in ipairs(S.face.eyes) do Tw(eye.dot, 0.1, { Size = UDim2.fromOffset(5, 7) }) end
+            end
+        end
+
+        if S.state == "expanded" then
+            S.renderClock = S.renderClock + 0.1
+            if S.dirty or S.renderClock >= 1 then
+                S.renderClock = 0
+                Render()
+            end
+        end
+    end
+
+    local function Step(dt)
+        S.now = S.now + dt
+
+        local M = S.fps
+        if not S.focused or dt > 0.5 then
+            M.frames, M.acc = 0, 0      -- unfocused windows and loading spikes are not evidence
+        else
+            M.frames, M.acc = M.frames + 1, M.acc + dt
+            if M.acc >= 1 then
+                FpsSample(M.frames / M.acc)
+                M.frames, M.acc = 0, 0
+            end
+        end
+
+        local press = S.press
+        if press and not press.held and not press.moved and S.now - press.at >= HOLD_TIME then
+            press.held = true           -- a hold is consumed here and can never become a click
+            Tw(S.scale, 0.25, { Scale = 1 }, Enum.EasingStyle.Back)
+            if S.state == "expanded" then CloseByUser() else Expand() end
+        end
+
+        S.tickAcc = S.tickAcc + dt
+        if S.tickAcc >= 0.1 then
+            S.tickAcc = 0
+            Tick()
+        end
+
+        if S.ambient then
+            S.fxAcc = S.fxAcc + dt
+            if S.fxAcc >= 1 / 30 then
+                AmbientStep(S.fxAcc)
+                S.fxAcc = 0
+            end
+        end
+    end
+
+    ----------------------------------------------------------- lifecycle
+    local function Build()
+        local jan = Env.Janitor.new()
+        local gui = New("ScreenGui", {
+            Name = "CyberVibe_Assistant_" .. math.random(10000, 99999),
+            ResetOnSpawn = false, DisplayOrder = 999998, IgnoreGuiInset = true,
+            ZIndexBehavior = Enum.ZIndexBehavior.Global,
+        })
+        jan:Add(gui)
+        S = {
+            jan = jan, gui = gui, state = "compact", now = 0, tickAcc = 0, fxAcc = 0, renderClock = 0,
+            lastTouch = 0, nextAmbient = 0, nextChat = 25, nextSuggest = 20, nextBlink = 3, nextLook = 2,
+            clicks = {}, opens = {}, items = {}, particles = {}, focused = true, size = { x = 124, y = 34 },
+            fps = { samples = {}, frames = 0, acc = 0, lastChange = -10 },
+        }
+
+        local root = New("Frame", {
+            Name = "Island", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 8),
+            Size = UDim2.fromOffset(20, 20), BackgroundTransparency = 1, ZIndex = 10,
+        }, gui)
+        S.root = root
+        S.scale = New("UIScale", { Scale = 1 }, root)
+
+        local shadow = New("Frame", {
+            Position = UDim2.fromOffset(2, 4), Size = UDim2.new(1, -4, 1, 0),
+            BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.7, ZIndex = 9,
+        }, root)
+        S.glowCorner = Round(shadow, UDim.new(0, 17))
+        S.glow = New("UIStroke", { Color = ICE, Thickness = 4, Transparency = 1 }, shadow)
+
+        local pill = New("Frame", {
+            Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = Color3.new(1, 1, 1),
+            BackgroundTransparency = 0.03, ClipsDescendants = true, ZIndex = 10,
+        }, root)
+        S.pill = pill
+        S.corner = Round(pill, UDim.new(0, 17))
+        New("UIGradient", {
+            Rotation = 90,
+            Color = ColorSequence.new(Color3.fromRGB(22, 23, 29), Color3.fromRGB(2, 2, 4)),
+        }, pill)
+        S.stroke = New("UIStroke", { Color = INK, Thickness = 1, Transparency = 0.84 }, pill)
+        local shine = Box(pill, 0, 2, 0, 1, INK, 11)
+        shine.Position = UDim2.new(0.5, 0, 0, 2)
+        shine.Size = UDim2.new(0.55, 0, 0, 1)
+        shine.BackgroundTransparency = 0.82
+
+        S.faceHolder = New("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(62, 17),
+            Size = UDim2.fromOffset(48, 22), BackgroundTransparency = 1, ZIndex = 12,
+        }, pill)
+        S.face = BuildFace(S.faceHolder)
+
+        S.label = New("TextLabel", {
+            Position = UDim2.fromOffset(60, 0), Size = UDim2.new(1, -70, 1, 0), BackgroundTransparency = 1,
+            Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = INK, Text = "",
+            TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+            Visible = false, ZIndex = 12,
+        }, pill)
+
+        S.dots = New("Frame", {
+            AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -6, 0, 0),
+            Size = UDim2.new(0, 28, 1, 0), BackgroundTransparency = 1, ZIndex = 13,
+        }, pill)
+        S.dot = {}
+        for i, col in ipairs({ RED, ORANGE, GREEN }) do
+            local d = Box(S.dots, 0, 0, 6, 6, col, 13)
+            d.AnchorPoint = Vector2.new(1, 0.5)
+            d.Visible = false
+            S.dot[i] = d
+        end
+
+        local hit = New("TextButton", {
+            Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "", ZIndex = 20,
+            AutoButtonColor = false,
+        }, pill)
+        S.hit = hit
+
+        local panel = New("Frame", {
+            Active = true, Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Visible = false, ZIndex = 12,
+        }, pill)
+        S.panel = panel
+        local search = New("TextBox", {
+            Position = UDim2.fromOffset(62, 9), Size = UDim2.new(1, -104, 0, 32),
+            BackgroundColor3 = Color3.fromRGB(32, 34, 44), Font = Enum.Font.GothamMedium, TextSize = 12,
+            TextColor3 = INK, PlaceholderColor3 = MUTED, Text = "", ClearTextOnFocus = false,
+            TextXAlignment = Enum.TextXAlignment.Left, ClipsDescendants = true, ZIndex = 14,
+        }, panel)
+        Round(search, UDim.new(0, 16))
+        New("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 10) }, search)
+        S.search = search
+        local close = New("TextButton", {
+            AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 9), Size = UDim2.fromOffset(30, 32),
+            BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 18, TextColor3 = MUTED,
+            Text = "×", ZIndex = 21,
+        }, panel)
+        S.list = New("ScrollingFrame", {
+            Position = UDim2.fromOffset(8, 50), Size = UDim2.new(1, -16, 1, -58), BackgroundTransparency = 1,
+            ScrollBarThickness = 2, ScrollBarImageColor3 = MUTED, CanvasSize = UDim2.new(0, 0, 0, 0),
+            AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y, ZIndex = 13,
+        }, panel)
+        New("UIListLayout", { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder }, S.list)
+        S.note = New("TextLabel", {
+            Size = UDim2.new(1, -4, 0, 34), LayoutOrder = 1000, BackgroundTransparency = 1,
+            Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = MUTED, TextWrapped = true, ZIndex = 14,
+        }, S.list)
+
+        -- particle pool: created once, reused by every ambient effect
+        local fx = New("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, ZIndex = 16 }, root)
+        for i = 1, 14 do
+            local f = Box(fx, 0, 0, 3, 3, INK, 16)
+            f.Visible = false
+            S.particles[i] = { f = f, x = 0, y = 0, vx = 0, vy = 0, phase = 0, life = 1, age = 0 }
+        end
+        S.zed = New("TextLabel", {
+            AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(16, 16), BackgroundTransparency = 1,
+            Font = Enum.Font.GothamBold, Text = "z", TextColor3 = INK, TextSize = 10, Visible = false, ZIndex = 16,
+        }, fx)
+
+        jan:Connect(hit.InputBegan, function(input)
+            if input.UserInputType ~= Enum.UserInputType.MouseButton1
+                and input.UserInputType ~= Enum.UserInputType.Touch then return end
+            if S.press then return end
+            Touch()
+            S.press = { input = input, at = S.now, start = input.Position }
+            Tw(S.scale, 0.2, { Scale = 0.95 })
+        end)
+        jan:Connect(UserInputService.InputChanged, function(input)
+            local press = S and S.press
+            if not press then return end
+            if input == press.input or (input.UserInputType == Enum.UserInputType.MouseMovement
+                and press.input.UserInputType == Enum.UserInputType.MouseButton1) then
+                if (input.Position - press.start).Magnitude > MOVE_LIMIT then press.moved = true end
+            end
+        end)
+        jan:Connect(UserInputService.InputEnded, function(input)
+            local press = S and S.press
+            if not press then return end
+            local same = input == press.input or (input.UserInputType == Enum.UserInputType.MouseButton1
+                and press.input.UserInputType == Enum.UserInputType.MouseButton1)
+            if not same then return end
+            S.press = nil
+            Tw(S.scale, 0.25, { Scale = 1 }, Enum.EasingStyle.Back)
+            if not press.held and not press.moved and input.UserInputState ~= Enum.UserInputState.Cancel then
+                local ok, err = pcall(Click)
+                if not ok then warn("[CyberVibe] assistant: " .. tostring(err)) end
+            end
+        end)
+        jan:Connect(close.MouseButton1Click, function() Touch(); CloseByUser() end)
+        jan:Connect(search:GetPropertyChangedSignal("Text"), function()
+            if S and S.state == "expanded" then
+                Touch()
+                local ok, err = pcall(Render)
+                if not ok then warn("[CyberVibe] assistant search: " .. tostring(err)) end
+            end
+        end)
+        jan:Connect(UserInputService.WindowFocusReleased, function()
+            if S then
+                S.focused, S.press = false, nil
+                S.fps.test, S.fps.watch = nil, nil
+                StopAmbient()
+            end
+        end)
+        jan:Connect(UserInputService.WindowFocused, function() if S then S.focused = true end end)
+
+        local failures = 0
+        jan:Connect(RunService.Heartbeat, function(dt)
+            if not S then return end
+            local ok, err = pcall(Step, dt)
+            if ok then
+                failures = 0
+            else
+                failures = failures + 1
+                warn("[CyberVibe] assistant: " .. tostring(err))
+                if failures >= 3 then A.Shutdown() end
+            end
+        end)
+
+        Env.ParentGui(gui)
+        for _, rec in ipairs(records) do
+            if rec.kind == "switch" then rec.on = ReadState(rec) == true end
+        end
+        SetMood("normal")
+        for _, eye in ipairs(S.face.eyes) do eye.arc.Visible, eye.chevA.Visible, eye.chevB.Visible = false, false, false end
+        Layout()
+    end
+
+    function A.Shutdown()
+        local live = S
+        S = nil
+        if live then
+            pcall(Env.CancelTweens, live.gui)
+            live.jan:Cleanup()
+        end
+    end
+
+    function A.Resume()
+        if enabled and not S then
+            local ok, err = pcall(Build)
+            if not ok then
+                warn("[CyberVibe] assistant could not start: " .. tostring(err))
+                A.Shutdown()
+            end
+        end
+    end
+
+    function A.SetEnabled(v, silent)
+        v = v and true or false
+        if v ~= enabled then
+            enabled = v
+            if not silent then Env.Save(v) end
+        end
+        if v then A.Resume() else A.Shutdown() end
+        for _, fn in ipairs({ table.unpack(listeners) }) do pcall(fn, enabled) end
+    end
+
+    function A.IsEnabled() return enabled end
+
+    function A.OnChanged(fn)
+        listeners[#listeners + 1] = fn
+        return {
+            Disconnect = function()
+                local i = table.find(listeners, fn)
+                if i then table.remove(listeners, i) end
+            end,
+        }
+    end
+
+    -- notifications only change the face; they never open anything
+    function A.OnNotify(kind)
+        if not S or S.state == "expanded" then return end
+        StopAmbient()
+        TempMood(kind == "error" and "sad" or kind == "warning" and "wow" or "happy", 1.6)
+    end
+
+    function A.Init(saved) enabled = saved == true end
+
+    return A
+end)({
+    New = New, Tween = Tween, ParentGui = ParentGui, GetViewport = GetViewport, Janitor = Janitor,
+    Pal = Pal, CancelTweens = CancelTweensIn,
+    Lang = function() return Settings.Language end,
+    Save = function(v) Settings.Assistant = v; SaveSettings() end,
+})
+Assist.Init(Settings.Assistant)
+
+local NOTIF_W = 252
 
 local function EnsureNotifyGui()
-    if NotifyGui and NotifyGui.Parent then
-        local c = NotifyGui:FindFirstChild("Container")
-        if c then
-            local w = GetNotifWidth()
-            c.Size = UDim2.new(0, w, 0, 0)
-            c.Position = UDim2.new(1, -(w + 14), 0, 52)
-        end
-        return NotifyGui
-    end
+    if NotifyGui and NotifyGui.Parent then return NotifyGui end
 
     NotifyGui = New("ScreenGui", {
         Name = "CyberVibe_Notifications_" .. math.random(10000, 99999),
         ResetOnSpawn = false,
-        DisplayOrder = 999990,
+        DisplayOrder = 999999,
         IgnoreGuiInset = true,
         ZIndexBehavior = Enum.ZIndexBehavior.Global
     })
 
-    local w = GetNotifWidth()
+    local width = math.floor(math.min(NOTIF_W, math.max(190, GetViewport().X * 0.6)))
     local Container = New("Frame", {
         Name = "Container",
-        Size = UDim2.new(0, w, 0, 0),
-        Position = UDim2.new(1, -(w + 14), 0, 52),
+        Size = UDim2.new(0, width, 0, 0),
+        Position = UDim2.new(1, -(width + 10), 0, 52),
         BackgroundTransparency = 1
     }, NotifyGui)
 
     New("UIListLayout", {
-        Padding = UDim.new(0, 8),
+        Padding = UDim.new(0, 6),
         SortOrder = Enum.SortOrder.LayoutOrder,
         HorizontalAlignment = Enum.HorizontalAlignment.Right
     }, Container)
@@ -2451,14 +3571,12 @@ function Library:Notify(config)
     end
 
     local typeKey  = config.Type or config.type
-    local typeNorm = typeKey and string.lower(tostring(typeKey)) or "info"
-    local typeInfo = NOTIFY_TYPES[typeNorm] or NOTIFY_TYPES.info
+    local typeInfo = typeKey and NOTIFY_TYPES[string.lower(tostring(typeKey))] or nil
 
-    local Title    = config.Title or config.title or L(typeInfo.TitleKey)
+    local Title    = config.Title or config.title or (typeInfo and L(typeInfo.TitleKey)) or L("n_info")
     local Content  = config.Content or config.content or config.Message or config.message or ""
     local Duration = config.Duration or config.duration or 4
-    local Accent   = config.Color or config.color or typeInfo.Color or ACCENT
-    local TintBg   = typeInfo.Bg or BG_PANEL
+    local Accent   = config.Color or config.color or (typeInfo and typeInfo.Color) or ACCENT
     local Silent   = config.Silent or config.silent or false
     local SoundId  = config.SoundId or config.soundId
 
@@ -2478,18 +3596,22 @@ function Library:Notify(config)
     end
 
     notifySlot = notifySlot + 1
+    pcall(Assist.OnNotify, typeKey and string.lower(tostring(typeKey)) or "info")
 
-    local cardW  = GetNotifWidth()
-    local TEXT_X = 50
-    local TEXT_W = math.max(100, cardW - TEXT_X - 28)
+    local kind = typeKey and string.lower(tostring(typeKey)) or "info"
+    if not NOTIFY_TYPES[kind] then kind = "info" end
+
+    local width  = Container.Size.X.Offset
+    local TEXT_X = 46
+    local TEXT_W = width - TEXT_X - 12
     local contentHeight = 0
     if #Content > 0 then
         local ok, bounds = pcall(function()
-            return TextService:GetTextSize(Content, 11, Enum.Font.GothamMedium, Vector2.new(TEXT_W, 600))
+            return TextService:GetTextSize(Content, 11, Enum.Font.GothamMedium, Vector2.new(TEXT_W, 1000))
         end)
-        contentHeight = (ok and bounds) and math.clamp(bounds.Y + 2, 14, 120) or 15
+        contentHeight = (ok and bounds) and math.max(13, bounds.Y) or 13
     end
-    local totalHeight = math.max(54, (#Content > 0) and (29 + contentHeight + 14) or 48)
+    local totalHeight = math.max(48, 25 + contentHeight + 13)
 
     local Holder = New("Frame", {
         Name = "Holder",
@@ -2502,289 +3624,192 @@ function Library:Notify(config)
     local Notif = New("Frame", {
         Name = "Notif",
         Size = UDim2.new(1, 0, 0, totalHeight),
-        Position = UDim2.new(1, cardW + 40, 0, 0),
-        BackgroundColor3 = Color3.fromRGB(11, 13, 19),
+        Position = UDim2.new(1, 40, 0, 0),
+        BackgroundColor3 = BG_PANEL,
         BackgroundTransparency = 1,
-        ClipsDescendants = true,
+        Active = true,
         ZIndex = 2
     }, Holder)
     Corner(Notif, UDim.new(0, 14))
-
-    -- Layered ambient shadow depth
-    local Shadow = New("Frame", {
-        Name = "Shadow",
-        Size = UDim2.new(1, 8, 1, 8),
-        Position = UDim2.new(0, -4, 0, 2),
-        BackgroundColor3 = Color3.fromRGB(0, 0, 0),
-        BackgroundTransparency = 1,
-        ZIndex = 1
-    }, Notif)
-    Corner(Shadow, UDim.new(0, 16))
-
-    -- Soft glass rim + semantic tint gradient
-    local NotifStroke = Stroke(Notif, Accent, 1, 1)
-    NotifStroke.ZIndex = 5
-
-    local Wash = New("Frame", {
-        Size = UDim2.new(1, 0, 1, 0),
-        BackgroundColor3 = WHITE,
-        BackgroundTransparency = 1,
-        ZIndex = 2
-    }, Notif)
-    Corner(Wash, UDim.new(0, 14))
+    -- depth: the card is lit from above and falls off towards the bottom
     New("UIGradient", {
-        Color = ColorSequence.new({
-            ColorSequenceKeypoint.new(0, TintBg),
-            ColorSequenceKeypoint.new(0.45, Color3.fromRGB(13, 16, 24)),
-            ColorSequenceKeypoint.new(1, Color3.fromRGB(10, 12, 18)),
-        }),
-        Rotation = 15,
-    }, Wash)
-
-    -- Subtle top specular glass sheen
-    local Sheen = New("Frame", {
-        Size = UDim2.new(1, -24, 0, 1),
-        Position = UDim2.new(0, 12, 0, 1),
-        BackgroundColor3 = WHITE,
-        BackgroundTransparency = 1,
-        ZIndex = 4
+        Rotation = 90,
+        Color = ColorSequence.new(WHITE, Color3.fromRGB(168, 172, 186))
     }, Notif)
+    local Scale = New("UIScale", { Scale = 0.9 }, Notif)
 
-    -- Semantic left vertical pill ribbon
-    local Ribbon = New("Frame", {
-        Size = UDim2.new(0, 3, 1, -20),
-        Position = UDim2.new(0, 6, 0, 10),
-        BackgroundColor3 = Accent,
-        BackgroundTransparency = 1,
-        ZIndex = 4
-    }, Notif)
-    Corner(Ribbon, UDim.new(1, 0))
+    local NotifStroke = Stroke(Notif, Accent, 1, 1)
+    NotifStroke.ZIndex = 3
 
-    -- Crisp rounded-square icon badge with subtle pop
-    local IconBadge = New("Frame", {
+    -- every visual part with the transparency it has when fully shown
+    local parts = {}
+    local function Part(inst, prop, shown)
+        parts[#parts + 1] = { inst, prop, shown }
+        return inst
+    end
+    Part(Notif, "BackgroundTransparency", 0.03)
+    Part(NotifStroke, "Transparency", 0.62)
+
+    local IconBadge = Part(New("Frame", {
         Size = UDim2.new(0, 28, 0, 28),
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.new(0, 29, 0.5, -1),
+        Position = UDim2.new(0, 10, 0, 10),
         BackgroundColor3 = Accent,
         BackgroundTransparency = 1,
-        ZIndex = 4
-    }, Notif)
+        ZIndex = 3
+    }, Notif), "BackgroundTransparency", 0.82)
     Corner(IconBadge, UDim.new(0, 9))
-    local IconScale = New("UIScale", { Scale = 0.72 }, IconBadge)
-    local IconStroke = Stroke(IconBadge, Accent, 1, 1)
+    Part(Stroke(IconBadge, Accent, 1, 1), "Transparency", 0.55)
 
+    -- kept for theme skins; the glyph itself is drawn with shapes
     local IconLbl = New("TextLabel", {
         Size = UDim2.new(1, 0, 1, 0),
         BackgroundTransparency = 1,
-        Text = typeInfo.Icon or "i",
+        Text = "",
         TextColor3 = Accent,
-        TextTransparency = 1,
-        Font = Enum.Font.GothamBlack,
-        TextSize = (typeNorm == "info") and 14 or 13,
-        ZIndex = 5
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        ZIndex = 4
     }, IconBadge)
 
-    local TitleLbl = New("TextLabel", {
-        Size = UDim2.new(1, -(TEXT_X + 30), 0, 16),
-        Position = UDim2.new(0, TEXT_X, 0, (#Content > 0) and 9 or 16),
+    local function Glyph(x, y, w, h, rotation)
+        local g = Part(New("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromOffset(x, y),
+            Size = UDim2.fromOffset(w, h),
+            Rotation = rotation or 0,
+            BackgroundColor3 = Accent,
+            BackgroundTransparency = 1,
+            ZIndex = 5
+        }, IconBadge), "BackgroundTransparency", 0)
+        Corner(g, UDim.new(1, 0))
+    end
+    if kind == "success" then
+        Glyph(11, 16, 7, 2.5, 45)
+        Glyph(17, 14, 12, 2.5, -50)
+    elseif kind == "error" then
+        Glyph(14, 14, 13, 2.5, 45)
+        Glyph(14, 14, 13, 2.5, -45)
+    elseif kind == "warning" then
+        Glyph(14, 12, 3, 10)
+        Glyph(14, 20.5, 3, 3)
+    else
+        Glyph(14, 8, 3, 3)
+        Glyph(14, 16.5, 3, 10)
+    end
+
+    local TitleLbl = Part(New("TextLabel", {
+        Size = UDim2.new(1, -(TEXT_X + 10), 0, 15),
+        Position = UDim2.new(0, TEXT_X, 0, 8),
         BackgroundTransparency = 1,
         Text = Title,
-        TextColor3 = Color3.fromRGB(244, 247, 252),
+        TextColor3 = TEXT_MAIN,
         TextTransparency = 1,
         Font = Enum.Font.GothamBold,
         TextSize = 12,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd,
-        ZIndex = 4
-    }, Notif)
+        ZIndex = 3
+    }, Notif), "TextTransparency", 0)
 
-    local ContentLbl = New("TextLabel", {
-        Size = UDim2.new(1, -(TEXT_X + 26), 0, contentHeight),
-        Position = UDim2.new(0, TEXT_X, 0, 26),
+    local ContentLbl = Part(New("TextLabel", {
+        Size = UDim2.new(0, TEXT_W, 0, contentHeight),
+        Position = UDim2.new(0, TEXT_X, 0, 24),
         BackgroundTransparency = 1,
         Text = Content,
-        TextColor3 = Color3.fromRGB(178, 189, 208),
+        TextColor3 = NOTIF_TEXT,
         TextTransparency = 1,
         Font = Enum.Font.GothamMedium,
         TextSize = 11,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextYAlignment = Enum.TextYAlignment.Top,
         TextWrapped = true,
-        Visible = (#Content > 0),
-        ZIndex = 4
-    }, Notif)
+        ZIndex = 3
+    }, Notif), "TextTransparency", 0)
 
-    -- Subtle dismiss X button (tap/click to close immediately)
-    local CloseBtn = New("TextButton", {
-        Size = UDim2.new(0, 20, 0, 20),
-        Position = UDim2.new(1, -24, 0, 6),
+    local BarTrack = Part(New("Frame", {
+        Size = UDim2.new(1, -24, 0, 2),
+        Position = UDim2.new(0, 12, 1, -6),
+        BackgroundColor3 = BG_OFF,
         BackgroundTransparency = 1,
-        Text = "×",
-        TextColor3 = Color3.fromRGB(145, 155, 175),
-        TextTransparency = 1,
-        Font = Enum.Font.GothamBold,
-        TextSize = 14,
-        AutoButtonColor = false,
-        ZIndex = 6
-    }, Notif)
+        ZIndex = 3
+    }, Notif), "BackgroundTransparency", 0.45)
+    Corner(BarTrack, UDim.new(1, 0))
 
-    -- Docked bottom progress indicator
-    local BarTrack = New("Frame", {
-        Size = UDim2.new(1, 0, 0, 2),
-        Position = UDim2.new(0, 0, 1, -2),
-        BackgroundColor3 = WHITE,
-        BackgroundTransparency = 1,
-        ZIndex = 4
-    }, Notif)
-
-    local BarFill = New("Frame", {
+    local BarFill = Part(New("Frame", {
         Size = UDim2.new(1, 0, 1, 0),
         BackgroundColor3 = Accent,
         BackgroundTransparency = 1,
-        ZIndex = 5
-    }, BarTrack)
+        ZIndex = 4
+    }, BarTrack), "BackgroundTransparency", 0)
+    Corner(BarFill, UDim.new(1, 0))
 
+    local Tap = New("TextButton", {
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundTransparency = 1,
+        Text = "",
+        ZIndex = 6
+    }, Notif)
     Skin("Notify", {
         Root = Notif, Stroke = NotifStroke, Icon = IconBadge, IconLabel = IconLbl,
         Title = TitleLbl, Content = ContentLbl, BarTrack = BarTrack, BarFill = BarFill,
     })
 
+    local slideIn  = TweenInfo.new(0.5, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    local popIn    = TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+    local fadeIn   = TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local growInfo = TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+
     local dismissed = false
-    local hovered = false
-    local remaining = Duration
-    local barStart = 0
-    local barTween = nil
-    local dismissThread = nil
 
     local function Dismiss()
         if dismissed then return end
         dismissed = true
 
-        if barTween then pcall(function() barTween:Cancel() end) end
-        if dismissThread then
-            libJan:Remove(dismissThread)
-            pcall(task.cancel, dismissThread)
-            dismissThread = nil
-        end
+        local index = table.find(activeNotifs, Dismiss)
+        if index then table.remove(activeNotifs, index) end
+        if not Notif.Parent then return end
 
-        for i, fn in ipairs(activeNotifs) do
-            if fn == Dismiss then
-                table.remove(activeNotifs, i)
-                break
+        local outInfo = TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+        local outFade = TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+        Tween(Notif, outInfo, { Position = UDim2.new(1, 40, 0, 0) })
+        Tween(Scale, outInfo, { Scale = 0.92 })
+        for _, p in ipairs(parts) do Tween(p[1], outFade, { [p[2]] = 1 }) end
+
+        libJan:Delay(0.26, function()
+            if Holder.Parent then
+                Tween(Holder, TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+                    Size = UDim2.new(1, 0, 0, 0)
+                })
             end
-        end
-
-        libJan:Spawn(function()
-            if not Notif or not Notif.Parent then return end
-            local outInfo = TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
-            local outFade = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-
-            Tween(Notif, outInfo, { Position = UDim2.new(1, cardW + 30, 0, 0) })
-            Tween(Notif, outFade, { BackgroundTransparency = 1 })
-            Tween(Wash, outFade, { BackgroundTransparency = 1 })
-            Tween(Shadow, outFade, { BackgroundTransparency = 1 })
-            Tween(Sheen, outFade, { BackgroundTransparency = 1 })
-            Tween(Ribbon, outFade, { BackgroundTransparency = 1 })
-            Tween(NotifStroke, outFade, { Transparency = 1 })
-            Tween(IconBadge, outFade, { BackgroundTransparency = 1 })
-            Tween(IconStroke, outFade, { Transparency = 1 })
-            Tween(IconLbl, outFade, { TextTransparency = 1 })
-            Tween(IconScale, outFade, { Scale = 0.72 })
-            Tween(TitleLbl, outFade, { TextTransparency = 1 })
-            Tween(ContentLbl, outFade, { TextTransparency = 1 })
-            Tween(CloseBtn, outFade, { TextTransparency = 1 })
-            Tween(BarTrack, outFade, { BackgroundTransparency = 1 })
-            Tween(BarFill, outFade, { BackgroundTransparency = 1 })
-
-            task.wait(0.24)
-            if not Holder or not Holder.Parent then return end
-            local collapse = Tween(Holder, TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-                Size = UDim2.new(1, 0, 0, 0)
-            })
-            collapse.Completed:Wait()
-            if Holder and Holder.Parent then Holder:Destroy() end
         end)
+        libJan:Delay(0.55, function() Holder:Destroy() end)
     end
-
-    local function StartDrain(dur)
-        if dismissed or not BarFill or not BarFill.Parent then return end
-        barStart = os.clock()
-        remaining = dur
-        if barTween then pcall(function() barTween:Cancel() end) end
-        barTween = Tween(BarFill, TweenInfo.new(dur, Enum.EasingStyle.Linear), {
-            Size = UDim2.new(0, 0, 1, 0)
-        })
-        if dismissThread then
-            libJan:Remove(dismissThread)
-            pcall(task.cancel, dismissThread)
-        end
-        dismissThread = libJan:Delay(dur, Dismiss)
-    end
-
-    local function PauseDrain()
-        if dismissed or hovered then return end
-        hovered = true
-        if barTween then pcall(function() barTween:Cancel() end) end
-        if dismissThread then
-            libJan:Remove(dismissThread)
-            pcall(task.cancel, dismissThread)
-            dismissThread = nil
-        end
-        local elapsed = os.clock() - barStart
-        remaining = math.max(0.4, remaining - elapsed)
-        Tween(CloseBtn, TweenInfo.new(0.14), { TextColor3 = WHITE, TextTransparency = 0.05 })
-        Tween(NotifStroke, TweenInfo.new(0.16), { Transparency = 0.45 })
-    end
-
-    local function ResumeDrain()
-        if dismissed or not hovered then return end
-        hovered = false
-        Tween(CloseBtn, TweenInfo.new(0.16), { TextColor3 = Color3.fromRGB(145, 155, 175), TextTransparency = 0.45 })
-        Tween(NotifStroke, TweenInfo.new(0.18), { Transparency = 0.72 })
-        StartDrain(remaining)
-    end
-
-    CloseBtn.MouseButton1Click:Connect(Dismiss)
-    Notif.MouseEnter:Connect(PauseDrain)
-    Notif.MouseLeave:Connect(ResumeDrain)
+    Tap.MouseButton1Click:Connect(Dismiss)
 
     table.insert(activeNotifs, Dismiss)
-    while #activeNotifs > MAX_NOTIFS do
-        local oldest = table.remove(activeNotifs, 1)
-        if oldest then oldest() end
+    -- short phone screens show fewer cards so the play area stays clear
+    local limit = GetViewport().Y < 500 and 3 or MAX_NOTIFS
+    while #activeNotifs > limit do
+        activeNotifs[1]()
     end
 
-    -- Entry animation: smooth vertical expansion + spring slide-in + icon scale pop
-    Tween(Holder, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-        Size = UDim2.new(1, 0, 0, totalHeight)
-    })
+    Tween(Holder, growInfo, { Size = UDim2.new(1, 0, 0, totalHeight) })
 
-    libJan:Delay(0.05, function()
-        if dismissed or not Notif or not Notif.Parent then return end
-        local slideIn = TweenInfo.new(0.44, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-        local fadeIn  = TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    libJan:Delay(0.06, function()
+        if dismissed or not Notif.Parent then return end
         Tween(Notif, slideIn, { Position = UDim2.new(0, 0, 0, 0) })
-        Tween(Notif, fadeIn, { BackgroundTransparency = 0.08 })
-        Tween(Wash, fadeIn, { BackgroundTransparency = 0.15 })
-        Tween(Shadow, fadeIn, { BackgroundTransparency = 0.65 })
-        Tween(Sheen, fadeIn, { BackgroundTransparency = 0.88 })
-        Tween(Ribbon, fadeIn, { BackgroundTransparency = 0.05 })
-        Tween(NotifStroke, fadeIn, { Transparency = 0.72 })
-        Tween(IconBadge, fadeIn, { BackgroundTransparency = 0.82 })
-        Tween(IconStroke, fadeIn, { Transparency = 0.65 })
-        Tween(IconLbl, fadeIn, { TextTransparency = 0 })
-        Tween(IconScale, TweenInfo.new(0.42, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
-        Tween(TitleLbl, fadeIn, { TextTransparency = 0 })
-        Tween(ContentLbl, fadeIn, { TextTransparency = 0 })
-        Tween(CloseBtn, fadeIn, { TextTransparency = 0.45 })
-        Tween(BarTrack, fadeIn, { BackgroundTransparency = 0.9 })
-        Tween(BarFill, fadeIn, { BackgroundTransparency = 0.15 })
+        Tween(Scale, popIn, { Scale = 1 })
+        for _, p in ipairs(parts) do Tween(p[1], fadeIn, { [p[2]] = p[3] }) end
     end)
 
-    libJan:Delay(0.46, function()
-        if dismissed or hovered then return end
-        StartDrain(Duration)
+    libJan:Delay(0.5, function()
+        if dismissed or not BarFill.Parent then return end
+        Tween(BarFill, TweenInfo.new(Duration, Enum.EasingStyle.Linear), {
+            Size = UDim2.new(0, 0, 1, 0)
+        })
     end)
+
+    libJan:Delay(0.5 + Duration, Dismiss)
 
     return Notif
 end
@@ -2811,7 +3836,7 @@ function Library:OnLanguageChanged(fn)
     }
 end
 
-function Library:SetLanguage(code) SetLanguage(code); pcall(Assistant.RefreshLang) end
+function Library:SetLanguage(code) SetLanguage(code) end
 function Library:GetLanguage() return Settings.Language end
 
 Library.Info    = MakeShortcut("info")
@@ -2819,1515 +3844,9 @@ Library.Success = MakeShortcut("success")
 Library.Warning = MakeShortcut("warning")
 Library.Error   = MakeShortcut("error")
 
--- ════════════════════════════════════════════════════════════════════
---  INTERACTIVE ASSISTANT (DYNAMIC ISLAND v1.0)
---  iPhone 17/18-inspired obsidian pill with:
---   • Strict Click vs Hold disambiguation (PC + Mobile Touch)
---   • Live search over REAL registered library controls (no fakes)
---   • Never auto-expands! Only dot indicator (Blue/Orange/Red)
---   • Sustained FPS monitor (multi-window, false-positive resistant)
---   • Smart feature suggestion & error isolation
---   • Expressive eyes/mouth personality (normal, happy, annoyed, shy)
---   • Pooled ambient idle animations (snow, rain, freezing, clumsy,
---     glitch, sleepy, relaxed) — zero Instance churn
---   • Occasional playful chatter inside the compact pill
--- ════════════════════════════════════════════════════════════════════
-do
-    local A = {
-        enabled = false,
-        alive = true,
-        gui = nil,
-        jan = Janitor.new(),
-        registry = {},       -- list of real control entries
-        nextId = 0,
-        expanded = false,
-        busyMorph = false,
-        -- Input disambiguation
-        pressing = false,
-        didHold = false,
-        pressStart = 0,
-        holdToken = 0,
-        -- Personality counters
-        clickTimes = {},
-        holdCycleTimes = {},
-        mood = "normal",     -- normal | happy | annoyed | shy
-        moodUntil = 0,
-        shyScale = 1,
-        -- Ambient idle state
-        lastInteract = os.clock(),
-        ambientMode = nil,   -- nil | snow | rain | freezing | clumsy | glitch | sleepy | relaxed
-        ambientUntil = 0,
-        ambientNextAt = 0,
-        -- Chatter
-        chatterActive = false,
-        chatterUntil = 0,
-        chatterNextAt = 0,
-        -- Smart alerts (NEVER auto-expand!)
-        alert = nil,         -- { kind="suggest"|"fps"|"error", entry=..., title=..., msg=..., detail=... }
-        lastSuggestAt = 0,
-        lastFpsWarnAt = 0,
-        suggestedIds = {},
-        -- Sustained FPS monitor
-        fpsSamples = {},     -- rolling 1.5s averages
-        fpsAccDt = 0,
-        fpsAccFrames = 0,
-        fpsBaseline = 60,
-        fpsDropStreak = 0,
-        fpsWindowAt = os.clock(),
-        recentToggles = {},  -- { { entry=..., at=... } }
-        -- UI refs
-        pill = nil,
-        pillCorner = nil,
-        pillScale = nil,
-        pillStroke = nil,
-        pillGlow = nil,
-        holdRim = nil,
-        faceLayer = nil,
-        leftEye = nil,
-        rightEye = nil,
-        leftLid = nil,
-        rightLid = nil,
-        mouth = nil,
-        blushL = nil,
-        blushR = nil,
-        exprText = nil,
-        dot = nil,
-        dotGlow = nil,
-        chatterLbl = nil,
-        expandLayer = nil,
-        searchBox = nil,
-        searchClear = nil,
-        alertCard = nil,
-        resultScroll = nil,
-        emptyLbl = nil,
-        ambientLayer = nil,
-        snowPool = {},
-        rainPool = {},
-        glitchBars = {},
-        zzzLabels = {},
-        -- cached state
-        currentQuery = "",
-        baseCompactW = 116,
-        baseCompactH = 32,
-        nextBlinkAt = 0,
-    }
-
-    local COL_PILL      = Color3.fromRGB(7, 8, 12)
-    local COL_BLUE      = Color3.fromRGB(56, 189, 248)
-    local COL_ORANGE    = Color3.fromRGB(251, 146, 60)
-    local COL_RED       = Color3.fromRGB(248, 113, 113)
-    local COL_MINT      = Color3.fromRGB(52, 211, 153)
-    local COL_ICE       = Color3.fromRGB(165, 224, 255)
-    local COL_BLUSH     = Color3.fromRGB(255, 130, 165)
-
-    local CHATTER_VI = {
-        "Hello!",
-        "Bạn khỏe không?",
-        "Hôm nay chơi vui nhé!",
-        "Tôi vẫn ở đây nè!",
-        "Đừng quên nghỉ ngơi nhé!",
-        "Hình như bạn đang bận nhỉ…",
-    }
-    local CHATTER_EN = {
-        "Hello!",
-        "How are you doing?",
-        "Have fun playing today!",
-        "I'm still right here!",
-        "Don't forget to take a break!",
-        "Looks like you're busy…",
-    }
-
-    local AMBIENT_LIST = { "snow", "rain", "freezing", "clumsy", "glitch", "sleepy", "relaxed" }
-    local HOLD_THRESHOLD = 0.36
-    local IDLE_DELAY = 24
-
-    local function SafeUI(fn)
-        local ok, err = pcall(fn)
-        if not ok then
-            warn("[CyberVibe Assistant] " .. SanitizeErr(err))
-        end
-    end
-
-    local function GetCompactSize()
-        if A.mood == "shy" then
-            return 98, 28
-        end
-        if A.chatterActive then
-            return math.clamp(192, 160, 228), 32
-        end
-        if A.alert then
-            return 128, 32
-        end
-        return A.baseCompactW, A.baseCompactH
-    end
-
-    local function GetExpandedSize()
-        local ok, vp = pcall(GetViewport)
-        local vw = (ok and vp and vp.X > 0) and vp.X or 800
-        local vh = (ok and vp and vp.Y > 0) and vp.Y or 600
-        local w = math.clamp(math.floor(vw - 32), 258, 340)
-        local h = math.clamp(math.floor(vh * 0.56), 252, 376)
-        return w, h
-    end
-
-    local function UpdateDotVisual()
-        if not A.dot or not A.dot.Parent then return end
-        if A.expanded or not A.alert then
-            A.dot.Visible = false
-            A.dotGlow.Visible = false
-            return
-        end
-        local col = COL_BLUE
-        if A.alert.kind == "fps" then
-            col = COL_ORANGE
-        elseif A.alert.kind == "error" then
-            col = COL_RED
-        end
-        A.dot.BackgroundColor3 = col
-        A.dotGlow.BackgroundColor3 = col
-        A.dot.Visible = true
-        A.dotGlow.Visible = true
-    end
-
-    local function ApplyExpression(name, force)
-        if not A.faceLayer or not A.faceLayer.Parent then return end
-        if A.expanded then return end
-        local fast = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-
-        local showVector = (name ~= "annoyed_text" and name ~= "shy")
-        A.leftEye.Visible = showVector
-        A.rightEye.Visible = showVector
-        A.leftLid.Visible = showVector
-        A.rightLid.Visible = showVector
-        A.mouth.Visible = showVector
-        A.exprText.Visible = not showVector
-
-        A.blushL.Visible = (name == "shy")
-        A.blushR.Visible = (name == "shy")
-
-        if name == "normal" then
-            Tween(A.leftEye, fast, { Size = UDim2.new(0, 6, 0, 10), Position = UDim2.new(0, 14, 0.5, 0), Rotation = 0, BackgroundColor3 = WHITE, BackgroundTransparency = 0.05 })
-            Tween(A.rightEye, fast, { Size = UDim2.new(0, 6, 0, 10), Position = UDim2.new(0, 32, 0.5, 0), Rotation = 0, BackgroundColor3 = WHITE, BackgroundTransparency = 0.05 })
-            Tween(A.leftLid, fast, { Size = UDim2.new(1, 2, 0, 0) })
-            Tween(A.rightLid, fast, { Size = UDim2.new(1, 2, 0, 0) })
-            Tween(A.mouth, fast, { Size = UDim2.new(0, 8, 0, 2), Position = UDim2.new(0, 22, 0.5, 8), Rotation = 0, BackgroundTransparency = 0.55, BackgroundColor3 = WHITE })
-        elseif name == "happy" then
-            Tween(A.leftEye, fast, { Size = UDim2.new(0, 8, 0, 6), Position = UDim2.new(0, 13, 0.5, -1), Rotation = -10, BackgroundColor3 = COL_MINT, BackgroundTransparency = 0 })
-            Tween(A.rightEye, fast, { Size = UDim2.new(0, 8, 0, 6), Position = UDim2.new(0, 31, 0.5, -1), Rotation = 10, BackgroundColor3 = COL_MINT, BackgroundTransparency = 0 })
-            Tween(A.leftLid, fast, { Size = UDim2.new(1, 2, 0, 0) })
-            Tween(A.rightLid, fast, { Size = UDim2.new(1, 2, 0, 0) })
-            Tween(A.mouth, fast, { Size = UDim2.new(0, 10, 0, 3), Position = UDim2.new(0, 21, 0.5, 7), BackgroundTransparency = 0.1, BackgroundColor3 = COL_MINT })
-        elseif name == "annoyed" then
-            A.leftEye.Visible = false; A.rightEye.Visible = false
-            A.leftLid.Visible = false; A.rightLid.Visible = false
-            A.mouth.Visible = false
-            A.exprText.Visible = true
-            A.exprText.Text = (math.random(1, 2) == 1) and ">:(" or "-_-"
-            A.exprText.TextColor3 = COL_ORANGE
-        elseif name == "shy" then
-            A.leftEye.Visible = false; A.rightEye.Visible = false
-            A.leftLid.Visible = false; A.rightLid.Visible = false
-            A.mouth.Visible = false
-            A.exprText.Visible = true
-            A.exprText.Text = (math.random(1, 2) == 1) and ">.<" or "///"
-            A.exprText.TextColor3 = COL_BLUSH
-            A.blushL.Visible = true
-            A.blushR.Visible = true
-        elseif name == "sleepy" then
-            Tween(A.leftEye, fast, { Size = UDim2.new(0, 7, 0, 4), Position = UDim2.new(0, 14, 0.5, 1), Rotation = 0, BackgroundColor3 = Color3.fromRGB(190, 200, 220), BackgroundTransparency = 0.25 })
-            Tween(A.rightEye, fast, { Size = UDim2.new(0, 7, 0, 4), Position = UDim2.new(0, 31, 0.5, 1), Rotation = 0, BackgroundColor3 = Color3.fromRGB(190, 200, 220), BackgroundTransparency = 0.25 })
-            Tween(A.leftLid, fast, { Size = UDim2.new(1, 2, 0.55, 0) })
-            Tween(A.rightLid, fast, { Size = UDim2.new(1, 2, 0.55, 0) })
-            Tween(A.mouth, fast, { Size = UDim2.new(0, 5, 0, 4), Position = UDim2.new(0, 23, 0.5, 7), BackgroundTransparency = 0.4, BackgroundColor3 = Color3.fromRGB(190, 200, 220) })
-        elseif name == "clumsy" then
-            Tween(A.leftEye, fast, { Size = UDim2.new(0, 8, 0, 9), Position = UDim2.new(0, 12, 0.5, -2), Rotation = -12, BackgroundColor3 = WHITE, BackgroundTransparency = 0 })
-            Tween(A.rightEye, fast, { Size = UDim2.new(0, 5, 0, 6), Position = UDim2.new(0, 34, 0.5, 2), Rotation = 14, BackgroundColor3 = WHITE, BackgroundTransparency = 0 })
-            Tween(A.leftLid, fast, { Size = UDim2.new(1, 2, 0, 0) })
-            Tween(A.rightLid, fast, { Size = UDim2.new(1, 2, 0, 0) })
-            Tween(A.mouth, fast, { Size = UDim2.new(0, 9, 0, 2), Position = UDim2.new(0, 21, 0.5, 8), Rotation = 8, BackgroundTransparency = 0.2, BackgroundColor3 = WHITE })
-        elseif name == "freezing" then
-            Tween(A.leftEye, fast, { Size = UDim2.new(0, 6, 0, 8), Position = UDim2.new(0, 14, 0.5, 0), Rotation = 0, BackgroundColor3 = COL_ICE, BackgroundTransparency = 0 })
-            Tween(A.rightEye, fast, { Size = UDim2.new(0, 6, 0, 8), Position = UDim2.new(0, 32, 0.5, 0), Rotation = 0, BackgroundColor3 = COL_ICE, BackgroundTransparency = 0 })
-            Tween(A.mouth, fast, { Size = UDim2.new(0, 9, 0, 2), Position = UDim2.new(0, 21, 0.5, 8), Rotation = -4, BackgroundTransparency = 0.2, BackgroundColor3 = COL_ICE })
-        elseif name == "relaxed" then
-            Tween(A.leftEye, fast, { Size = UDim2.new(0, 8, 0, 3), Position = UDim2.new(0, 13, 0.5, 0), Rotation = 0, BackgroundColor3 = Color3.fromRGB(170, 240, 225), BackgroundTransparency = 0.1 })
-            Tween(A.rightEye, fast, { Size = UDim2.new(0, 8, 0, 3), Position = UDim2.new(0, 31, 0.5, 0), Rotation = 0, BackgroundColor3 = Color3.fromRGB(170, 240, 225), BackgroundTransparency = 0.1 })
-            Tween(A.mouth, fast, { Size = UDim2.new(0, 9, 0, 2), Position = UDim2.new(0, 21, 0.5, 7), Rotation = 0, BackgroundTransparency = 0.35, BackgroundColor3 = Color3.fromRGB(170, 240, 225) })
-        end
-    end
-
-    local function HideAllAmbientParticles()
-        for _, p in ipairs(A.snowPool) do p.Visible = false end
-        for _, p in ipairs(A.rainPool) do p.Visible = false end
-        for _, b in ipairs(A.glitchBars) do b.Visible = false end
-        for _, z in ipairs(A.zzzLabels) do z.Visible = false end
-        if A.pillStroke and A.pillStroke.Parent and not A.expanded then
-            Tween(A.pillStroke, TweenInfo.new(0.35), { Color = WHITE, Transparency = 0.8 })
-        end
-        if A.pill and A.pill.Parent and not A.expanded then
-            Tween(A.pill, TweenInfo.new(0.25), { Position = UDim2.new(0.5, 0, 0, 10) })
-        end
-    end
-
-    local function MorphCompact()
-        if not A.pill or not A.pill.Parent or A.expanded then return end
-        local w, h = GetCompactSize()
-        Tween(A.pill, TweenInfo.new(0.36, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-            Size = UDim2.new(0, w, 0, h),
-            Position = UDim2.new(0.5, 0, 0, 10),
-            BackgroundTransparency = 0.04,
-        })
-        Tween(A.pillCorner, TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-            CornerRadius = UDim.new(0.5, 0)
-        })
-        UpdateDotVisual()
-    end
-
-    local function ShowChatter(text)
-        if not A.enabled or A.expanded or A.alert or A.mood == "annoyed" or A.mood == "shy" then return end
-        if not A.chatterLbl or not A.chatterLbl.Parent then return end
-        A.chatterActive = true
-        A.chatterUntil = os.clock() + 3.6
-        A.chatterLbl.Text = tostring(text)
-        A.chatterLbl.TextTransparency = 1
-        A.chatterLbl.Visible = true
-        MorphCompact()
-        A.jan:Delay(0.08, function()
-            if A.chatterActive and A.chatterLbl and A.chatterLbl.Parent then
-                Tween(A.chatterLbl, TweenInfo.new(0.25), { TextTransparency = 0.05 })
-            end
-        end)
-    end
-
-    local function HideChatter()
-        if not A.chatterActive then return end
-        A.chatterActive = false
-        if A.chatterLbl and A.chatterLbl.Parent then
-            Tween(A.chatterLbl, TweenInfo.new(0.2), { TextTransparency = 1 })
-            A.jan:Delay(0.22, function()
-                if not A.chatterActive and A.chatterLbl and A.chatterLbl.Parent then
-                    A.chatterLbl.Visible = false
-                end
-            end)
-        end
-        if not A.expanded then MorphCompact() end
-    end
-
-    -- ─────────────────────────────────────────── Live Search & Alert Card
-    local function ClearResults()
-        if not A.resultScroll or not A.resultScroll.Parent then return end
-        for _, child in ipairs(A.resultScroll:GetChildren()) do
-            if child:IsA("Frame") or child:IsA("TextButton") then
-                child:Destroy()
-            end
-        end
-    end
-
-    local RefreshSearchResults
-    local function RenderAlertCard()
-        if not A.alertCard or not A.alertCard.Parent then return end
-        for _, ch in ipairs(A.alertCard:GetChildren()) do
-            if not ch:IsA("UICorner") and not ch:IsA("UIStroke") and not ch:IsA("UIPadding") then
-                ch:Destroy()
-            end
-        end
-
-        if not A.alert then
-            A.alertCard.Visible = false
-            return
-        end
-
-        local kind = A.alert.kind
-        local accent = (kind == "fps" and COL_ORANGE) or (kind == "error" and COL_RED) or COL_BLUE
-        local msgText = (kind == "fps" and L("di_fps_msg"))
-            or (kind == "error" and L("di_err_msg"))
-            or L("di_suggest_msg")
-
-        A.alertCard.Visible = true
-        A.alertCard.BackgroundColor3 = Color3.fromRGB(16, 20, 30):Lerp(accent, 0.14)
-        local stroke = A.alertCard:FindFirstChildOfClass("UIStroke")
-        if stroke then stroke.Color = accent end
-
-        local dotMini = New("Frame", {
-            Size = UDim2.new(0, 7, 0, 7),
-            Position = UDim2.new(0, 10, 0, 12),
-            BackgroundColor3 = accent,
-            ZIndex = 12
-        }, A.alertCard)
-        Corner(dotMini, UDim.new(1, 0))
-
-        New("TextLabel", {
-            Size = UDim2.new(1, -28, 0, 16),
-            Position = UDim2.new(0, 22, 0, 7),
-            BackgroundTransparency = 1,
-            Text = msgText,
-            TextColor3 = WHITE,
-            Font = Enum.Font.GothamBold,
-            TextSize = 11,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-            ZIndex = 12
-        }, A.alertCard)
-
-        local subText = ""
-        if A.alert.entry and A.alert.entry.name then
-            subText = tostring(A.alert.entry.name)
-            if A.alert.entry.tabName and #A.alert.entry.tabName > 0 then
-                subText = subText .. "  •  " .. tostring(A.alert.entry.tabName)
-            end
-        elseif A.alert.title then
-            subText = tostring(A.alert.title)
-        end
-        if kind == "error" and A.alert.detail and #A.alert.detail > 0 then
-            subText = (subText ~= "" and (subText .. ": ") or "") .. tostring(A.alert.detail)
-        end
-
-        New("TextLabel", {
-            Size = UDim2.new(1, -22, 0, 15),
-            Position = UDim2.new(0, 10, 0, 24),
-            BackgroundTransparency = 1,
-            Text = subText,
-            TextColor3 = Color3.fromRGB(190, 202, 222),
-            Font = Enum.Font.GothamMedium,
-            TextSize = 10,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-            ZIndex = 12
-        }, A.alertCard)
-
-        local btnY = 44
-        local hasPrimary = (kind == "suggest" or kind == "fps") and A.alert.entry and type(A.alert.entry.setState) == "function"
-        if hasPrimary then
-            local primaryLabel = (kind == "fps") and L("di_fps_disable") or L("di_suggest_enable")
-            local targetState = (kind == "suggest") and true or false
-            local entryRef = A.alert.entry
-            local actBtn = New("TextButton", {
-                Size = UDim2.new(0.5, -14, 0, 24),
-                Position = UDim2.new(0, 10, 0, btnY),
-                BackgroundColor3 = accent,
-                Text = primaryLabel,
-                TextColor3 = Color3.fromRGB(8, 12, 18),
-                Font = Enum.Font.GothamBold,
-                TextSize = 10,
-                AutoButtonColor = false,
-                ZIndex = 12
-            }, A.alertCard)
-            Corner(actBtn, UDim.new(0, 8))
-            actBtn.MouseButton1Click:Connect(function()
-                if entryRef and entryRef.setState and entryRef.isAlive() then
-                    pcall(entryRef.setState, targetState)
-                end
-                A.alert = nil
-                UpdateDotVisual()
-                RenderAlertCard()
-                if A.expanded and RefreshSearchResults then
-                    RefreshSearchResults(A.searchBox and A.searchBox.Text or "")
-                end
-            end)
-        end
-
-        local disBtn = New("TextButton", {
-            Size = hasPrimary and UDim2.new(0.5, -14, 0, 24) or UDim2.new(1, -20, 0, 24),
-            Position = hasPrimary and UDim2.new(0.5, 4, 0, btnY) or UDim2.new(0, 10, 0, btnY),
-            BackgroundColor3 = Color3.fromRGB(34, 40, 54),
-            Text = (kind == "error") and L("di_close") or L("di_dismiss"),
-            TextColor3 = TEXT_MAIN,
-            Font = Enum.Font.GothamMedium,
-            TextSize = 10,
-            AutoButtonColor = false,
-            ZIndex = 12
-        }, A.alertCard)
-        Corner(disBtn, UDim.new(0, 8))
-        disBtn.MouseButton1Click:Connect(function()
-            A.alert = nil
-            UpdateDotVisual()
-            RenderAlertCard()
-        end)
-    end
-
-    RefreshSearchResults = function(rawQuery)
-        if not A.resultScroll or not A.resultScroll.Parent then return end
-        ClearResults()
-        local q = string.lower(tostring(rawQuery or "")):gsub("^%s+", ""):gsub("%s+$", "")
-        A.currentQuery = q
-
-        local matches = {}
-        for _, entry in ipairs(A.registry) do
-            local alive = false
-            local ok, res = pcall(entry.isAlive)
-            if ok and res then alive = true end
-            if alive then
-                local hit = (q == "")
-                    or (string.find(entry.lower, q, 1, true) ~= nil)
-                    or (entry.tabLower and string.find(entry.tabLower, q, 1, true) ~= nil)
-                if hit then
-                    table.insert(matches, entry)
-                end
-            end
-        end
-
-        if #matches == 0 then
-            A.emptyLbl.Visible = true
-            A.emptyLbl.Text = L("di_no_result")
-            return
-        end
-        A.emptyLbl.Visible = false
-
-        for i, entry in ipairs(matches) do
-            local isSwitch = (entry.kind == "switch")
-            local curState = false
-            if isSwitch and entry.getState then
-                local ok, st = pcall(entry.getState)
-                if ok then curState = st and true or false end
-            end
-
-            local row = New("TextButton", {
-                Size = UDim2.new(1, -6, 0, 38),
-                BackgroundColor3 = Color3.fromRGB(20, 24, 34),
-                Text = "",
-                AutoButtonColor = false,
-                LayoutOrder = i,
-                ZIndex = 12
-            }, A.resultScroll)
-            Corner(row, UDim.new(0, 10))
-            local rowStroke = Stroke(row, Color3.fromRGB(42, 50, 68), 1, 0.45)
-
-            local nameLbl = New("TextLabel", {
-                Size = UDim2.new(1, -72, 0, 16),
-                Position = UDim2.new(0, 10, 0, 5),
-                BackgroundTransparency = 1,
-                Text = entry.name,
-                TextColor3 = WHITE,
-                Font = Enum.Font.GothamBold,
-                TextSize = 11,
-                TextXAlignment = Enum.TextXAlignment.Left,
-                TextTruncate = Enum.TextTruncate.AtEnd,
-                ZIndex = 13
-            }, row)
-
-            New("TextLabel", {
-                Size = UDim2.new(1, -72, 0, 12),
-                Position = UDim2.new(0, 10, 0, 21),
-                BackgroundTransparency = 1,
-                Text = (entry.tabName and #entry.tabName > 0) and entry.tabName or (isSwitch and "Toggle" or "Action"),
-                TextColor3 = Color3.fromRGB(130, 145, 170),
-                Font = Enum.Font.GothamMedium,
-                TextSize = 9,
-                TextXAlignment = Enum.TextXAlignment.Left,
-                TextTruncate = Enum.TextTruncate.AtEnd,
-                ZIndex = 13
-            }, row)
-
-            local badge = New("Frame", {
-                Size = UDim2.new(0, 46, 0, 20),
-                Position = UDim2.new(1, -54, 0.5, -10),
-                BackgroundColor3 = isSwitch and (curState and COL_MINT or Color3.fromRGB(42, 49, 66)) or COL_BLUE,
-                BackgroundTransparency = isSwitch and (curState and 0.12 or 0.1) or 0.2,
-                ZIndex = 13
-            }, row)
-            Corner(badge, UDim.new(1, 0))
-
-            local badgeLbl = New("TextLabel", {
-                Size = UDim2.new(1, 0, 1, 0),
-                BackgroundTransparency = 1,
-                Text = isSwitch and (curState and L("di_on") or L("di_off")) or L("di_run"),
-                TextColor3 = isSwitch and (curState and Color3.fromRGB(8, 22, 16) or TEXT_SUB) or Color3.fromRGB(8, 16, 28),
-                Font = Enum.Font.GothamBold,
-                TextSize = 9,
-                ZIndex = 14
-            }, badge)
-
-            row.MouseEnter:Connect(function()
-                Tween(row, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(28, 34, 48) })
-                Tween(rowStroke, TweenInfo.new(0.14), { Color = COL_BLUE, Transparency = 0.2 })
-            end)
-            row.MouseLeave:Connect(function()
-                Tween(row, TweenInfo.new(0.16), { BackgroundColor3 = Color3.fromRGB(20, 24, 34) })
-                Tween(rowStroke, TweenInfo.new(0.16), { Color = Color3.fromRGB(42, 50, 68), Transparency = 0.45 })
-            end)
-
-            row.MouseButton1Click:Connect(function()
-                A.lastInteract = os.clock()
-                pcall(entry.invoke)
-                if isSwitch and entry.getState then
-                    local ok2, st2 = pcall(entry.getState)
-                    if ok2 then
-                        local on = st2 and true or false
-                        Tween(badge, TweenInfo.new(0.18), {
-                            BackgroundColor3 = on and COL_MINT or Color3.fromRGB(42, 49, 66)
-                        })
-                        badgeLbl.Text = on and L("di_on") or L("di_off")
-                        badgeLbl.TextColor3 = on and Color3.fromRGB(8, 22, 16) or TEXT_SUB
-                    end
-                else
-                    Tween(badge, TweenInfo.new(0.08), { BackgroundColor3 = WHITE })
-                    A.jan:Delay(0.14, function()
-                        if badge and badge.Parent then
-                            Tween(badge, TweenInfo.new(0.2), { BackgroundColor3 = COL_BLUE })
-                        end
-                    end)
-                end
-            end)
-        end
-    end
-
-    local function RecordHoldCycle()
-        local now = os.clock()
-        table.insert(A.holdCycleTimes, now)
-        for i = #A.holdCycleTimes, 1, -1 do
-            if now - A.holdCycleTimes[i] > 16 then
-                table.remove(A.holdCycleTimes, i)
-            end
-        end
-        if #A.holdCycleTimes >= 4 then
-            A.mood = "shy"
-            A.moodUntil = now + 4.5
-            table.clear(A.holdCycleTimes)
-            return true
-        end
-        return false
-    end
-
-    local function SetExpanded(on)
-        if not A.enabled or not A.pill or not A.pill.Parent then return end
-        if A.expanded == on then return end
-        A.expanded = on
-        A.lastInteract = os.clock()
-        HideChatter()
-        HideAllAmbientParticles()
-        A.ambientMode = nil
-
-        if on then
-            local w, h = GetExpandedSize()
-            A.faceLayer.Visible = false
-            A.dot.Visible = false
-            A.dotGlow.Visible = false
-            A.expandLayer.Visible = true
-            A.holdRim.Visible = false
-            RenderAlertCard()
-            RefreshSearchResults(A.searchBox and A.searchBox.Text or "")
-
-            Tween(A.pill, TweenInfo.new(0.42, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-                Size = UDim2.new(0, w, 0, h),
-                Position = UDim2.new(0.5, 0, 0, 12),
-                BackgroundTransparency = 0.05,
-            })
-            Tween(A.pillCorner, TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-                CornerRadius = UDim.new(0, 24)
-            })
-            Tween(A.pillStroke, TweenInfo.new(0.28), { Color = WHITE, Transparency = 0.72 })
-        else
-            local triggeredShy = RecordHoldCycle()
-            A.expandLayer.Visible = false
-            A.faceLayer.Visible = true
-            MorphCompact()
-            if triggeredShy then
-                ApplyExpression("shy", true)
-                -- Cute shy wiggle animation
-                A.jan:Spawn(function()
-                    if not A.pill or not A.pill.Parent then return end
-                    for _, dx in ipairs({ -4, 4, -2, 2, 0 }) do
-                        if not A.pill or not A.pill.Parent or A.expanded then break end
-                        Tween(A.pill, TweenInfo.new(0.06), { Position = UDim2.new(0.5, dx, 0, 10) })
-                        task.wait(0.065)
-                    end
-                end)
-            else
-                ApplyExpression(A.mood == "annoyed" and "annoyed" or "normal", true)
-            end
-            UpdateDotVisual()
-        end
-    end
-
-    local function HandleCompactClick()
-        local now = os.clock()
-        A.lastInteract = now
-        table.insert(A.clickTimes, now)
-        for i = #A.clickTimes, 1, -1 do
-            if now - A.clickTimes[i] > 1.8 then
-                table.remove(A.clickTimes, i)
-            end
-        end
-
-        if #A.clickTimes >= 4 then
-            -- Spam click reaction: annoyed!
-            A.mood = "annoyed"
-            A.moodUntil = now + 3.8
-            HideChatter()
-            ApplyExpression("annoyed", true)
-            A.jan:Spawn(function()
-                if not A.pill or not A.pill.Parent or A.expanded then return end
-                for _, dx in ipairs({ -5, 5, -3, 3, 0 }) do
-                    if not A.pill or not A.pill.Parent or A.expanded then break end
-                    Tween(A.pill, TweenInfo.new(0.055), { Position = UDim2.new(0.5, dx, 0, 10) })
-                    task.wait(0.06)
-                end
-            end)
-            return
-        end
-
-        -- Friendly micro-bounce on normal click (NEVER auto-expands!)
-        A.mood = "happy"
-        A.moodUntil = now + 1.6
-        ApplyExpression("happy", true)
-        Tween(A.pillScale, TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 0.94 })
-        A.jan:Delay(0.09, function()
-            if A.pillScale and A.pillScale.Parent then
-                Tween(A.pillScale, TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
-            end
-        end)
-
-        if not A.chatterActive and not A.alert and math.random() < 0.65 then
-            local pool = (Settings.Language == "vi") and CHATTER_VI or CHATTER_EN
-            ShowChatter(pool[math.random(1, #pool)])
-        end
-    end
-
-    local function UpdateAmbientParticles(dt, now)
-        if not A.ambientMode or A.expanded or not A.ambientLayer or not A.ambientLayer.Parent then return end
-        local mode = A.ambientMode
-
-        if mode == "snow" then
-            for i, p in ipairs(A.snowPool) do
-                p.Visible = true
-                local speed = 16 + (i % 4) * 5
-                local x = p.Position.X.Offset + math.sin(now * 1.8 + i) * 14 * dt
-                local y = p.Position.Y.Offset + speed * dt
-                if y > 48 then
-                    y = -14
-                    x = math.random(-64, 64)
-                end
-                p.Position = UDim2.new(0.5, x, 0.5, y)
-            end
-        elseif mode == "rain" then
-            for i, p in ipairs(A.rainPool) do
-                p.Visible = true
-                local speed = 78 + (i % 3) * 18
-                local x = p.Position.X.Offset - 16 * dt
-                local y = p.Position.Y.Offset + speed * dt
-                if y > 46 then
-                    y = -18
-                    x = math.random(-58, 72)
-                end
-                p.Position = UDim2.new(0.5, x, 0.5, y)
-            end
-        elseif mode == "freezing" then
-            local jitter = math.sin(now * 42) * 1.6
-            if A.pill and A.pill.Parent then
-                A.pill.Position = UDim2.new(0.5, jitter, 0, 10)
-            end
-        elseif mode == "glitch" then
-            if math.random() < 0.14 then
-                local b1, b2 = A.glitchBars[1], A.glitchBars[2]
-                if b1 and b2 then
-                    b1.Visible = true
-                    b2.Visible = true
-                    b1.Position = UDim2.new(0, math.random(4, 30), math.random(15, 75) / 100, 0)
-                    b2.Position = UDim2.new(0, math.random(20, 68), math.random(15, 75) / 100, 0)
-                    b1.Size = UDim2.new(0, math.random(18, 42), 0, 2)
-                    b2.Size = UDim2.new(0, math.random(14, 36), 0, 2)
-                    A.pill.Position = UDim2.new(0.5, math.random(-2, 2), 0, 10)
-                end
-            else
-                if A.glitchBars[1] then A.glitchBars[1].Visible = false end
-                if A.glitchBars[2] then A.glitchBars[2].Visible = false end
-                A.pill.Position = UDim2.new(0.5, 0, 0, 10)
-            end
-        elseif mode == "sleepy" then
-            for i, z in ipairs(A.zzzLabels) do
-                z.Visible = true
-                local phase = (now * 0.45 + (i - 1) * 0.5) % 1
-                z.Position = UDim2.new(0.5, 22 + phase * 18, 0.5, -4 - phase * 24)
-                z.TextTransparency = math.clamp(phase * 1.2, 0.1, 1)
-            end
-        elseif mode == "clumsy" then
-            if A.leftEye and A.rightEye then
-                A.leftEye.Position = UDim2.new(0, 13 + math.sin(now * 2.3) * 3, 0.5, math.cos(now * 1.7) * 2)
-                A.rightEye.Position = UDim2.new(0, 33 + math.cos(now * 2.9) * 3, 0.5, math.sin(now * 2.1) * 2)
-            end
-        elseif mode == "relaxed" then
-            if A.pillScale then
-                local s = 1 + math.sin(now * 1.4) * 0.025
-                A.pillScale.Scale = s
-            end
-        end
-    end
-
-    local function UpdateFpsMonitor(dt, now)
-        if dt <= 0 or dt > 1 then return end
-        A.fpsAccDt = A.fpsAccDt + dt
-        A.fpsAccFrames = A.fpsAccFrames + 1
-
-        if now - A.fpsWindowAt < 1.5 then return end
-        local avgFps = A.fpsAccFrames / math.max(0.001, A.fpsAccDt)
-        A.fpsAccDt = 0
-        A.fpsAccFrames = 0
-        A.fpsWindowAt = now
-
-        table.insert(A.fpsSamples, avgFps)
-        if #A.fpsSamples > 8 then table.remove(A.fpsSamples, 1) end
-
-        -- Establish a stable baseline when FPS is healthy
-        if avgFps >= 48 or #A.fpsSamples <= 3 then
-            A.fpsBaseline = A.fpsBaseline * 0.8 + avgFps * 0.2
-            A.fpsDropStreak = 0
-            return
-        end
-
-        local dropRatio = (A.fpsBaseline - avgFps) / math.max(1, A.fpsBaseline)
-        local isDrop = (avgFps < 42 and dropRatio >= 0.28) or ((A.fpsBaseline - avgFps) >= 18)
-
-        if isDrop then
-            A.fpsDropStreak = A.fpsDropStreak + 1
-        else
-            A.fpsDropStreak = 0
-        end
-
-        -- Require 3 consecutive low-FPS windows (~4.5s) to avoid false positives!
-        if A.fpsDropStreak >= 3 and (now - A.lastFpsWarnAt > 60) and not (A.alert and A.alert.kind == "error") then
-            A.lastFpsWarnAt = now
-            A.fpsDropStreak = 0
-
-            -- Find most recently enabled switch that is still ON
-            local suspect = nil
-            for i = #A.recentToggles, 1, -1 do
-                local rec = A.recentToggles[i]
-                if rec.entry and rec.entry.isAlive() and rec.entry.getState and rec.entry.getState() then
-                    if now - rec.at <= 30 then
-                        suspect = rec.entry
-                        break
-                    end
-                end
-            end
-
-            A.alert = {
-                kind = "fps",
-                entry = suspect,
-                title = suspect and suspect.name or "FPS",
-                msg = L("di_fps_msg"),
-            }
-            UpdateDotVisual()
-            if not A.expanded then MorphCompact() end
-        end
-    end
-
-    local function TrySuggestFeature(now)
-        if A.alert or A.expanded or (now - A.lastSuggestAt < 55) then return end
-        if #A.registry == 0 then return end
-        local candidates = {}
-        for _, entry in ipairs(A.registry) do
-            if entry.kind == "switch" and entry.getState and entry.isAlive() then
-                local ok, on = pcall(entry.getState)
-                if ok and not on and not A.suggestedIds[entry.id] then
-                    table.insert(candidates, entry)
-                end
-            end
-        end
-        if #candidates == 0 then
-            table.clear(A.suggestedIds)
-            return
-        end
-        local pick = candidates[math.random(1, #candidates)]
-        A.suggestedIds[pick.id] = true
-        A.lastSuggestAt = now
-        A.alert = {
-            kind = "suggest",
-            entry = pick,
-            title = pick.name,
-            msg = L("di_suggest_msg"),
-        }
-        UpdateDotVisual()
-        MorphCompact()
-    end
-
-    local function BuildUI()
-        if A.gui and A.gui.Parent then return end
-        A.jan:Cleanup(true)
-
-        local gui = New("ScreenGui", {
-            Name = "CyberVibe_Assistant_" .. math.random(10000, 99999),
-            ResetOnSpawn = false,
-            DisplayOrder = 1000000,
-            IgnoreGuiInset = true,
-            ZIndexBehavior = Enum.ZIndexBehavior.Global,
-        })
-        A.gui = gui
-
-        -- Ambient particle layer sitting around the pill
-        local ambientLayer = New("Frame", {
-            Name = "AmbientLayer",
-            AnchorPoint = Vector2.new(0.5, 0),
-            Position = UDim2.new(0.5, 0, 0, 10),
-            Size = UDim2.new(0, 180, 0, 56),
-            BackgroundTransparency = 1,
-            ClipsDescendants = false,
-            ZIndex = 1,
-        }, gui)
-        A.ambientLayer = ambientLayer
-
-        A.snowPool = {}
-        for i = 1, 10 do
-            local sf = New("Frame", {
-                Size = UDim2.new(0, (i % 3 == 0) and 4 or 3, 0, (i % 3 == 0) and 4 or 3),
-                Position = UDim2.new(0.5, math.random(-64, 64), 0.5, math.random(-14, 42)),
-                BackgroundColor3 = Color3.fromRGB(235, 245, 255),
-                BackgroundTransparency = 0.25,
-                Visible = false,
-                ZIndex = 2,
-            }, ambientLayer)
-            Corner(sf, UDim.new(1, 0))
-            A.snowPool[i] = sf
-        end
-
-        A.rainPool = {}
-        for i = 1, 10 do
-            local rf = New("Frame", {
-                Size = UDim2.new(0, 1, 0, math.random(7, 11)),
-                Position = UDim2.new(0.5, math.random(-60, 68), 0.5, math.random(-16, 40)),
-                Rotation = 16,
-                BackgroundColor3 = COL_ICE,
-                BackgroundTransparency = 0.35,
-                Visible = false,
-                ZIndex = 2,
-            }, ambientLayer)
-            A.rainPool[i] = rf
-        end
-
-        A.zzzLabels = {}
-        for i = 1, 2 do
-            local zl = New("TextLabel", {
-                Size = UDim2.new(0, 14, 0, 14),
-                BackgroundTransparency = 1,
-                Text = (i == 1) and "z" or "Z",
-                TextColor3 = Color3.fromRGB(190, 210, 240),
-                Font = Enum.Font.GothamBold,
-                TextSize = (i == 1) and 9 or 11,
-                Visible = false,
-                ZIndex = 6,
-            }, ambientLayer)
-            A.zzzLabels[i] = zl
-        end
-
-        -- Main Dynamic Island Obsidian Pill
-        local pill = New("Frame", {
-            Name = "DynamicIsland",
-            AnchorPoint = Vector2.new(0.5, 0),
-            Position = UDim2.new(0.5, 0, 0, 10),
-            Size = UDim2.new(0, A.baseCompactW, 0, A.baseCompactH),
-            BackgroundColor3 = COL_PILL,
-            BackgroundTransparency = 0.04,
-            ClipsDescendants = true,
-            ZIndex = 5,
-        }, gui)
-        A.pill = pill
-        A.pillCorner = Corner(pill, UDim.new(0.5, 0))
-        A.pillScale = New("UIScale", { Scale = 1 }, pill)
-        A.pillStroke = Stroke(pill, WHITE, 1, 0.8)
-
-        -- Subtle top glass specular sheen
-        local topSheen = New("Frame", {
-            Size = UDim2.new(1, -28, 0, 1),
-            Position = UDim2.new(0, 14, 0, 1),
-            BackgroundColor3 = WHITE,
-            BackgroundTransparency = 0.86,
-            ZIndex = 6,
-        }, pill)
-        Corner(topSheen, UDim.new(1, 0))
-
-        -- Hold progress rim bar at bottom of compact pill
-        local holdRim = New("Frame", {
-            Size = UDim2.new(0, 0, 0, 2),
-            AnchorPoint = Vector2.new(0.5, 1),
-            Position = UDim2.new(0.5, 0, 1, -2),
-            BackgroundColor3 = COL_BLUE,
-            BackgroundTransparency = 0.15,
-            Visible = false,
-            ZIndex = 8,
-        }, pill)
-        Corner(holdRim, UDim.new(1, 0))
-        A.holdRim = holdRim
-
-        -- Glitch chromatic bars (pooled inside pill)
-        A.glitchBars = {}
-        for i = 1, 2 do
-            local gb = New("Frame", {
-                Size = UDim2.new(0, 24, 0, 2),
-                BackgroundColor3 = (i == 1) and Color3.fromRGB(0, 255, 255) or Color3.fromRGB(255, 60, 140),
-                BackgroundTransparency = 0.35,
-                Visible = false,
-                ZIndex = 9,
-            }, pill)
-            A.glitchBars[i] = gb
-        end
-
-        -- Compact face & chatter layer
-        local faceLayer = New("Frame", {
-            Name = "FaceLayer",
-            Size = UDim2.new(1, 0, 1, 0),
-            BackgroundTransparency = 1,
-            ZIndex = 7,
-        }, pill)
-        A.faceLayer = faceLayer
-
-        local eyesHost = New("Frame", {
-            Size = UDim2.new(0, 52, 1, 0),
-            Position = UDim2.new(0, 8, 0, 0),
-            BackgroundTransparency = 1,
-            ZIndex = 7,
-        }, faceLayer)
-
-        local function MakeEye(xOff)
-            local eye = New("Frame", {
-                AnchorPoint = Vector2.new(0.5, 0.5),
-                Size = UDim2.new(0, 6, 0, 10),
-                Position = UDim2.new(0, xOff, 0.5, 0),
-                BackgroundColor3 = WHITE,
-                BackgroundTransparency = 0.05,
-                ClipsDescendants = true,
-                ZIndex = 8,
-            }, eyesHost)
-            Corner(eye, UDim.new(1, 0))
-            local lid = New("Frame", {
-                Size = UDim2.new(1, 2, 0, 0),
-                Position = UDim2.new(0, -1, 0, -1),
-                BackgroundColor3 = COL_PILL,
-                ZIndex = 9,
-            }, eye)
-            return eye, lid
-        end
-
-        A.leftEye, A.leftLid = MakeEye(14)
-        A.rightEye, A.rightLid = MakeEye(32)
-
-        A.mouth = New("Frame", {
-            AnchorPoint = Vector2.new(0.5, 0.5),
-            Size = UDim2.new(0, 8, 0, 2),
-            Position = UDim2.new(0, 22, 0.5, 8),
-            BackgroundColor3 = WHITE,
-            BackgroundTransparency = 0.55,
-            ZIndex = 8,
-        }, eyesHost)
-        Corner(A.mouth, UDim.new(1, 0))
-
-        A.blushL = New("Frame", {
-            Size = UDim2.new(0, 7, 0, 4),
-            Position = UDim2.new(0, 6, 0.5, 3),
-            BackgroundColor3 = COL_BLUSH,
-            BackgroundTransparency = 0.35,
-            Visible = false,
-            ZIndex = 8,
-        }, eyesHost)
-        Corner(A.blushL, UDim.new(1, 0))
-
-        A.blushR = New("Frame", {
-            Size = UDim2.new(0, 7, 0, 4),
-            Position = UDim2.new(0, 34, 0.5, 3),
-            BackgroundColor3 = COL_BLUSH,
-            BackgroundTransparency = 0.35,
-            Visible = false,
-            ZIndex = 8,
-        }, eyesHost)
-        Corner(A.blushR, UDim.new(1, 0))
-
-        A.exprText = New("TextLabel", {
-            Size = UDim2.new(1, 0, 1, 0),
-            Position = UDim2.new(0, 0, 0, 0),
-            BackgroundTransparency = 1,
-            Text = ">.<",
-            TextColor3 = COL_BLUSH,
-            Font = Enum.Font.GothamBold,
-            TextSize = 13,
-            Visible = false,
-            ZIndex = 9,
-        }, eyesHost)
-
-        -- Chatter label (shown beside eyes temporarily)
-        A.chatterLbl = New("TextLabel", {
-            Size = UDim2.new(1, -74, 1, 0),
-            Position = UDim2.new(0, 60, 0, 0),
-            BackgroundTransparency = 1,
-            Text = "",
-            TextColor3 = Color3.fromRGB(228, 236, 248),
-            Font = Enum.Font.GothamMedium,
-            TextSize = 10,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-            Visible = false,
-            ZIndex = 8,
-        }, faceLayer)
-
-        -- Status dot (Blue / Orange / Red) with concentric glow
-        A.dotGlow = New("Frame", {
-            AnchorPoint = Vector2.new(0.5, 0.5),
-            Size = UDim2.new(0, 16, 0, 16),
-            Position = UDim2.new(1, -18, 0.5, 0),
-            BackgroundColor3 = COL_BLUE,
-            BackgroundTransparency = 0.72,
-            Visible = false,
-            ZIndex = 7,
-        }, faceLayer)
-        Corner(A.dotGlow, UDim.new(1, 0))
-
-        A.dot = New("Frame", {
-            AnchorPoint = Vector2.new(0.5, 0.5),
-            Size = UDim2.new(0, 8, 0, 8),
-            Position = UDim2.new(1, -18, 0.5, 0),
-            BackgroundColor3 = COL_BLUE,
-            Visible = false,
-            ZIndex = 8,
-        }, faceLayer)
-        Corner(A.dot, UDim.new(1, 0))
-
-        -- Invisible hit area for strict Click vs Hold detection (PC + Mobile)
-        local hitBtn = New("TextButton", {
-            Size = UDim2.new(1, 0, 1, 0),
-            BackgroundTransparency = 1,
-            Text = "",
-            AutoButtonColor = false,
-            ZIndex = 10,
-        }, faceLayer)
-
-        local function BeginPress(input)
-            if A.expanded or A.pressing then return end
-            if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
-                return
-            end
-            A.pressing = true
-            A.didHold = false
-            A.pressStart = os.clock()
-            A.holdToken = A.holdToken + 1
-            local token = A.holdToken
-
-            if A.holdRim and A.holdRim.Parent then
-                A.holdRim.Size = UDim2.new(0, 0, 0, 2)
-                A.holdRim.Visible = true
-                Tween(A.holdRim, TweenInfo.new(HOLD_THRESHOLD, Enum.EasingStyle.Linear), {
-                    Size = UDim2.new(0.75, 0, 0, 2)
-                })
-            end
-            Tween(A.pillScale, TweenInfo.new(0.14), { Scale = 0.96 })
-
-            A.jan:Delay(HOLD_THRESHOLD, function()
-                if token ~= A.holdToken or not A.pressing or A.expanded then return end
-                A.didHold = true
-                A.pressing = false
-                if A.holdRim then A.holdRim.Visible = false end
-                Tween(A.pillScale, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
-                SetExpanded(true)
-            end)
-        end
-
-        local function EndPress(input)
-            if not A.pressing then return end
-            if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
-                return
-            end
-            local elapsed = os.clock() - A.pressStart
-            local wasHold = A.didHold
-            A.pressing = false
-            A.holdToken = A.holdToken + 1
-            if A.holdRim then A.holdRim.Visible = false end
-            Tween(A.pillScale, TweenInfo.new(0.18), { Scale = 1 })
-
-            if not wasHold and elapsed < HOLD_THRESHOLD then
-                HandleCompactClick()
-            end
-        end
-
-        A.jan:Connect(hitBtn.InputBegan, BeginPress)
-        A.jan:Connect(hitBtn.InputEnded, EndPress)
-
-        -- Expanded Dynamic Island Panel
-        local expandLayer = New("Frame", {
-            Name = "ExpandLayer",
-            Size = UDim2.new(1, 0, 1, 0),
-            BackgroundTransparency = 1,
-            Visible = false,
-            ZIndex = 11,
-        }, pill)
-        A.expandLayer = expandLayer
-
-        -- Top header / search row
-        local searchBar = New("Frame", {
-            Size = UDim2.new(1, -56, 0, 34),
-            Position = UDim2.new(0, 12, 0, 12),
-            BackgroundColor3 = Color3.fromRGB(22, 26, 36),
-            ZIndex = 12,
-        }, expandLayer)
-        Corner(searchBar, UDim.new(1, 0))
-        Stroke(searchBar, Color3.fromRGB(54, 66, 90), 1, 0.35)
-
-        New("TextLabel", {
-            Size = UDim2.new(0, 26, 1, 0),
-            Position = UDim2.new(0, 4, 0, 0),
-            BackgroundTransparency = 1,
-            Text = "⌕",
-            TextColor3 = Color3.fromRGB(140, 155, 180),
-            Font = Enum.Font.GothamBold,
-            TextSize = 15,
-            ZIndex = 13,
-        }, searchBar)
-
-        local searchBox = New("TextBox", {
-            Size = UDim2.new(1, -56, 1, 0),
-            Position = UDim2.new(0, 28, 0, 0),
-            BackgroundTransparency = 1,
-            Text = "",
-            PlaceholderText = L("di_search_ph"),
-            PlaceholderColor3 = Color3.fromRGB(115, 128, 150),
-            TextColor3 = WHITE,
-            Font = Enum.Font.GothamMedium,
-            TextSize = 12,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            ClearTextOnFocus = false,
-            ZIndex = 13,
-        }, searchBar)
-        A.searchBox = searchBox
-
-        local searchClear = New("TextButton", {
-            Size = UDim2.new(0, 24, 0, 24),
-            Position = UDim2.new(1, -28, 0.5, -12),
-            BackgroundTransparency = 1,
-            Text = "×",
-            TextColor3 = Color3.fromRGB(145, 160, 185),
-            Font = Enum.Font.GothamBold,
-            TextSize = 14,
-            Visible = false,
-            AutoButtonColor = false,
-            ZIndex = 13,
-        }, searchBar)
-        A.searchClear = searchClear
-
-        local closePillBtn = New("TextButton", {
-            Size = UDim2.new(0, 34, 0, 34),
-            Position = UDim2.new(1, -44, 0, 12),
-            BackgroundColor3 = Color3.fromRGB(26, 30, 42),
-            Text = "×",
-            TextColor3 = Color3.fromRGB(210, 220, 236),
-            Font = Enum.Font.GothamBold,
-            TextSize = 16,
-            AutoButtonColor = false,
-            ZIndex = 12,
-        }, expandLayer)
-        Corner(closePillBtn, UDim.new(1, 0))
-        Stroke(closePillBtn, Color3.fromRGB(54, 66, 90), 1, 0.45)
-
-        closePillBtn.MouseButton1Click:Connect(function()
-            SetExpanded(false)
-        end)
-
-        searchClear.MouseButton1Click:Connect(function()
-            searchBox.Text = ""
-            A.lastInteract = os.clock()
-        end)
-
-        A.jan:Connect(searchBox:GetPropertyChangedSignal("Text"), function()
-            A.lastInteract = os.clock()
-            searchClear.Visible = (#searchBox.Text > 0)
-            RefreshSearchResults(searchBox.Text)
-        end)
-
-        -- Alert / Suggestion card slot (hidden when no alert)
-        local alertCard = New("Frame", {
-            Name = "AlertCard",
-            Size = UDim2.new(1, -24, 0, 74),
-            Position = UDim2.new(0, 12, 0, 54),
-            BackgroundColor3 = Color3.fromRGB(18, 26, 40),
-            Visible = false,
-            ZIndex = 12,
-        }, expandLayer)
-        Corner(alertCard, UDim.new(0, 14))
-        Stroke(alertCard, COL_BLUE, 1, 0.35)
-        A.alertCard = alertCard
-
-        -- Results Scroll area
-        local resultScroll = New("ScrollingFrame", {
-            Name = "Results",
-            Size = UDim2.new(1, -24, 1, -70),
-            Position = UDim2.new(0, 12, 0, 54),
-            BackgroundTransparency = 1,
-            ScrollBarThickness = 2,
-            ScrollBarImageColor3 = Color3.fromRGB(85, 100, 128),
-            CanvasSize = UDim2.new(0, 0, 0, 0),
-            AutomaticCanvasSize = Enum.AutomaticSize.Y,
-            ScrollingDirection = Enum.ScrollingDirection.Y,
-            ZIndex = 12,
-        }, expandLayer)
-        New("UIListLayout", {
-            Padding = UDim.new(0, 6),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-        }, resultScroll)
-        A.resultScroll = resultScroll
-
-        -- Dynamically shift scroll area below alertCard when visible
-        A.jan:Connect(alertCard:GetPropertyChangedSignal("Visible"), function()
-            if alertCard.Visible then
-                resultScroll.Position = UDim2.new(0, 12, 0, 136)
-                resultScroll.Size = UDim2.new(1, -24, 1, -152)
-            else
-                resultScroll.Position = UDim2.new(0, 12, 0, 54)
-                resultScroll.Size = UDim2.new(1, -24, 1, -70)
-            end
-        end)
-
-        A.emptyLbl = New("TextLabel", {
-            Size = UDim2.new(1, -24, 0, 48),
-            Position = UDim2.new(0, 12, 0, 96),
-            BackgroundTransparency = 1,
-            Text = L("di_no_result"),
-            TextColor3 = Color3.fromRGB(130, 142, 165),
-            Font = Enum.Font.GothamMedium,
-            TextSize = 11,
-            Visible = false,
-            ZIndex = 12,
-        }, expandLayer)
-
-        -- Subtle bottom hint
-        New("TextLabel", {
-            Size = UDim2.new(1, -24, 0, 14),
-            Position = UDim2.new(0, 12, 1, -16),
-            BackgroundTransparency = 1,
-            Text = L("di_hold_hint"),
-            TextColor3 = Color3.fromRGB(95, 108, 132),
-            Font = Enum.Font.Gotham,
-            TextSize = 9,
-            ZIndex = 12,
-        }, expandLayer)
-
-        ParentGui(gui)
-        Themes.roots[gui] = true
-
-        -- Single lightweight Heartbeat loop (only runs while Assistant is enabled!)
-        A.lastInteract = os.clock()
-        A.nextBlinkAt = os.clock() + math.random(30, 55) / 10
-        A.chatterNextAt = os.clock() + math.random(38, 62)
-        A.ambientNextAt = os.clock() + IDLE_DELAY
-        A.lastSuggestAt = os.clock() - 25
-
-        local lastTick = os.clock()
-        local pulsePhase = 0
-        A.jan:Connect(RunService.Heartbeat, function(dt)
-            if not A.enabled or not A.pill or not A.pill.Parent then return end
-            local now = os.clock()
-            pulsePhase = pulsePhase + dt
-
-            SafeUI(function()
-                -- Sustained FPS monitor
-                UpdateFpsMonitor(dt, now)
-
-                -- Dot gentle glow pulse when alert active
-                if A.dotGlow and A.dotGlow.Visible and not A.expanded then
-                    A.dotGlow.BackgroundTransparency = 0.62 + math.sin(pulsePhase * 4.5) * 0.22
-                end
-
-                -- Periodic smart feature suggestion (Blue dot only, never auto-expands)
-                TrySuggestFeature(now)
-
-                -- Chatter expiration
-                if A.chatterActive and now >= A.chatterUntil then
-                    HideChatter()
-                end
-
-                -- Mood recovery
-                if A.mood ~= "normal" and now >= A.moodUntil then
-                    A.mood = "normal"
-                    if not A.expanded then
-                        ApplyExpression("normal")
-                        MorphCompact()
-                    end
-                end
-
-                -- Natural eye blink while normal & compact
-                if not A.expanded and A.mood == "normal" and not A.ambientMode and now >= A.nextBlinkAt then
-                    A.nextBlinkAt = now + math.random(34, 62) / 10
-                    if A.leftLid and A.rightLid then
-                        Tween(A.leftLid, TweenInfo.new(0.08), { Size = UDim2.new(1, 2, 1, 2) })
-                        Tween(A.rightLid, TweenInfo.new(0.08), { Size = UDim2.new(1, 2, 1, 2) })
-                        A.jan:Delay(0.11, function()
-                            if A.leftLid and A.leftLid.Parent and A.mood == "normal" and A.ambientMode ~= "sleepy" then
-                                Tween(A.leftLid, TweenInfo.new(0.1), { Size = UDim2.new(1, 2, 0, 0) })
-                                Tween(A.rightLid, TweenInfo.new(0.1), { Size = UDim2.new(1, 2, 0, 0) })
-                            end
-                        end)
-                    end
-                end
-
-                -- Occasional playful chatter (never spammy, never when expanded or alert)
-                if not A.expanded and not A.alert and not A.chatterActive and A.mood == "normal" and now >= A.chatterNextAt then
-                    A.chatterNextAt = now + math.random(48, 82)
-                    local pool = (Settings.Language == "vi") and CHATTER_VI or CHATTER_EN
-                    ShowChatter(pool[math.random(1, #pool)])
-                end
-
-                -- Idle ambient animations (one at a time)
-                local idleDur = now - A.lastInteract
-                if not A.expanded and A.mood == "normal" and idleDur >= IDLE_DELAY then
-                    if not A.ambientMode and now >= A.ambientNextAt then
-                        A.ambientMode = AMBIENT_LIST[math.random(1, #AMBIENT_LIST)]
-                        A.ambientUntil = now + math.random(14, 22)
-                        HideAllAmbientParticles()
-                        if A.ambientMode == "freezing" then
-                            ApplyExpression("freezing")
-                            Tween(A.pillStroke, TweenInfo.new(0.4), { Color = COL_ICE, Transparency = 0.25 })
-                        elseif A.ambientMode == "clumsy" then
-                            ApplyExpression("clumsy")
-                        elseif A.ambientMode == "sleepy" then
-                            ApplyExpression("sleepy")
-                        elseif A.ambientMode == "relaxed" then
-                            ApplyExpression("relaxed")
-                            Tween(A.pillStroke, TweenInfo.new(0.6), { Color = COL_MINT, Transparency = 0.35 })
-                        end
-                    elseif A.ambientMode and now >= A.ambientUntil then
-                        A.ambientMode = nil
-                        A.ambientNextAt = now + math.random(10, 18)
-                        HideAllAmbientParticles()
-                        ApplyExpression("normal")
-                        if A.pillScale then Tween(A.pillScale, TweenInfo.new(0.25), { Scale = 1 }) end
-                    end
-                    UpdateAmbientParticles(dt, now)
-                elseif A.ambientMode then
-                    A.ambientMode = nil
-                    HideAllAmbientParticles()
-                    if not A.expanded and A.mood == "normal" then
-                        ApplyExpression("normal")
-                    end
-                end
-
-                lastTick = now
-            end)
-        end)
-
-        -- Subtle entrance pop
-        A.pillScale.Scale = 0.65
-        Tween(A.pillScale, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
-    end
-
-    local function DestroyUI()
-        A.expanded = false
-        A.pressing = false
-        A.holdToken = A.holdToken + 1
-        A.ambientMode = nil
-        A.chatterActive = false
-        A.jan:Cleanup(true)
-        if A.gui then
-            Themes.roots[A.gui] = nil
-            pcall(function() A.gui:Destroy() end)
-            A.gui = nil
-        end
-        A.pill = nil; A.faceLayer = nil; A.expandLayer = nil
-        A.searchBox = nil; A.alertCard = nil; A.resultScroll = nil
-        A.snowPool = {}; A.rainPool = {}; A.glitchBars = {}; A.zzzLabels = {}
-    end
-
-    -- Public internal API wired to Library & controls
-    function Assistant.RegisterControl(spec)
-        if type(spec) ~= "table" or not spec.name or tostring(spec.name) == "" then return nil end
-        A.nextId = A.nextId + 1
-        local entry = {
-            id = A.nextId,
-            owner = spec.owner,
-            name = tostring(spec.name),
-            lower = string.lower(tostring(spec.name)),
-            tabName = spec.tabName and tostring(spec.tabName) or "",
-            tabLower = string.lower(spec.tabName and tostring(spec.tabName) or ""),
-            kind = spec.kind or "button",
-            getState = spec.getState,
-            setState = spec.setState,
-            invoke = spec.invoke,
-            isAlive = spec.isAlive or function() return true end,
-        }
-        table.insert(A.registry, entry)
-        return entry
-    end
-
-    function Assistant.UnregisterOwner(owner)
-        if owner == nil then return end
-        for i = #A.registry, 1, -1 do
-            if A.registry[i].owner == owner then
-                table.remove(A.registry, i)
-            end
-        end
-    end
-
-    function Assistant.NotifyToggle(entry, on)
-        if not entry or not on then return end
-        local now = os.clock()
-        table.insert(A.recentToggles, { entry = entry, at = now })
-        for i = #A.recentToggles, 1, -1 do
-            if now - A.recentToggles[i].at > 60 then
-                table.remove(A.recentToggles, i)
-            end
-        end
-        if A.alert and A.alert.kind == "suggest" and A.alert.entry == entry then
-            A.alert = nil
-            UpdateDotVisual()
-        end
-    end
-
-    function Assistant.ReportError(label, errMsg, meta)
-        if not A.enabled then return end
-        A.alert = {
-            kind = "error",
-            entry = meta,
-            title = tostring(label or "Unknown"),
-            msg = L("di_err_msg"),
-            detail = SanitizeErr(errMsg),
-        }
-        UpdateDotVisual()
-        if A.expanded then
-            RenderAlertCard()
-        else
-            MorphCompact()
-        end
-    end
-
-    function Assistant.SetEnabled(on)
-        on = on and true or false
-        if A.enabled == on then return end
-        A.enabled = on
-        if on then
-            SafeUI(BuildUI)
-        else
-            SafeUI(DestroyUI)
-        end
-    end
-
-    function Assistant.IsEnabled()
-        return A.enabled
-    end
-
-    function Assistant.RefreshLang()
-        if A.searchBox and A.searchBox.Parent then
-            A.searchBox.PlaceholderText = L("di_search_ph")
-        end
-        if A.emptyLbl and A.emptyLbl.Parent then
-            A.emptyLbl.Text = L("di_no_result")
-        end
-        if A.expanded then
-            RenderAlertCard()
-            RefreshSearchResults(A.searchBox and A.searchBox.Text or "")
-        end
-    end
-
-    function Assistant.Destroy()
-        A.enabled = false
-        A.alert = nil
-        SafeUI(DestroyUI)
-        table.clear(A.registry)
-        table.clear(A.recentToggles)
-        table.clear(A.suggestedIds)
-    end
-end
-
-function Library:SetAssistantEnabled(on)
-    Settings.Assistant = on and true or false
-    SaveSettings()
-    Assistant.SetEnabled(Settings.Assistant)
-end
-
-function Library:IsAssistantEnabled()
-    return Settings.Assistant == true
-end
+function Library:SetAssistant(on) Assist.SetEnabled(on) end
+function Library:GetAssistant() return Assist.IsEnabled() end
+function Library:ReportError(controlName, message) return Assist.Report(controlName, message) end
 
 local Lighting = game:GetService("Lighting")
 
@@ -4833,7 +4352,19 @@ return function(Env)
         New("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, card)
     end
 
+    local function Record(tab, kind, label, callback)
+        return Env.Record(kind, label, TitleText() .. "/" .. tab.Name, callback)
+    end
+
+    local function Publish(tab, rec, card, get, run)
+        rec.row = card
+        rec.reveal = function(row) Env.Reveal(row, function() SelectTab(tab) end) end
+        Env.Publish(rec, get, run)
+    end
+
     local function AddToggle(tab, labelText, default, callback, flag)
+        local rec
+        rec, callback = Record(tab, "switch", labelText, callback)
         local pctl = PBegin(tab, "switch", labelText, flag)
         if pctl then callback = pctl.Wrap(callback) end
         local card = MakeCard(tab, 32)
@@ -4873,44 +4404,32 @@ return function(Env)
             swParts.state = state
             swParts.Fire(state)
         end
-        local aEntry = nil
-        local function FireToggle(newState)
-            Apply(newState)
-            if aEntry then Assistant.NotifyToggle(aEntry, state) end
-            TrackedCall(aEntry or { name = tostring(labelText) }, callback, state)
+        local function Activate()
+            Apply(not state)
+            SafeCall(callback, state)
         end
-        aEntry = Assistant.RegisterControl({
-            owner = tab._holder,
-            name = labelText,
-            tabName = tab._title or "Extra",
-            kind = "switch",
-            getState = function() return state end,
-            setState = function(v) FireToggle(v) end,
-            invoke = function() FireToggle(not state) end,
-            isAlive = function() return card ~= nil and card.Parent ~= nil end,
-        })
-
-        Click.MouseButton1Click:Connect(function()
-            FireToggle(not state)
-        end)
+        Click.MouseButton1Click:Connect(Activate)
 
         if Env.TrackReset then
             Env.TrackReset(function()
                 if state then
                     state = false
-                    TrackedCall(aEntry or { name = tostring(labelText) }, callback, false)
+                    SafeCall(callback, false)
                 end
             end)
         end
 
         local obj = {}
-        function obj:Set(v) FireToggle(v) end
+        function obj:Set(v) Apply(v); SafeCall(callback, state) end
         function obj:Get() return state end
+        Publish(tab, rec, card, function() return state end, Activate)
         if pctl then pctl.Bind(obj) end
         return Register(tab, flag, obj)
     end
 
     local function AddTextbox(tab, labelText, default, callback, placeholder, flag)
+        local rec
+        rec, callback = Record(tab, "textbox", labelText, callback)
         local pctl = PBegin(tab, "textbox", labelText, flag)
         if pctl then callback = pctl.Wrap(callback) end
         local card = MakeCard(tab)
@@ -4942,11 +4461,14 @@ return function(Env)
             SafeCall(callback, last, false)
         end
         function obj:Get() return Input.Text end
+        Publish(tab, rec, card, function() return obj:Get() end)
         if pctl then pctl.Bind(obj) end
         return Register(tab, flag, obj)
     end
 
     local function AddDropdown(tab, labelText, options, callback, flag)
+        local rec
+        rec, callback = Record(tab, "dropdown", labelText, callback)
         local pctl = PBegin(tab, "dropdown", labelText, flag)
         if pctl then callback = pctl.Wrap(callback) end
         options = options or {}
@@ -5084,6 +4606,7 @@ return function(Env)
             end
             Build()
         end
+        Publish(tab, rec, card, function() return obj:Get() end)
         if pctl then pctl.Bind(obj) end
         return Register(tab, flag, obj)
     end
@@ -5228,7 +4751,7 @@ end
 end)()
 
 local function GlobalTeardown()
-    pcall(Assistant.Destroy)
+    Assist.Shutdown()
     Shader.Cleanup()
     for i = #activeNotifs, 1, -1 do activeNotifs[i] = nil end
     if NotifyGui then
@@ -5878,69 +5401,6 @@ function Library:CreateWindow(config)
             OnLang(LangRow, MarkLang)
         end
 
-        Section("sec_assistant")
-        do
-            local AssistRow = New("TextButton", {
-                Size = UDim2.new(1, -4, 0, 28),
-                BackgroundColor3 = BG_CONTROL,
-                Text = "",
-                AutoButtonColor = false,
-                LayoutOrder = NextOrder(),
-                ZIndex = 4
-            }, Scroll)
-            Corner(AssistRow, UDim.new(0, 8))
-
-            local AssistLbl = New("TextLabel", {
-                Size = UDim2.new(1, -40, 1, 0),
-                Position = UDim2.new(0, 6, 0, 0),
-                BackgroundTransparency = 1,
-                Font = Enum.Font.GothamMedium,
-                TextSize = 10,
-                TextScaled = true,
-                TextXAlignment = Enum.TextXAlignment.Left,
-                TextColor3 = TEXT_MAIN,
-                ZIndex = 5
-            }, AssistRow)
-            New("UITextSizeConstraint", { MaxTextSize = 10, MinTextSize = 7 }, AssistLbl)
-            OnLang(AssistLbl, function() AssistLbl.Text = L("assistant_toggle") end)
-
-            local AssistTrack = New("Frame", {
-                Size = UDim2.new(0, 26, 0, 14),
-                Position = UDim2.new(1, -32, 0.5, -7),
-                BackgroundColor3 = BG_OFF,
-                ZIndex = 5
-            }, AssistRow)
-            Corner(AssistTrack, UDim.new(1, 0))
-            local AssistKnob = New("Frame", {
-                Size = UDim2.new(0, 10, 0, 10),
-                Position = UDim2.new(0, 2, 0.5, -5),
-                BackgroundColor3 = WHITE,
-                ZIndex = 6
-            }, AssistTrack)
-            Corner(AssistKnob, UDim.new(1, 0))
-
-            local function PaintAssist(animate)
-                local on = Settings.Assistant == true
-                local col = on and ACCENT or BG_OFF
-                local pos = on and UDim2.new(1, -12, 0.5, -5) or UDim2.new(0, 2, 0.5, -5)
-                if animate then
-                    Tween(AssistTrack, fastInfo, { BackgroundColor3 = col })
-                    Tween(AssistKnob, fastInfo, { Position = pos })
-                else
-                    AssistTrack.BackgroundColor3 = col
-                    AssistKnob.Position = pos
-                end
-            end
-            PaintAssist(false)
-
-            AssistRow.MouseButton1Click:Connect(function()
-                Settings.Assistant = not (Settings.Assistant == true)
-                SaveSettings()
-                PaintAssist(true)
-                Assistant.SetEnabled(Settings.Assistant)
-            end)
-        end
-
         Section("sec_startup")
         do
             local IntroRow = New("TextButton", {
@@ -6483,6 +5943,54 @@ function Library:CreateWindow(config)
 
         Section("sec_info")
 
+        do
+            local AsRow = New("TextButton", {
+                Size = UDim2.new(1, -4, 0, 28),
+                BackgroundColor3 = BG_CONTROL,
+                Text = "",
+                AutoButtonColor = false,
+                LayoutOrder = NextOrder(),
+                ZIndex = 4
+            }, Scroll)
+            Corner(AsRow, UDim.new(0, 8))
+            local AsLbl = New("TextLabel", {
+                Size = UDim2.new(1, -40, 1, 0),
+                Position = UDim2.new(0, 6, 0, 0),
+                BackgroundTransparency = 1,
+                Font = Enum.Font.GothamBold,
+                TextSize = 10,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                TextColor3 = TEXT_MAIN,
+                ZIndex = 5
+            }, AsRow)
+            OnLang(AsLbl, function() AsLbl.Text = L("assistant") end)
+            local AsTrack = New("Frame", {
+                Size = UDim2.new(0, 26, 0, 14),
+                Position = UDim2.new(1, -32, 0.5, -7),
+                BackgroundColor3 = BG_OFF,
+                ZIndex = 5
+            }, AsRow)
+            Corner(AsTrack, UDim.new(1, 0))
+            local AsKnob = New("Frame", {
+                Size = UDim2.new(0, 10, 0, 10),
+                Position = UDim2.new(0, 2, 0.5, -5),
+                BackgroundColor3 = WHITE,
+                ZIndex = 6
+            }, AsTrack)
+            Corner(AsKnob, UDim.new(1, 0))
+
+            local function Show(on)
+                Tween(AsTrack, fastInfo, { BackgroundColor3 = on and ACCENT or BG_OFF })
+                Tween(AsKnob, fastInfo, { Position = on and UDim2.new(1, -12, 0.5, -5) or UDim2.new(0, 2, 0.5, -5) })
+            end
+            Track(Assist.OnChanged(Show))
+            Show(Assist.IsEnabled())
+            AsRow.MouseButton1Click:Connect(function()
+                Assist.SetEnabled(not Assist.IsEnabled())
+            end)
+        end
+
         local function Row(label)
             local f = New("Frame", {
                 Size = UDim2.new(1, -4, 0, 32),
@@ -6969,6 +6477,7 @@ function Library:CreateWindow(config)
         Persist.Suspend()
         pcall(RunResets)
         Persist.Resume()
+        pcall(Assist.RemoveWindow, Window)
         destroyed = true
         usedSlots[slot] = nil
         Themes.roots[ScreenGui] = nil
@@ -6977,7 +6486,6 @@ function Library:CreateWindow(config)
         if ci then table.remove(cmdWindows, ci) end
         local wi = Window and table.find(allWindows, Window)
         if wi then table.remove(allWindows, wi) end
-        pcall(Assistant.UnregisterOwner, ScreenGui)
 
         for root in pairs(SkinEntries) do
             if root == ScreenGui or root:IsDescendantOf(ScreenGui) then SkinEntries[root] = nil end
@@ -7116,12 +6624,10 @@ function Library:CreateWindow(config)
     Themes.roots[ScreenGui] = true
     task.wait(0.1)
     OpenMenu()
-    if Settings.Assistant == true then
-        pcall(Assistant.SetEnabled, true)
-    end
 
     Window = { Pages = {}, TabButtons = {}, Flags = {}, Destroyed = false }
     table.insert(allWindows, Window)
+    Assist.Resume()
 
     local function HasFileSystem()
         return type(writefile) == "function" and type(readfile) == "function"
@@ -7426,6 +6932,32 @@ function Library:CreateWindow(config)
 
     function Host.IsOpen() return legacyOpen end
 
+    -- used by the assistant search: brings the ORIGINAL control into view
+    local function AssistReveal(getEntry, row, openers)
+        if destroyed then return end
+        if not MobileToggle.Visible then
+            cmdHidden = false
+            MobileToggle.Visible = true
+        end
+        if not isVisible then OpenMenu() elseif isMinimized then MinimizeMenu() end
+        local entry = getEntry()
+        if not entry then return end
+        if entry == hostEntry then legacyOpen = true end
+        SelectEntry(entry, true)
+        for _, open in ipairs(openers) do SafeCall(open) end
+        Delay(0.45, function()
+            if not row.Parent then return end
+            local page = entry.page
+            local y = row.AbsolutePosition.Y - page.AbsolutePosition.Y + page.CanvasPosition.Y
+            page.CanvasPosition = Vector2.new(0, math.max(0, y - 8))
+            local mark = New("UIStroke", { Color = ACCENT, Thickness = 2 }, row)
+            Delay(0.9, function()
+                if mark.Parent then Tween(mark, TweenInfo.new(0.6), { Transparency = 1 }) end
+            end)
+            Delay(1.6, function() mark:Destroy() end)
+        end)
+    end
+
     local Secondary = CreateSecondaryUI({
         New = New, Corner = Corner, Stroke = Stroke, Tween = Tween, SafeCall = SafeCall,
         Attach = AttachMarquee, Pal = Pal, L = L, OnLang = OnLang, Skin = Skin,
@@ -7437,6 +6969,14 @@ function Library:CreateWindow(config)
         Unregister = function(key) Window.Flags[key] = nil end,
         TrackReset = function(fn) table.insert(resetters, fn) end,
         Persist = PW,
+        Record = function(kind, label, path, callback)
+            local rec = Assist.NewRecord(Window, kind, label, path)
+            return rec, Assist.Wrap(rec, callback)
+        end,
+        Publish = Assist.Publish,
+        Reveal = function(row, select)
+            AssistReveal(function() return hostEntry end, row, { select })
+        end,
     })
     Window.Secondary = Secondary
     function Window:GetSecondary() return Secondary end
@@ -7530,8 +7070,16 @@ function Library:CreateWindow(config)
             PaintTab(entry, false, false)
         end
 
-        local function BuildControls(Container, scope)
+        local function BuildControls(Container, scope, openers)
+            openers = openers or {}
             local order = 0
+            local function Reveal(row)
+                AssistReveal(function() return entry end, row, openers)
+            end
+            local function Record(kind, label, callback)
+                local rec = Assist.NewRecord(Window, kind, label, scope, nil, Reveal)
+                return rec, Assist.Wrap(rec, callback)
+            end
             -- returns the layout row and the wrapper inside it that tab transitions slide;
             -- height 0 = auto-sized (sections), otherwise the wrapper is drawn as a card
             local function MakeRow(height, zindex)
@@ -7592,9 +7140,12 @@ function Library:CreateWindow(config)
             local Api = {}
 
             function Api:AddSwitch(labelText, default, callback, flag)
+                local rec
+                rec, callback = Record("switch", labelText, callback)
                 local pctl = PBegin("switch", labelText, flag)
                 if pctl then callback = pctl.Wrap(callback) end
                 local Row, Slot = MakeRow(34)
+                rec.row = Row
                 local rowLabel = MakeLabel(Slot, labelText, 0.7)
 
                 local state = default and true or false
@@ -7637,47 +7188,37 @@ function Library:CreateWindow(config)
                     swParts.Fire(state)
                 end
 
-                local aEntry = nil
-                local function FireSwitch(newState)
-                    Apply(newState)
-                    if aEntry then Assistant.NotifyToggle(aEntry, state) end
-                    TrackedCall(aEntry or { name = tostring(labelText) }, callback, state)
+                local function Activate()
+                    Apply(not state)
+                    SafeCall(callback, state)
                 end
-                aEntry = Assistant.RegisterControl({
-                    owner = ScreenGui,
-                    name = labelText,
-                    tabName = name,
-                    kind = "switch",
-                    getState = function() return state end,
-                    setState = function(v) FireSwitch(v) end,
-                    invoke = function() FireSwitch(not state) end,
-                    isAlive = function() return Row ~= nil and Row.Parent ~= nil end,
-                })
-
-                ClickBtn.MouseButton1Click:Connect(function()
-                    FireSwitch(not state)
-                end)
+                ClickBtn.MouseButton1Click:Connect(Activate)
 
                 table.insert(resetters, function()
                     if state then
                         state = false
-                        TrackedCall(aEntry or { name = tostring(labelText) }, callback, false)
+                        SafeCall(callback, false)
                     end
                 end)
 
                 local obj = {}
                 function obj:Set(v)
-                    FireSwitch(v)
+                    Apply(v)
+                    SafeCall(callback, state)
                 end
                 function obj:Get() return state end
+                Assist.Publish(rec, function() return state end, Activate)
                 if pctl then pctl.Bind(obj) end
                 return Register(flag, obj)
             end
 
             function Api:AddTextBox(labelText, default, callback, placeholder, flag)
+                local rec
+                rec, callback = Record("textbox", labelText, callback)
                 local pctl = PBegin("textbox", labelText, flag)
                 if pctl then callback = pctl.Wrap(callback) end
                 local Row, Slot = MakeRow(34)
+                rec.row = Row
                 local rowLabel = MakeLabel(Slot, labelText, 0.5)
 
                 local lastValue = default ~= nil and tostring(default) or ""
@@ -7716,12 +7257,16 @@ function Library:CreateWindow(config)
                     SafeCall(callback, Input.Text)
                 end
                 function obj:Get() return Input.Text end
+                Assist.Publish(rec, function() return obj:Get() end)
                 if pctl then pctl.Bind(obj) end
                 return Register(flag, obj)
             end
 
             function Api:AddButton(labelText, buttonText, callback)
+                local rec
+                rec, callback = Record("button", labelText or buttonText or "Button", callback)
                 local Row, Slot = MakeRow(34)
+                rec.row = Row
                 local rowLabel = MakeLabel(Slot, labelText, 0.5)
 
                 local ActionBtn = New("TextButton", {
@@ -7742,29 +7287,19 @@ function Library:CreateWindow(config)
 
                 Hoverable(ActionBtn)
                 local flash = 0
-                local aEntry = nil
-                local function FireButton()
+                local function Press()
                     flash = flash + 1
                     local mine = flash
-                    if ActionBtn and ActionBtn.Parent then
-                        Tween(ActionBtn, TweenInfo.new(0.08), { BackgroundColor3 = ACCENT_DARK, TextColor3 = WHITE })
-                        Delay(0.1, function()
-                            if mine == flash and ActionBtn and ActionBtn.Parent then
-                                Tween(ActionBtn, TweenInfo.new(0.18), { BackgroundColor3 = BG_CONTROL, TextColor3 = ACCENT })
-                            end
-                        end)
-                    end
-                    TrackedCall(aEntry or { name = tostring(labelText) }, callback)
+                    Tween(ActionBtn, TweenInfo.new(0.08), { BackgroundColor3 = ACCENT_DARK, TextColor3 = WHITE })
+                    Delay(0.1, function()
+                        if mine == flash and ActionBtn and ActionBtn.Parent then
+                            Tween(ActionBtn, TweenInfo.new(0.18), { BackgroundColor3 = BG_CONTROL, TextColor3 = ACCENT })
+                        end
+                    end)
+                    SafeCall(callback)
                 end
-                aEntry = Assistant.RegisterControl({
-                    owner = ScreenGui,
-                    name = labelText,
-                    tabName = name,
-                    kind = "button",
-                    invoke = FireButton,
-                    isAlive = function() return Row ~= nil and Row.Parent ~= nil end,
-                })
-                ActionBtn.MouseButton1Click:Connect(FireButton)
+                ActionBtn.MouseButton1Click:Connect(Press)
+                Assist.Publish(rec, nil, Press)
 
                 local obj = {}
                 function obj:SetText(t) ActionBtn.Text = tostring(t) end
@@ -7772,11 +7307,14 @@ function Library:CreateWindow(config)
             end
 
             function Api:AddDropdown(labelText, options, callback, flag)
+                local rec
+                rec, callback = Record("dropdown", labelText, callback)
                 local pctl = PBegin("dropdown", labelText, flag)
                 if pctl then callback = pctl.Wrap(callback) end
                 options = options or {}
 
                 local Row, Slot = MakeRow(34, 10)
+                rec.row = Row
                 local rowLabel = MakeLabel(Slot, labelText, 0.4, 10)
 
                 local current = options[1]
@@ -7948,16 +7486,20 @@ function Library:CreateWindow(config)
                     end
                     Build()
                 end
+                Assist.Publish(rec, function() return obj:Get() end)
                 if pctl then pctl.Bind(obj) end
                 return Register(flag, obj)
             end
 
             function Api:AddMultiDropdown(labelText, options, callback, flag, defaults)
+                local rec
+                rec, callback = Record("multi", labelText, callback)
                 local pctl = PBegin("multi", labelText, flag)
                 if pctl then callback = pctl.Wrap(callback) end
                 options = options or {}
 
                 local Row, Slot = MakeRow(34, 10)
+                rec.row = Row
                 local rowLabel = MakeLabel(Slot, labelText, 0.4, 10)
 
                 local selected = {}
@@ -8213,6 +7755,7 @@ function Library:CreateWindow(config)
                     UpdateText()
                     Build()
                 end
+                Assist.Publish(rec, function() return obj:Get() end)
                 if pctl then pctl.Bind(obj) end
                 return Register(flag, obj)
             end
@@ -8243,6 +7786,8 @@ function Library:CreateWindow(config)
             end
 
             function Api:AddSlider(labelText, minValue, maxValue, defaultValue, callback, decimals, flag)
+                local rec
+                rec, callback = Record("slider", labelText, callback)
                 local pctl = PBegin("slider", labelText, flag)
                 if pctl then callback = pctl.Wrap(callback) end
                 minValue = tonumber(minValue) or 0
@@ -8259,6 +7804,7 @@ function Library:CreateWindow(config)
                 local currentValue = math.clamp(Round(tonumber(defaultValue) or minValue), minValue, maxValue)
 
                 local Row, Slot = MakeRow(46)
+                rec.row = Row
 
                 local sliderLabel = New("TextLabel", {
                     Size = UDim2.new(1, -80, 0, 20),
@@ -8414,6 +7960,7 @@ function Library:CreateWindow(config)
                 function obj:Get()
                     return currentValue
                 end
+                Assist.Publish(rec, function() return obj:Get() end)
                 if pctl then pctl.Bind(obj) end
                 return Register(flag, obj)
             end
@@ -8703,7 +8250,14 @@ function Library:CreateWindow(config)
                     SafeCall(callback, isOpen)
                 end)
 
-                local Section = BuildControls(Body, scope .. "/" .. title)
+                local childOpeners = table.clone(openers)
+                childOpeners[#childOpeners + 1] = function()
+                    if not isOpen then
+                        Apply(true, false)
+                        SafeCall(callback, true)
+                    end
+                end
+                local Section = BuildControls(Body, scope .. "/" .. title, childOpeners)
 
                 local function SetState(v)
                     v = v and true or false
