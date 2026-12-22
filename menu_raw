@@ -1434,54 +1434,295 @@ function Library:GetMarquee()
     return { Enabled = MarqueeCfg.Enabled, Speed = MarqueeCfg.Speed, Pause = MarqueeCfg.Pause, Gap = MarqueeCfg.Gap }
 end
 
-local function PlayShatter(gui, targets)
+-- "Cyber Overload": overload (glitch + cracks) -> detonation -> shards with gravity -> sparks.
+-- Everything is driven by one RenderStepped loop and lives inside a single overlay frame.
+local function PlayShatter(gui, targets, originGui)
+    local CHARGE, FLIGHT = 0.28, 1.1
     local fx = New("Frame", {
         Name = "CyberVibe_Shatter", Size = UDim2.new(1, 0, 1, 0),
         BackgroundTransparency = 1, Active = false, ZIndex = 200,
     }, gui)
     local rng = Random.new()
-    local total = 0
+    local mobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+    local blocky = Themes.scale == 0 -- square-cornered themes break into voxel blocks
+    local base = fx.AbsolutePosition
+
+    local function Box(x, y, w, h, color, z, transparency)
+        return New("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(x, y),
+            Size = UDim2.fromOffset(w, h), BackgroundColor3 = color,
+            BackgroundTransparency = transparency or 0, Active = false, ZIndex = z,
+        }, fx)
+    end
+    local function Round(inst)
+        if not blocky then New("UICorner", { CornerRadius = UDim.new(1, 0) }, inst) end
+    end
+
+    local rects = {}
     for _, frame in ipairs(targets) do
-        local pos = frame.Position
-        local w, h = frame.AbsoluteSize.X, frame.AbsoluteSize.Y
-        if w > 4 and h > 4 then
-            local cols = math.clamp(math.floor(w / 36), 3, 14)
-            local rows = math.clamp(math.floor(h / 36), 3, 10)
-            local cw, ch = w / cols, h / rows
-            local halfDiag = math.sqrt(w * w + h * h) / 2
-            for r = 0, rows - 1 do
-                for c = 0, cols - 1 do
-                    local px, py = c * cw + cw / 2, r * ch + ch / 2
-                    local mx, my = px - w / 2, py - h / 2
-                    local len = math.max(1, math.sqrt(mx * mx + my * my))
-                    local dist = rng:NextNumber(90, 260)
-                    local tx = px + mx / len * dist + rng:NextNumber(-40, 40)
-                    local ty = py + my / len * dist + rng:NextNumber(40, 170)
+        local size = frame.AbsoluteSize
+        if size.X > 4 and size.Y > 4 then
+            local p = frame.AbsolutePosition - base
+            local ok, ghost = pcall(function() return frame:Clone() end)
+            if ok and ghost then
+                ghost.AnchorPoint = Vector2.new(0, 0)
+                ghost.Position = UDim2.fromOffset(p.X, p.Y)
+                ghost.Size = UDim2.fromOffset(size.X, size.Y)
+                ghost.Parent = fx
+            else
+                ghost = nil
+            end
+            table.insert(rects, { x = p.X, y = p.Y, w = size.X, h = size.Y,
+                color = frame.BackgroundColor3, ghost = ghost })
+        end
+    end
+    if #rects == 0 then
+        fx:Destroy()
+        return nil
+    end
+
+    -- blast origin: the D button, or the centre of the first target
+    local ox, oy = rects[1].x + rects[1].w / 2, rects[1].y + rects[1].h / 2
+    if originGui then
+        local c = originGui.AbsolutePosition + originGui.AbsoluteSize / 2 - base
+        ox, oy = c.X, c.Y
+    end
+
+    -- glitch bars
+    local main = rects[1]
+    local bars = {}
+    for i = 1, 6 do
+        bars[i] = Box(-100, -100, 0, 0, i % 3 == 0 and WHITE or ACCENT, 205, 1)
+    end
+
+    -- cracks spreading from the origin, clamped to the window
+    local cracks = {}
+    for i = 1, 8 do
+        local angle = (i / 8) * math.pi * 2 + rng:NextNumber(-0.3, 0.3)
+        local x, y = ox, oy
+        local step = math.max(main.w, main.h) / 7
+        for s = 1, 4 do
+            local a = angle + rng:NextNumber(-0.6, 0.6)
+            local nx = math.clamp(x + math.cos(a) * step, main.x, main.x + main.w)
+            local ny = math.clamp(y + math.sin(a) * step, main.y, main.y + main.h)
+            local len = math.sqrt((nx - x) ^ 2 + (ny - y) ^ 2)
+            if len > 2 then
+                local line = Box((x + nx) / 2, (y + ny) / 2, len, s < 3 and 2 or 1, WHITE, 206)
+                line.Rotation = math.deg(math.atan2(ny - y, nx - x))
+                line.Visible = false
+                table.insert(cracks, { inst = line, at = CHARGE * (0.35 + s * 0.13) })
+            end
+            x, y = nx, ny
+        end
+    end
+
+    -- shards (two triangles per cell, or one block per cell)
+    local shards, sparks = {}, {}
+    local maxCells = blocky and (mobile and 60 or 120) or (mobile and 40 or 80)
+    local hard = blocky and nil or NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.5, 0),
+        NumberSequenceKeypoint.new(0.501, 1), NumberSequenceKeypoint.new(1, 1),
+    })
+    local shade = blocky and nil or ColorSequence.new(WHITE, Color3.fromRGB(120, 120, 120))
+
+    local function Launch(px, py)
+        local dx, dy = px - ox, py - oy
+        local d = math.max(1, math.sqrt(dx * dx + dy * dy))
+        local speed = rng:NextNumber(140, 430)
+        return d, dx / d * speed + rng:NextNumber(-70, 70),
+            dy / d * speed + rng:NextNumber(-260, -40)
+    end
+
+    for index, rect in ipairs(rects) do
+        local cell = math.max(index == 1 and 24 or 18, math.sqrt(rect.w * rect.h / maxCells))
+        local cols = math.max(3, math.floor(rect.w / cell + 0.5))
+        local rows = math.max(1, math.floor(rect.h / cell + 0.5))
+        local cw, ch = rect.w / cols, rect.h / rows
+        local far = math.sqrt(main.w ^ 2 + main.h ^ 2)
+        for r = 0, rows - 1 do
+            for c = 0, cols - 1 do
+                local px, py = rect.x + (c + 0.5) * cw, rect.y + (r + 0.5) * ch
+                local cut = rng:NextInteger(0, 1) * 90 + 45
+                for half = 1, blocky and 1 or 2 do
                     local roll = rng:NextNumber()
-                    local color = roll < 0.12 and ACCENT or (roll < 0.45 and BG_CONTROL or (roll < 0.75 and BG_PANEL or BG_MAIN))
-                    local piece = New("Frame", {
-                        AnchorPoint = Vector2.new(0.5, 0.5),
-                        Size = UDim2.new(0, math.ceil(cw) + 1, 0, math.ceil(ch) + 1),
-                        Position = UDim2.new(pos.X.Scale, pos.X.Offset + px, pos.Y.Scale, pos.Y.Offset + py),
-                        BackgroundColor3 = color, Active = false, ZIndex = 200,
-                    }, fx)
-                    local delay = (len / halfDiag) * 0.18 + rng:NextNumber(0, 0.12)
-                    local dur = rng:NextNumber(0.9, 1.4)
-                    local shrink = rng:NextNumber(0.3, 0.7)
-                    TweenService:Create(piece, TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, 0, false, delay), {
-                        Position = UDim2.new(pos.X.Scale, pos.X.Offset + tx, pos.Y.Scale, pos.Y.Offset + ty),
-                        Rotation = rng:NextNumber(-220, 220),
-                        Size = UDim2.new(0, math.max(2, cw * shrink), 0, math.max(2, ch * shrink)),
-                    }):Play()
-                    TweenService:Create(piece, TweenInfo.new(dur * 0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0, false, delay + dur * 0.3), {
-                        BackgroundTransparency = 1,
-                    }):Play()
-                    total = math.max(total, delay + dur)
+                    local color = roll < 0.1 and ACCENT or (roll < 0.35 and BG_CONTROL
+                        or (roll < 0.55 and BG_PANEL or rect.color))
+                    local piece = Box(px, py, math.ceil(cw) + 1, math.ceil(ch) + 1, color, 210)
+                    piece.Visible = false
+                    if not blocky then
+                        New("UIGradient", {
+                            Transparency = hard, Color = shade,
+                            Rotation = cut + (half - 1) * 180,
+                        }, piece)
+                    end
+                    local d, vx, vy = Launch(px, py)
+                    table.insert(shards, {
+                        inst = piece, color = color, x = px, y = py, w = cw + 1, h = ch + 1,
+                        vx = vx, vy = vy, rot = 0,
+                        spin = rng:NextNumber(-420, 420),
+                        flip = blocky and 0 or rng:NextNumber(5, 13),
+                        delay = math.min(d / far, 1) * 0.14,
+                        life = rng:NextNumber(0.65, FLIGHT - 0.15),
+                    })
                 end
             end
         end
     end
-    return total
+
+    -- hot sparks (with streaks) and slow rising pixels
+    for i = 1, mobile and 24 or 44 do
+        local rising = i % 3 == 0
+        local px, py, vx, vy
+        if rising then
+            px = main.x + rng:NextNumber(0, main.w)
+            py = main.y + rng:NextNumber(0, main.h)
+            vx, vy = rng:NextNumber(-25, 25), rng:NextNumber(-110, -40)
+        else
+            local a, speed = rng:NextNumber(0, math.pi * 2), rng:NextNumber(280, 720)
+            px, py, vx, vy = ox, oy, math.cos(a) * speed, math.sin(a) * speed
+        end
+        local dot = Box(px, py, 3, 3, i % 4 == 0 and WHITE or ACCENT, 214)
+        dot.Visible = false
+        table.insert(sparks, {
+            inst = dot, rising = rising, x = px, y = py, vx = vx, vy = vy,
+            delay = rising and rng:NextNumber(0.1, 0.4) or 0,
+            life = rising and rng:NextNumber(0.6, 0.85) or rng:NextNumber(0.3, 0.65),
+        })
+    end
+
+    -- flash and shockwave (hidden until detonation)
+    local flash = Box(ox, oy, 20, 20, WHITE, 216, 1)
+    Round(flash)
+    local ring = Box(ox, oy, 10, 10, ACCENT, 215, 1)
+    Round(ring)
+    local ringStroke = Stroke(ring, ACCENT, 6, 1)
+    local edge = Box(main.x + main.w / 2, main.y + main.h / 2, main.w, main.h, ACCENT, 204, 1)
+    if not blocky then New("UICorner", { CornerRadius = UDim.new(0, 12) }, edge) end
+    local edgeStroke = Stroke(edge, ACCENT, 1, 0)
+
+    local elapsed, nextGlitch, boomed = 0, 0, false
+    local conn
+    conn = RunService.RenderStepped:Connect(function(dt)
+        if not fx.Parent then
+            conn:Disconnect()
+            return
+        end
+        dt = math.min(dt, 1 / 20)
+        elapsed += dt
+
+        if elapsed < CHARGE then
+            local k = elapsed / CHARGE
+            for _, rect in ipairs(rects) do
+                if rect.ghost then
+                    local amp = 1 + 5 * k * k
+                    rect.ghost.Position = UDim2.fromOffset(
+                        rect.x + rng:NextNumber(-amp, amp), rect.y + rng:NextNumber(-amp, amp) * 0.5)
+                end
+            end
+            edgeStroke.Thickness = 1 + 5 * k
+            edgeStroke.Color = ACCENT:Lerp(WHITE, k)
+            if elapsed >= nextGlitch then
+                nextGlitch = elapsed + 0.045
+                for _, bar in ipairs(bars) do
+                    bar.Position = UDim2.fromOffset(
+                        main.x + main.w / 2 + rng:NextNumber(-18, 18), main.y + rng:NextNumber(0, main.h))
+                    bar.Size = UDim2.fromOffset(main.w * rng:NextNumber(0.3, 1.05), rng:NextInteger(1, 7))
+                    bar.BackgroundTransparency = rng:NextNumber(0.15, 0.7)
+                end
+            end
+            for _, crack in ipairs(cracks) do
+                if elapsed >= crack.at then crack.inst.Visible = true end
+            end
+            return
+        end
+
+        if not boomed then
+            boomed = true
+            for _, rect in ipairs(rects) do
+                if rect.ghost then rect.ghost:Destroy() end
+            end
+            for _, bar in ipairs(bars) do bar:Destroy() end
+            for _, crack in ipairs(cracks) do crack.inst:Destroy() end
+            edge:Destroy()
+            for _, s in ipairs(shards) do s.inst.Visible = true end
+        end
+
+        local t = elapsed - CHARGE
+
+        local f = math.min(t / 0.22, 1)
+        local fs = 30 + 190 * f
+        flash.Size = UDim2.fromOffset(fs, fs)
+        flash.BackgroundTransparency = 0.15 + 0.85 * f
+
+        local g = math.min(t / 0.5, 1)
+        local ease = 1 - (1 - g) ^ 3
+        local rs = 20 + math.max(main.w, main.h) * 1.5 * ease
+        ring.Size = UDim2.fromOffset(rs, rs)
+        ringStroke.Thickness = 1 + 7 * (1 - g)
+        ringStroke.Transparency = g
+
+        local drag = math.exp(-1.3 * dt)
+        for _, s in ipairs(shards) do
+            local age = t - s.delay
+            if age > 0 and s.inst.Visible then
+                local k = age / s.life
+                if k >= 1 then
+                    s.inst.Visible = false
+                else
+                    s.vx *= drag
+                    s.vy = s.vy * drag + 1250 * dt
+                    s.x += s.vx * dt
+                    s.y += s.vy * dt
+                    s.rot += s.spin * dt
+                    local scale = 1 - 0.45 * k
+                    local face = s.flip > 0 and math.cos(age * s.flip) or 1
+                    s.inst.Position = UDim2.fromOffset(s.x, s.y)
+                    s.inst.Size = UDim2.fromOffset(
+                        math.max(1, s.w * scale * math.max(0.12, math.abs(face))), s.h * scale)
+                    s.inst.Rotation = blocky and math.floor(s.rot / 45) * 45 or s.rot
+                    -- glint when the shard turns edge-on
+                    s.inst.BackgroundColor3 = s.color:Lerp(WHITE, (1 - math.abs(face)) ^ 3 * 0.8)
+                    s.inst.BackgroundTransparency = math.clamp((k - 0.55) / 0.45, 0, 1)
+                end
+            end
+        end
+
+        for _, s in ipairs(sparks) do
+            local age = t - s.delay
+            if age > 0 then
+                local k = age / s.life
+                if k >= 1 then
+                    s.inst.Visible = false
+                else
+                    s.inst.Visible = true
+                    if not s.rising then
+                        local slow = math.exp(-3 * dt)
+                        s.vx *= slow
+                        s.vy = s.vy * slow + 500 * dt
+                    end
+                    s.x += s.vx * dt
+                    s.y += s.vy * dt
+                    s.inst.Position = UDim2.fromOffset(s.x, s.y)
+                    if s.rising or blocky then
+                        local side = 5 * (1 - k) + 1
+                        s.inst.Size = UDim2.fromOffset(side, side)
+                    else
+                        local speed = math.sqrt(s.vx * s.vx + s.vy * s.vy)
+                        s.inst.Size = UDim2.fromOffset(math.max(2, speed * 0.035), 2)
+                        s.inst.Rotation = math.deg(math.atan2(s.vy, s.vx))
+                    end
+                    s.inst.BackgroundTransparency = k * k
+                end
+            end
+        end
+
+        if t >= FLIGHT + 0.15 then
+            conn:Disconnect()
+            fx:Destroy()
+        end
+    end)
+
+    return CHARGE + FLIGHT + 0.2
 end
 
 RegisterTheme((function()
@@ -5088,7 +5329,7 @@ function Library:CreateWindow(config)
                 if MobileToggle.Visible then table.insert(targets, MobileToggle) end
                 if #targets == 0 then return nil end
                 CancelTweensIn(ScreenGui)
-                return PlayShatter(ScreenGui, targets)
+                return PlayShatter(ScreenGui, targets, MainFrame.Visible and DestroyBtn or nil)
             end)
             if ok and total then
                 playing = true
