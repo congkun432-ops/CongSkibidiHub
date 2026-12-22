@@ -1,5 +1,5 @@
 local Library = {}
-Library.Version = "3.1"
+Library.Version = "3.2"
 
 local Players          = game:GetService("Players")
 local TweenService     = game:GetService("TweenService")
@@ -19,26 +19,26 @@ local lastNotifySound = 0
 local activeNotifs    = {}
 local MAX_NOTIFS      = 5
 
-local ACCENT      = Color3.fromRGB(0, 212, 255)
-local ACCENT_DARK = Color3.fromRGB(0, 168, 204)
-local BG_MAIN     = Color3.fromRGB(20, 22, 27)
-local BG_PANEL    = Color3.fromRGB(25, 27, 34)
-local BG_CONTROL  = Color3.fromRGB(33, 36, 43)
-local BG_TAB      = Color3.fromRGB(28, 31, 38)
-local BG_TAB_ON   = Color3.fromRGB(35, 40, 50)
-local BG_OFF      = Color3.fromRGB(45, 48, 56)
-local STROKE_COL  = Color3.fromRGB(54, 59, 72)
-local TEXT_MAIN   = Color3.fromRGB(230, 230, 230)
-local TEXT_DIM    = Color3.fromRGB(150, 155, 165)
+local ACCENT      = Color3.fromRGB(0, 214, 255)
+local ACCENT_DARK = Color3.fromRGB(0, 152, 198)
+local BG_MAIN     = Color3.fromRGB(14, 17, 24)
+local BG_PANEL    = Color3.fromRGB(20, 24, 34)
+local BG_CONTROL  = Color3.fromRGB(29, 35, 48)
+local BG_TAB      = Color3.fromRGB(22, 27, 37)
+local BG_TAB_ON   = Color3.fromRGB(30, 41, 59)
+local BG_OFF      = Color3.fromRGB(45, 53, 70)
+local STROKE_COL  = Color3.fromRGB(54, 66, 90)
+local TEXT_MAIN   = Color3.fromRGB(232, 238, 247)
+local TEXT_DIM    = Color3.fromRGB(139, 151, 172)
 local WHITE       = Color3.fromRGB(255, 255, 255)
 
-local TEXT_SUB         = Color3.fromRGB(200, 200, 200)
-local STROKE_SOFT      = Color3.fromRGB(40, 44, 54)
-local HOVER_COL        = Color3.fromRGB(42, 48, 61)
-local PRESS_COL        = Color3.fromRGB(24, 27, 34)
-local SCROLL_COL       = Color3.fromRGB(80, 85, 100)
-local PLACEHOLDER_COL  = Color3.fromRGB(100, 105, 115)
-local NOTIF_TEXT       = Color3.fromRGB(165, 170, 182)
+local TEXT_SUB         = Color3.fromRGB(192, 202, 218)
+local STROKE_SOFT      = Color3.fromRGB(36, 45, 62)
+local HOVER_COL        = Color3.fromRGB(38, 49, 69)
+local PRESS_COL        = Color3.fromRGB(17, 21, 30)
+local SCROLL_COL       = Color3.fromRGB(74, 90, 118)
+local PLACEHOLDER_COL  = Color3.fromRGB(98, 110, 132)
+local NOTIF_TEXT       = Color3.fromRGB(162, 174, 194)
 
 local NOTIFY_TYPES = {
     info    = { Icon = "ℹ", TitleKey = "n_info" },
@@ -367,6 +367,14 @@ local function CancelTweensIn(root)
             pcall(function() t:Cancel() end)
         end
     end
+end
+
+-- Soft hover feedback for flat controls. Tweening the same property replaces the
+-- previous tween, so fast mouse movement cannot stack animations.
+local function Hoverable(button)
+    local info = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    button.MouseEnter:Connect(function() Tween(button, info, { BackgroundColor3 = HOVER_COL }) end)
+    button.MouseLeave:Connect(function() Tween(button, info, { BackgroundColor3 = BG_CONTROL }) end)
 end
 
 local function SafeCall(cb, ...)
@@ -1480,27 +1488,27 @@ RegisterTheme((function()
 
 return {
     Name = "Cyber",
-    Description = "The original CyberVibe look: dark graphite with a cyan accent.",
+    Description = "The CyberVibe look: deep navy graphite with a cyan accent.",
 
     Colors = {
-        Accent =      Color3.fromRGB(0, 212, 255),
-        AccentDark =  Color3.fromRGB(0, 168, 204),
-        BgMain =      Color3.fromRGB(20, 22, 27),
-        BgPanel =     Color3.fromRGB(25, 27, 34),
-        BgControl =   Color3.fromRGB(33, 36, 43),
-        BgTab =       Color3.fromRGB(28, 31, 38),
-        BgTabOn =     Color3.fromRGB(35, 40, 50),
-        BgOff =       Color3.fromRGB(45, 48, 56),
-        Stroke =      Color3.fromRGB(54, 59, 72),
-        TextMain =    Color3.fromRGB(230, 230, 230),
-        TextDim =     Color3.fromRGB(150, 155, 165),
-        TextSub =     Color3.fromRGB(200, 200, 200),
-        StrokeSoft =  Color3.fromRGB(40, 44, 54),
-        Hover =       Color3.fromRGB(42, 48, 61),
-        Press =       Color3.fromRGB(24, 27, 34),
-        Scroll =      Color3.fromRGB(80, 85, 100),
-        Placeholder = Color3.fromRGB(100, 105, 115),
-        NotifText =   Color3.fromRGB(165, 170, 182),
+        Accent =      Color3.fromRGB(0, 214, 255),
+        AccentDark =  Color3.fromRGB(0, 152, 198),
+        BgMain =      Color3.fromRGB(14, 17, 24),
+        BgPanel =     Color3.fromRGB(20, 24, 34),
+        BgControl =   Color3.fromRGB(29, 35, 48),
+        BgTab =       Color3.fromRGB(22, 27, 37),
+        BgTabOn =     Color3.fromRGB(30, 41, 59),
+        BgOff =       Color3.fromRGB(45, 53, 70),
+        Stroke =      Color3.fromRGB(54, 66, 90),
+        TextMain =    Color3.fromRGB(232, 238, 247),
+        TextDim =     Color3.fromRGB(139, 151, 172),
+        TextSub =     Color3.fromRGB(192, 202, 218),
+        StrokeSoft =  Color3.fromRGB(36, 45, 62),
+        Hover =       Color3.fromRGB(38, 49, 69),
+        Press =       Color3.fromRGB(17, 21, 30),
+        Scroll =      Color3.fromRGB(74, 90, 118),
+        Placeholder = Color3.fromRGB(98, 110, 132),
+        NotifText =   Color3.fromRGB(162, 174, 194),
     },
 
     Fonts = {
@@ -1862,7 +1870,7 @@ local STRINGS = {
         sec_border = "MENU BORDER", rainbow = "Rainbow",
         sec_bg = "MENU BACKGROUND", tile_icon = "Mini menu", tile_plain = "Plain",
         id_ph = "Image ID + Enter", bg_title = "Background", bg_invalid = "Invalid image ID",
-        sec_info = "INFO", sec_theme = "THEME", sec_title = "SECONDARY", shader_label = "Shader", shader_intensity = "Intensity", shader_tab = "Graphics", md_none = "None", md_count = "%d selected", intro_s1 = "Setting up...", intro_s2 = "Connecting to server...", intro_s3 = "Downloading data...", intro_s4 = "Verifying...", intro_s5 = "Building interface...", intro_s6 = "Ready!",
+        sec_info = "INFO", sec_theme = "THEME", sec_title = "Extra", shader_label = "Shader", shader_intensity = "Intensity", shader_tab = "Graphics", md_none = "None", md_count = "%d selected", intro_s1 = "Setting up...", intro_s2 = "Connecting to server...", intro_s3 = "Downloading data...", intro_s4 = "Verifying...", intro_s5 = "Building interface...", intro_s6 = "Ready!",
         f_userid = "User ID", f_age = "Account age", f_plan = "Plan", f_team = "Team",
         f_hp = "Health", f_speed = "Walk speed", f_jump = "Jump power", f_pos = "Position",
         f_ping = "Ping", f_fps = "FPS",
@@ -1881,7 +1889,7 @@ local STRINGS = {
         sec_border = "VIỀN MENU", rainbow = "Cầu vồng",
         sec_bg = "NỀN MENU", tile_icon = "Menu nhỏ", tile_plain = "Trơn",
         id_ph = "ID ảnh + Enter", bg_title = "Hình nền", bg_invalid = "ID ảnh không hợp lệ",
-        sec_info = "THÔNG TIN", sec_theme = "GIAO DIỆN", sec_title = "PHỤ", shader_label = "Shader", shader_intensity = "Cường độ", shader_tab = "Đồ họa", md_none = "Chưa chọn", md_count = "Đã chọn %d", intro_s1 = "Đang thiết lập...", intro_s2 = "Đang kết nối máy chủ...", intro_s3 = "Đang tải dữ liệu...", intro_s4 = "Đang xác thực...", intro_s5 = "Đang khởi tạo giao diện...", intro_s6 = "Hoàn tất!",
+        sec_info = "THÔNG TIN", sec_theme = "GIAO DIỆN", sec_title = "Mở rộng", shader_label = "Shader", shader_intensity = "Cường độ", shader_tab = "Đồ họa", md_none = "Chưa chọn", md_count = "Đã chọn %d", intro_s1 = "Đang thiết lập...", intro_s2 = "Đang kết nối máy chủ...", intro_s3 = "Đang tải dữ liệu...", intro_s4 = "Đang xác thực...", intro_s5 = "Đang khởi tạo giao diện...", intro_s6 = "Hoàn tất!",
         f_userid = "User ID", f_age = "Tuổi tài khoản", f_plan = "Gói", f_team = "Đội",
         f_hp = "Máu", f_speed = "Tốc độ chạy", f_jump = "Sức nhảy", f_pos = "Vị trí",
         f_ping = "Ping", f_fps = "FPS",
@@ -2166,7 +2174,7 @@ function Library:Notify(config)
         BackgroundTransparency = 1,
         ZIndex = 2
     }, Holder)
-    Corner(Notif, UDim.new(0, 9))
+    Corner(Notif, UDim.new(0, 10))
 
     local NotifStroke = Stroke(Notif, Accent, 1, 1)
     NotifStroke.ZIndex = 3
@@ -2739,117 +2747,32 @@ return function(Env)
     local New, Corner, Stroke, Tween = Env.New, Env.Corner, Env.Stroke, Env.Tween
     local SafeCall, Attach, P, L = Env.SafeCall, Env.Attach, Env.Pal, Env.L
     local Skin = Env.Skin or function(_, parts) return parts end
-    local Gui, MainFrame = Env.Gui, Env.MainFrame
-    local FULL_W, FULL_H = Env.Width, Env.Height
+    local Host = Env.Host
 
-    local ARROW_W, GAP, PAD = 22, 4, 3
-    local SEC_W          = math.max(140, math.floor(FULL_W / 3) + 12)
-    local OPEN_X         = GAP
-    local CLOSED_X       = -SEC_W - 6
-    local ARROW_OPEN_X   = GAP + SEC_W + GAP
-    local DOCK_W         = ARROW_OPEN_X + ARROW_W + 3
-    local slideInfo      = TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-    local fastInfo       = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    -- LEGACY COMPATIBILITY: the right-hand "secondary" panel no longer exists.
+    -- The same API now builds collapsible groups inside one extra tab of the main
+    -- window, so old scripts keep working and their controls stay reachable.
+    local fastInfo    = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
     local Secondary   = {}
     local tabs        = {}
     local selected    = nil
-    local isOpen      = false
     local nextId      = 0
     local usedKeys    = {}
     local customTitle = nil
-
-    local Dock = New("Frame", {
-        Name = "SecondaryDock", Size = UDim2.new(0, DOCK_W, 0, FULL_H + PAD * 2),
-        BackgroundTransparency = 1, ClipsDescendants = true, Active = false,
-        Visible = false, ZIndex = 2,
-    }, Gui)
-
-    local Panel = New("Frame", {
-        Name = "SecondaryPanel", Size = UDim2.new(0, SEC_W, 1, -PAD * 2),
-        Position = UDim2.new(0, CLOSED_X, 0, PAD), BackgroundColor3 = P.BgMain,
-        Active = true, ZIndex = 2,
-    }, Dock)
-    Corner(Panel, UDim.new(0, 10))
-    table.insert(Env.BorderTargets, Stroke(Panel, P.Accent, 1.5))
-
-    local TitleLbl = New("TextLabel", {
-        Size = UDim2.new(1, -16, 0, 18), Position = UDim2.new(0, 8, 0, 4),
-        BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 11,
-        TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = P.Accent,
-        Text = "", ZIndex = 3,
-    }, Panel)
-    Attach(TitleLbl)
-    Env.OnLang(TitleLbl, function()
-        TitleLbl.Text = customTitle or L("sec_title")
-    end)
-
-    local Strip = New("ScrollingFrame", {
-        Name = "TabStrip", Size = UDim2.new(1, -12, 0, 24), Position = UDim2.new(0, 6, 0, 26),
-        BackgroundTransparency = 1, ScrollBarThickness = 0,
-        CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.X,
-        ScrollingDirection = Enum.ScrollingDirection.X, ZIndex = 3,
-    }, Panel)
-    New("UIListLayout", {
-        FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 4),
-        SortOrder = Enum.SortOrder.LayoutOrder,
-    }, Strip)
-
-    New("Frame", {
-        Size = UDim2.new(1, -16, 0, 1), Position = UDim2.new(0, 8, 0, 54),
-        BackgroundColor3 = P.Stroke, ZIndex = 3,
-    }, Panel)
-
-    local PageHolder = New("Frame", {
-        Name = "Pages", Size = UDim2.new(1, -8, 1, -62), Position = UDim2.new(0, 4, 0, 58),
-        BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 3,
-    }, Panel)
-
-    local Arrow = New("TextButton", {
-        Name = "SecondaryArrow", Size = UDim2.new(0, ARROW_W, 0, 64),
-        AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0),
-        BackgroundColor3 = P.BgMain, Text = ">", TextColor3 = P.Accent,
-        Font = Enum.Font.GothamBold, TextSize = 16, AutoButtonColor = false,
-        Visible = false, ZIndex = 6,
-    }, Dock)
-    Corner(Arrow, UDim.new(0, 8))
-    table.insert(Env.BorderTargets, Stroke(Arrow, P.Accent, 1.5))
-
-    Skin("Panel", { Root = Panel, Handle = Arrow, Dock = Dock, kind = "secondary" })
 
     local function CloseTabDropdowns()
         for _, t in ipairs(tabs) do t._closeDropdown() end
     end
 
-    local function SetOpen(open)
-        open = open and true or false
-        if open and #tabs == 0 then return end
-        isOpen = open
-        Arrow.Text = open and "<" or ">"
-        Tween(Panel, slideInfo, { Position = UDim2.new(0, open and OPEN_X or CLOSED_X, 0, PAD) })
-        Tween(Arrow, slideInfo, { Position = UDim2.new(0, open and ARROW_OPEN_X or 0, 0.5, 0) })
-        if not open then CloseTabDropdowns() end
+    local function TitleText()
+        return customTitle or L("sec_title")
     end
 
-    Arrow.MouseButton1Click:Connect(function() SetOpen(not isOpen) end)
-
-    local function Sync()
-        local sz, pos = MainFrame.Size, MainFrame.Position
-        local ready = MainFrame.Visible and sz.X.Offset >= FULL_W - 2 and sz.Y.Offset >= FULL_H - 2
-        local show = ready and #tabs > 0
-        if Dock.Visible ~= show then Dock.Visible = show end
-        if ready then
-            Dock.Position = UDim2.new(pos.X.Scale, pos.X.Offset + sz.X.Offset, pos.Y.Scale, pos.Y.Offset - PAD)
-        end
-    end
-    MainFrame:GetPropertyChangedSignal("Position"):Connect(Sync)
-    MainFrame:GetPropertyChangedSignal("Size"):Connect(Sync)
-    MainFrame:GetPropertyChangedSignal("Visible"):Connect(Sync)
-
-    local function Refresh()
-        Arrow.Visible = #tabs > 0
-        if #tabs == 0 and isOpen then SetOpen(false) end
-        Sync()
+    local function Expand(tab, open)
+        tab._page.Visible = open
+        tab._chevron.Text = open and "–" or "+"
+        if not open then tab._closeDropdown() end
     end
 
     local function Paint(tab, animate)
@@ -2859,7 +2782,7 @@ return function(Env)
             tab._skin.Fire(on)
         end
         local bg  = on and P.BgTabOn or P.BgTab
-        local txt = on and P.Accent or P.TextDim
+        local txt = on and P.Accent or P.TextSub
         if animate then
             Tween(tab._button, fastInfo, { BackgroundColor3 = bg, TextColor3 = txt })
         else
@@ -2882,10 +2805,8 @@ return function(Env)
         if not tab then return end
         for _, t in ipairs(tabs) do t._closeDropdown() end
         selected = tab
-        for _, t in ipairs(tabs) do
-            t._page.Visible = (t == tab)
-            Paint(t, true)
-        end
+        Expand(tab, true)
+        for _, t in ipairs(tabs) do Paint(t, true) end
     end
 
     local function MakeCard(tab, height)
@@ -2895,7 +2816,7 @@ return function(Env)
             AutomaticSize = height and Enum.AutomaticSize.None or Enum.AutomaticSize.Y,
             LayoutOrder = tab._order, ZIndex = 4,
         }, tab._page)
-        Corner(card, UDim.new(0, 7))
+        Corner(card, UDim.new(0, 8))
         return card
     end
 
@@ -3015,7 +2936,7 @@ return function(Env)
             ClipsDescendants = true, TextXAlignment = Enum.TextXAlignment.Left,
             LayoutOrder = 2, ZIndex = 5,
         }, card)
-        Corner(Input, UDim.new(0, 6))
+        Corner(Input, UDim.new(0, 8))
         Stroke(Input, P.Stroke, 1)
         New("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }, Input)
         Skin("TextBox", { Root = card, Label = card:FindFirstChildOfClass("TextLabel"), Input = Input, secondary = true })
@@ -3054,7 +2975,7 @@ return function(Env)
             Font = Enum.Font.GothamBold, TextSize = 11, AutoButtonColor = false,
             LayoutOrder = 2, ZIndex = 5,
         }, card)
-        Corner(MainBtn, UDim.new(0, 6))
+        Corner(MainBtn, UDim.new(0, 8))
         Stroke(MainBtn, P.Stroke, 1)
         New("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 20) }, MainBtn)
         Attach(MainBtn)
@@ -3071,7 +2992,7 @@ return function(Env)
             CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
             ScrollingDirection = Enum.ScrollingDirection.Y, LayoutOrder = 3, ZIndex = 5,
         }, card)
-        Corner(List, UDim.new(0, 6))
+        Corner(List, UDim.new(0, 8))
         Stroke(List, P.Accent, 1)
         New("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, List)
         New("UIPadding", {
@@ -3121,7 +3042,7 @@ return function(Env)
                     Font = Enum.Font.GothamMedium, TextSize = 11, AutoButtonColor = false,
                     LayoutOrder = i, ZIndex = 6,
                 }, List)
-                Corner(b, UDim.new(0, 4))
+                Corner(b, UDim.new(0, 6))
                 New("UIPadding", { PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 4) }, b)
                 Attach(b)
                 b.MouseButton1Click:Connect(function() Select(opt) end)
@@ -3142,8 +3063,9 @@ return function(Env)
             end
             tab._closeDropdown()
             local h = math.clamp(#options * 26 + 6, 32, 110)
-            List.Size = UDim2.new(1, 0, 0, h)
+            List.Size = UDim2.new(1, 0, 0, 0)
             List.Visible = true
+            Tween(List, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = UDim2.new(1, 0, 0, h) })
             open = true
             tab._openDropdown = Close
         end)
@@ -3196,28 +3118,49 @@ return function(Env)
             if fn then fn() end
         end
 
-        tab._page = New("ScrollingFrame", {
-            Name = name .. "Page", Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1,
-            Visible = false, ScrollBarThickness = 2, ScrollBarImageColor3 = P.Scroll,
-            CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
-            ScrollingDirection = Enum.ScrollingDirection.Y, ZIndex = 4,
-        }, PageHolder)
-        New("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, tab._page)
-        New("UIPadding", { PaddingRight = UDim.new(0, 5), PaddingBottom = UDim.new(0, 8) }, tab._page)
-        tab._page:GetPropertyChangedSignal("CanvasPosition"):Connect(tab._closeDropdown)
+        local hostPage = Host.Ensure(TitleText, CloseTabDropdowns)
+
+        tab._holder = New("Frame", {
+            Name = "LegacyGroup", Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+            BackgroundTransparency = 1, LayoutOrder = nextId, ZIndex = 4,
+        }, hostPage)
+        local slot = New("Frame", {
+            Name = "Slot", Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+            BackgroundTransparency = 1, ZIndex = 4,
+        }, tab._holder)
+        New("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, slot)
+        Host.RegisterSlot(tab._holder, slot)
 
         tab._button = New("TextButton", {
-            Name = "TabButton", Size = UDim2.new(0, 0, 1, -2), AutomaticSize = Enum.AutomaticSize.X,
-            BackgroundColor3 = P.BgTab, Text = name, TextColor3 = P.TextDim,
-            Font = Enum.Font.GothamBold, TextSize = 10, AutoButtonColor = false,
-            LayoutOrder = nextId, ZIndex = 4,
-        }, Strip)
-        Corner(tab._button, UDim.new(0, 6))
-        New("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }, tab._button)
-        New("UISizeConstraint", { MinSize = Vector2.new(34, 0), MaxSize = Vector2.new(100, 1000) }, tab._button)
+            Name = "TabButton", Size = UDim2.new(1, 0, 0, 30),
+            BackgroundColor3 = P.BgTab, Text = name, TextColor3 = P.TextSub,
+            Font = Enum.Font.GothamBold, TextSize = 12, AutoButtonColor = false,
+            TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = 1, ZIndex = 4,
+        }, slot)
+        Corner(tab._button, UDim.new(0, 8))
+        Stroke(tab._button, P.StrokeSoft, 1)
+        New("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 26) }, tab._button)
         Attach(tab._button)
+        tab._chevron = New("TextLabel", {
+            Size = UDim2.new(0, 16, 1, 0), Position = UDim2.new(1, 4, 0, 0),
+            BackgroundTransparency = 1, Text = "–", TextColor3 = P.Accent,
+            Font = Enum.Font.GothamBold, TextSize = 14, ZIndex = 6,
+        }, tab._button)
+
+        tab._page = New("Frame", {
+            Name = name .. "Page", Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+            BackgroundTransparency = 1, LayoutOrder = 2, ZIndex = 4,
+        }, slot)
+        New("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, tab._page)
+
         tab._skin = Skin("Tab", { Root = tab._button, selected = false, secondary = true })
-        tab._button.MouseButton1Click:Connect(function() SelectTab(tab) end)
+        tab._button.MouseButton1Click:Connect(function()
+            if selected == tab and tab._page.Visible then
+                Expand(tab, false)
+            else
+                SelectTab(tab)
+            end
+        end)
 
         function tab:AddToggle(labelText, default, callback, flag)
             return AddToggle(tab, labelText, default, callback, flag)
@@ -3244,8 +3187,6 @@ return function(Env)
             selected = tab
         end
         Paint(tab, false)
-        tab._page.Visible = (tab == selected)
-        Refresh()
         return tab
     end
 
@@ -3271,27 +3212,27 @@ return function(Env)
         end
         usedKeys[tab.Key] = nil
         table.remove(tabs, table.find(tabs, tab))
-        tab._page:Destroy()
-        tab._button:Destroy()
+        tab._holder:Destroy()
         if selected == tab then
             selected = nil
             SelectTab(tabs[1])
         end
-        Refresh()
+        if #tabs == 0 then Host.Remove() end
         return true
     end
 
-    function Secondary:Open()   SetOpen(true) end
-    function Secondary:Close()  SetOpen(false) end
-    function Secondary:Toggle() SetOpen(not isOpen) end
-    function Secondary:IsOpen() return isOpen end
+    function Secondary:Open()   if #tabs > 0 then Host.Open() end end
+    function Secondary:Close()  CloseTabDropdowns(); Host.Close() end
+    function Secondary:Toggle()
+        if Host.IsOpen() then Secondary:Close() else Secondary:Open() end
+    end
+    function Secondary:IsOpen() return Host.IsOpen() end
 
     function Secondary:SetTitle(text)
         customTitle = text ~= nil and tostring(text) or nil
-        TitleLbl.Text = customTitle or L("sec_title")
+        Host.Retitle()
     end
 
-    Sync()
     return Secondary
 end
 
@@ -3417,18 +3358,6 @@ function Library:CreateWindow(config)
     local Window
     local WindowDestroy
 
-    local tabSkin = {}
-
-    local leftDocks = {}
-    local function SwitchLeftDock(owner, open)
-        for _, d in ipairs(leftDocks) do
-            if d ~= owner then
-                if open then d.Close() end
-                d.Handle(not open)
-            end
-        end
-    end
-
     local vp     = GetViewport()
     local FULL_W = math.floor(math.clamp(vp.X - 24, 300, 460))
     local FULL_H = math.floor(math.clamp(vp.Y - 70, 220, 320))
@@ -3489,7 +3418,7 @@ function Library:CreateWindow(config)
         ClipsDescendants = true,
         ZIndex = 2
     }, ScreenGui)
-    Corner(MainFrame, UDim.new(0, 10))
+    Corner(MainFrame, UDim.new(0, 12))
     local MainStroke = Stroke(MainFrame, ACCENT, 1.5)
 
     local BgImage = New("ImageLabel", {
@@ -3503,7 +3432,7 @@ function Library:CreateWindow(config)
         Active = false,
         ZIndex = 2
     }, MainFrame)
-    Corner(BgImage, UDim.new(0, 10))
+    Corner(BgImage, UDim.new(0, 12))
 
     local TitleBar = New("Frame", {
         Name = "TitleBar",
@@ -3529,8 +3458,8 @@ function Library:CreateWindow(config)
 
     local function HeaderButton(xOffset, color, text, textSize)
         local btn = New("TextButton", {
-            Size = UDim2.new(0, 28, 0, 28),
-            Position = UDim2.new(1, xOffset, 0, 10),
+            Size = UDim2.new(0, 26, 0, 26),
+            Position = UDim2.new(1, xOffset, 0, 7),
             BackgroundColor3 = color,
             Text = text,
             TextColor3 = WHITE,
@@ -3539,13 +3468,18 @@ function Library:CreateWindow(config)
             AutoButtonColor = true,
             ZIndex = 5
         }, MainFrame)
-        Corner(btn, UDim.new(0, 6))
+        Corner(btn, UDim.new(0, 8))
         return btn
     end
 
-    local CloseBtn    = HeaderButton(-38, Color3.fromRGB(250, 60, 60), "X", 14)
-    local MinimizeBtn = HeaderButton(-72, STROKE_COL, "–", 14)
-    local DestroyBtn  = HeaderButton(-106, Color3.fromRGB(180, 40, 40), "D", 13)
+    local CloseBtn    = HeaderButton(-34, Color3.fromRGB(226, 68, 88), "X", 12)
+    local MinimizeBtn = HeaderButton(-66, STROKE_COL, "–", 14)
+    local DestroyBtn  = HeaderButton(-98, Color3.fromRGB(142, 42, 60), "D", 12)
+
+    New("Frame", {
+        Name = "TitleDivider", Size = UDim2.new(1, -20, 0, 1), Position = UDim2.new(0, 10, 0, 39),
+        BackgroundColor3 = STROKE_SOFT, ZIndex = 3,
+    }, MainFrame)
 
     local rainbowOn     = true
     local borderColor   = ACCENT
@@ -3590,8 +3524,8 @@ function Library:CreateWindow(config)
 
     local TabContainer = New("ScrollingFrame", {
         Name = "TabContainer",
-        Size = UDim2.new(0, TAB_W, 1, -55),
-        Position = UDim2.new(0, 12, 0, 45),
+        Size = UDim2.new(0, TAB_W, 1, -54),
+        Position = UDim2.new(0, 10, 0, 46),
         BackgroundTransparency = 1,
         ScrollBarThickness = 2,
         ScrollBarImageColor3 = SCROLL_COL,
@@ -3600,12 +3534,15 @@ function Library:CreateWindow(config)
         ScrollingDirection = Enum.ScrollingDirection.Y,
         ZIndex = 3
     }, MainFrame)
-    New("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, TabContainer)
+    New("UIListLayout", {
+        Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder,
+        HorizontalAlignment = Enum.HorizontalAlignment.Center,
+    }, TabContainer)
 
     local ContentContainer = New("Frame", {
         Name = "ContentContainer",
-        Size = UDim2.new(1, -(TAB_W + 35), 1, -55),
-        Position = UDim2.new(0, TAB_W + 23, 0, 45),
+        Size = UDim2.new(1, -(TAB_W + 28), 1, -54),
+        Position = UDim2.new(0, TAB_W + 18, 0, 46),
         BackgroundTransparency = 1,
         ZIndex = 3
     }, MainFrame)
@@ -3669,7 +3606,7 @@ function Library:CreateWindow(config)
         MainFrame.Position = CenterOf(menuPos)
         MainFrame.BackgroundTransparency = 1
 
-        Tween(MainFrame, TweenInfo.new(0.5, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+        Tween(MainFrame, TweenInfo.new(0.38, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
             Size = FULL_SIZE,
             Position = menuPos
         })
@@ -3688,13 +3625,13 @@ function Library:CreateWindow(config)
         CloseOpenDropdown()
         MinimizeBtn.Text = "–"
 
-        Tween(MainFrame, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.In), {
+        Tween(MainFrame, TweenInfo.new(0.24, Enum.EasingStyle.Quart, Enum.EasingDirection.In), {
             Size = UDim2.new(0, 0, 0, 0),
             BackgroundTransparency = 1,
             Position = CenterOf(menuPos)
         })
 
-        Delay(0.3, function()
+        Delay(0.25, function()
             if menuToken == token and MainFrame and MainFrame.Parent then
                 MainFrame.Visible = false
             end
@@ -3796,14 +3733,14 @@ function Library:CreateWindow(config)
         local PAD          = 3
         local INFO_W       = math.max(90, math.floor(FULL_W / 3) - 6)
         local IN_W         = INFO_W - 12
-        local DOCK_W         = 3 + ARROW_W + GAP + INFO_W + GAP
-        local OPEN_X         = 3 + ARROW_W + GAP
-        local CLOSED_X       = DOCK_W + 6
-        local ARROW_OPEN_X   = 3
-        local ARROW_CLOSED_X = DOCK_W - ARROW_W
-        local ARROW_Y        = -34
+        -- mirrored geometry: this dock lives on the RIGHT edge of the window
+        local DOCK_W         = GAP + INFO_W + GAP + ARROW_W + 3
+        local OPEN_X         = GAP
+        local CLOSED_X       = -INFO_W - 6
+        local ARROW_OPEN_X   = GAP + INFO_W + GAP
+        local ARROW_CLOSED_X = 0
+        local ARROW_Y        = 0
         local infoOpen       = false
-        local infoEntry      = {}
         local fpsConn      = nil
         local fastInfo     = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
         local slideInfo    = TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
@@ -3825,7 +3762,7 @@ function Library:CreateWindow(config)
             BackgroundColor3 = BG_MAIN,
             ZIndex = 2
         }, Dock)
-        Corner(Panel, UDim.new(0, 10))
+        Corner(Panel, UDim.new(0, 12))
         table.insert(borderTargets, Stroke(Panel, ACCENT, 1.5))
 
         local Avatar = New("ImageLabel", {
@@ -3942,7 +3879,7 @@ function Library:CreateWindow(config)
                     AutoButtonColor = false,
                     ZIndex = 5
                 }, LangRow)
-                Corner(btn, UDim.new(0, 6))
+                Corner(btn, UDim.new(0, 8))
                 New("UITextSizeConstraint", { MaxTextSize = 10, MinTextSize = 7 }, btn)
                 New("UIPadding", { PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 3) }, btn)
                 langBtns[d.code] = { btn = btn, stroke = Stroke(btn, STROKE_COL, 1) }
@@ -3961,7 +3898,7 @@ function Library:CreateWindow(config)
                 LayoutOrder = NextOrder(),
                 ZIndex = 4
             }, Scroll)
-            Corner(IntroRow, UDim.new(0, 6))
+            Corner(IntroRow, UDim.new(0, 8))
 
             local IntroLbl = New("TextLabel", {
                 Size = UDim2.new(1, -40, 1, 0),
@@ -4023,7 +3960,7 @@ function Library:CreateWindow(config)
                 LayoutOrder = NextOrder(),
                 ZIndex = 4
             }, Scroll)
-            Corner(SaveRow, UDim.new(0, 6))
+            Corner(SaveRow, UDim.new(0, 8))
 
             local SaveLbl = New("TextLabel", {
                 Size = UDim2.new(1, -40, 1, 0),
@@ -4091,7 +4028,7 @@ function Library:CreateWindow(config)
                 LayoutOrder = NextOrder(),
                 ZIndex = 4
             }, Scroll)
-            Corner(ShRow, UDim.new(0, 6))
+            Corner(ShRow, UDim.new(0, 8))
 
             local ShName = New("TextButton", {
                 Size = UDim2.new(1, -48, 1, 0),
@@ -4113,7 +4050,7 @@ function Library:CreateWindow(config)
                 LayoutOrder = NextOrder(),
                 ZIndex = 4
             }, Scroll)
-            Corner(LvRow, UDim.new(0, 6))
+            Corner(LvRow, UDim.new(0, 8))
 
             local LvLabel = New("TextLabel", {
                 Size = UDim2.new(1, -48, 1, 0),
@@ -4189,7 +4126,7 @@ function Library:CreateWindow(config)
                 LayoutOrder = NextOrder(),
                 ZIndex = 4
             }, Scroll)
-            Corner(ThRow, UDim.new(0, 6))
+            Corner(ThRow, UDim.new(0, 8))
 
             local ThName = New("TextButton", {
                 Size = UDim2.new(1, -48, 1, 0),
@@ -4247,7 +4184,7 @@ function Library:CreateWindow(config)
             LayoutOrder = NextOrder(),
             ZIndex = 4
         }, Scroll)
-        Corner(RainbowRow, UDim.new(0, 6))
+        Corner(RainbowRow, UDim.new(0, 8))
         local RainbowLbl = New("TextLabel", {
             Size = UDim2.new(1, -40, 1, 0),
             Position = UDim2.new(0, 6, 0, 0),
@@ -4319,7 +4256,7 @@ function Library:CreateWindow(config)
                 LayoutOrder = i,
                 ZIndex = 5
             }, Grid)
-            Corner(btn, UDim.new(0, 6))
+            Corner(btn, UDim.new(0, 8))
             local st = Stroke(btn, WHITE, 1.5, 1)
             table.insert(swatches, { btn = btn, stroke = st })
             btn.MouseButton1Click:Connect(function()
@@ -4356,7 +4293,7 @@ function Library:CreateWindow(config)
             AutoButtonColor = false,
             ZIndex = 5
         }, Tiles)
-        Corner(TileIcon, UDim.new(0, 6))
+        Corner(TileIcon, UDim.new(0, 8))
         local TileIconStroke = Stroke(TileIcon, ACCENT, 1.5)
         local TileCap = New("TextLabel", {
             Size = UDim2.new(1, 0, 0, 13),
@@ -4369,7 +4306,7 @@ function Library:CreateWindow(config)
             Text = L("tile_icon"),
             ZIndex = 6
         }, TileIcon)
-        Corner(TileCap, UDim.new(0, 6))
+        Corner(TileCap, UDim.new(0, 8))
         OnLang(TileCap, function() TileCap.Text = L("tile_icon") end)
 
         local TileNone = New("TextButton", {
@@ -4383,7 +4320,7 @@ function Library:CreateWindow(config)
             AutoButtonColor = false,
             ZIndex = 5
         }, Tiles)
-        Corner(TileNone, UDim.new(0, 6))
+        Corner(TileNone, UDim.new(0, 8))
         local TileNoneStroke = Stroke(TileNone, STROKE_COL, 1)
         OnLang(TileNone, function() TileNone.Text = L("tile_plain") end)
 
@@ -4423,7 +4360,7 @@ function Library:CreateWindow(config)
             LayoutOrder = NextOrder(),
             ZIndex = 4
         }, Scroll)
-        Corner(OpRow, UDim.new(0, 6))
+        Corner(OpRow, UDim.new(0, 8))
         local OpLabel = New("TextLabel", {
             Size = UDim2.new(1, -48, 1, 0),
             Position = UDim2.new(0, 24, 0, 0),
@@ -4472,7 +4409,7 @@ function Library:CreateWindow(config)
             LayoutOrder = NextOrder(),
             ZIndex = 5
         }, Scroll)
-        Corner(IdBox, UDim.new(0, 6))
+        Corner(IdBox, UDim.new(0, 8))
         New("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }, IdBox)
         OnLang(IdBox, function() IdBox.PlaceholderText = L("id_ph") end)
 
@@ -4500,7 +4437,7 @@ function Library:CreateWindow(config)
                 LayoutOrder = NextOrder(),
                 ZIndex = 4
             }, Scroll)
-            Corner(f, UDim.new(0, 6))
+            Corner(f, UDim.new(0, 8))
             local cap = New("TextLabel", {
                 Size = UDim2.new(1, -10, 0, 12),
                 Position = UDim2.new(0, 6, 0, 3),
@@ -4675,8 +4612,7 @@ function Library:CreateWindow(config)
 
         local function SetInfo(open)
             infoOpen = open
-            SwitchLeftDock(infoEntry, open)
-            Arrow.Text = open and ">" or "i"
+            Arrow.Text = open and "<" or "i"
             Tween(Panel, slideInfo, { Position = UDim2.new(0, open and OPEN_X or CLOSED_X, 0, PAD) })
             Tween(Arrow, slideInfo, { Position = UDim2.new(0, open and ARROW_OPEN_X or ARROW_CLOSED_X, 0.5, ARROW_Y) })
             if open then StartLive() else StopLive() end
@@ -4686,17 +4622,21 @@ function Library:CreateWindow(config)
             SetInfo(not infoOpen)
         end)
 
-        infoEntry.Close  = function() if infoOpen then SetInfo(false) end end
-        infoEntry.Handle = function(v) Arrow.Visible = v end
-        table.insert(leftDocks, infoEntry)
         Skin("Panel", { Root = Panel, Handle = Arrow, Dock = Dock, kind = "info" })
 
         local function Sync()
             local sz, pos = MainFrame.Size, MainFrame.Position
             local ready = MainFrame.Visible and sz.X.Offset >= FULL_W - 2 and sz.Y.Offset >= FULL_H - 2
-            if Dock.Visible ~= ready then Dock.Visible = ready end
+            if Dock.Visible ~= ready then
+                Dock.Visible = ready
+                if ready and not infoOpen then
+                    -- the handle slides out from behind the window edge instead of popping in
+                    Arrow.Position = UDim2.new(0, ARROW_CLOSED_X - ARROW_W, 0.5, ARROW_Y)
+                    Tween(Arrow, slideInfo, { Position = UDim2.new(0, ARROW_CLOSED_X, 0.5, ARROW_Y) })
+                end
+            end
             if ready then
-                Dock.Position = UDim2.new(pos.X.Scale, pos.X.Offset - DOCK_W, pos.Y.Scale, pos.Y.Offset - PAD)
+                Dock.Position = UDim2.new(pos.X.Scale, pos.X.Offset + sz.X.Offset, pos.Y.Scale, pos.Y.Offset - PAD)
                 if infoOpen then StartLive() end
             else
                 StopLive()
@@ -4719,8 +4659,7 @@ function Library:CreateWindow(config)
         local CLOSED_X       = DOCK_W + 6
         local ARROW_OPEN_X   = 3
         local ARROW_CLOSED_X = DOCK_W - ARROW_W
-        local ARROW_Y        = 34
-        local termEntry      = {}
+        local ARROW_Y        = 0
         local panelOpen      = false
         local slideInfo      = TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 
@@ -4764,7 +4703,7 @@ function Library:CreateWindow(config)
             BackgroundColor3 = BG_MAIN,
             ZIndex = 2
         }, Dock)
-        Corner(Panel, UDim.new(0, 10))
+        Corner(Panel, UDim.new(0, 12))
         table.insert(borderTargets, Stroke(Panel, ACCENT, 1.5))
 
         local TitleLbl = New("TextLabel", {
@@ -4791,7 +4730,7 @@ function Library:CreateWindow(config)
             AutoButtonColor = false,
             ZIndex = 4
         }, Panel)
-        Corner(CopyBtn, UDim.new(0, 5))
+        Corner(CopyBtn, UDim.new(0, 6))
         table.insert(borderTargets, Stroke(CopyBtn, ACCENT, 1))
 
         New("Frame", {
@@ -4909,7 +4848,6 @@ function Library:CreateWindow(config)
 
         local function SetOpen(open)
             panelOpen = open
-            SwitchLeftDock(termEntry, open)
             Arrow.Text = open and ">" or "fn"
             Tween(Panel, slideInfo, { Position = UDim2.new(0, open and OPEN_X or CLOSED_X, 0, PAD) })
             Tween(Arrow, slideInfo, { Position = UDim2.new(0, open and ARROW_OPEN_X or ARROW_CLOSED_X, 0.5, ARROW_Y) })
@@ -4920,15 +4858,18 @@ function Library:CreateWindow(config)
             SetOpen(not panelOpen)
         end)
 
-        termEntry.Close  = function() if panelOpen then SetOpen(false) end end
-        termEntry.Handle = function(v) Arrow.Visible = v end
-        table.insert(leftDocks, termEntry)
         Skin("Panel", { Root = Panel, Handle = Arrow, Dock = Dock, kind = "functions" })
 
         local function Sync()
             local sz, pos = MainFrame.Size, MainFrame.Position
             local ready = MainFrame.Visible and sz.X.Offset >= FULL_W - 2 and sz.Y.Offset >= FULL_H - 2
-            if Dock.Visible ~= ready then Dock.Visible = ready end
+            if Dock.Visible ~= ready then
+                Dock.Visible = ready
+                if ready and not panelOpen then
+                    Arrow.Position = UDim2.new(0, ARROW_CLOSED_X + ARROW_W, 0.5, ARROW_Y)
+                    Tween(Arrow, slideInfo, { Position = UDim2.new(0, ARROW_CLOSED_X, 0.5, ARROW_Y) })
+                end
+            end
             if ready then
                 Dock.Position = UDim2.new(pos.X.Scale, pos.X.Offset - DOCK_W, pos.Y.Scale, pos.Y.Offset - PAD)
             end
@@ -5054,7 +4995,7 @@ function Library:CreateWindow(config)
             BackgroundColor3 = BG_CONTROL,
             ZIndex = 100
         }, ConfirmGui)
-        Corner(ConfirmFrame, UDim.new(0, 10))
+        Corner(ConfirmFrame, UDim.new(0, 12))
         local ConfirmStroke = Stroke(ConfirmFrame, ACCENT, 1.5)
         ConfirmStroke.ZIndex = 101
 
@@ -5090,7 +5031,7 @@ function Library:CreateWindow(config)
             TextSize = 13,
             ZIndex = 102
         }, ConfirmFrame)
-        Corner(YesBtn, UDim.new(0, 6))
+        Corner(YesBtn, UDim.new(0, 8))
 
         local NoBtn = New("TextButton", {
             Size = UDim2.new(0, 120, 0, 34),
@@ -5102,7 +5043,7 @@ function Library:CreateWindow(config)
             TextSize = 13,
             ZIndex = 102
         }, ConfirmFrame)
-        Corner(NoBtn, UDim.new(0, 6))
+        Corner(NoBtn, UDim.new(0, 8))
 
         local function CleanupConfirm()
             if ConfirmGui and ConfirmGui.Parent then ConfirmGui:Destroy() end
@@ -5187,11 +5128,251 @@ function Library:CreateWindow(config)
     function Window:SetTheme(name) return ApplyTheme(name) end
     function Window:GetTheme() return Library:GetTheme() end
 
+    ------------------------------------------------------------ tab transitions
+    local tabEntries   = {}     -- every sidebar tab (script tabs + the legacy host)
+    local activeTab    = nil    -- tab the user asked for
+    local shownTab     = nil    -- tab whose page is on screen right now
+    local lastUserTab  = nil
+    local hostEntry    = nil
+    local legacyOpen   = false
+    local switchToken  = 0
+    local switchTweens = {}
+    local slotOf       = setmetatable({}, { __mode = "k" })   -- row -> sliding wrapper
+    local HOME         = UDim2.new(0, 0, 0, 0)
+
+    local function StopSwitchTweens()
+        for i = #switchTweens, 1, -1 do
+            switchTweens[i]:Cancel()
+            switchTweens[i] = nil
+        end
+    end
+
+    local function PageSlots(page)
+        local rows = {}
+        for _, child in ipairs(page:GetChildren()) do
+            if slotOf[child] then table.insert(rows, child) end
+        end
+        table.sort(rows, function(a, b) return a.LayoutOrder < b.LayoutOrder end)
+
+        local top, height = page.CanvasPosition.Y, page.AbsoluteSize.Y
+        if height <= 0 then height = FULL_H - 54 end
+        local y, out = 0, {}
+        for _, row in ipairs(rows) do
+            if row.Visible then
+                local h = row.AbsoluteSize.Y
+                if h <= 0 then h = row.Size.Y.Offset end
+                table.insert(out, { slot = slotOf[row], onScreen = (y + h >= top) and (y <= top + height) })
+                y = y + h + 4
+            end
+        end
+        return out
+    end
+
+    local function PageWidth(page)
+        local w = page.AbsoluteSize.X
+        if w <= 0 then w = FULL_W - TAB_W - 28 end
+        return w + 8   -- clear the padding and card outlines completely
+    end
+
+    local function RestSlots(page)
+        for _, item in ipairs(PageSlots(page)) do item.slot.Position = HOME end
+    end
+
+    -- staggered entrance, left to right; only rows that can be seen are tweened
+    local function SlideIn(page, fromStart)
+        local width, n = PageWidth(page), 0
+        for _, item in ipairs(PageSlots(page)) do
+            if item.onScreen and n < 12 then
+                if fromStart then item.slot.Position = UDim2.new(0, -width, 0, 0) end
+                local info = TweenInfo.new(0.34, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, 0, false, n * 0.035)
+                table.insert(switchTweens, Tween(item.slot, info, { Position = HOME }))
+                n = n + 1
+            else
+                item.slot.Position = HOME
+            end
+        end
+    end
+
+    local function SlideOut(page)
+        local width, n = PageWidth(page), 0
+        for _, item in ipairs(PageSlots(page)) do
+            if item.onScreen then
+                local info = TweenInfo.new(0.13, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0, false, math.min(n, 4) * 0.012)
+                table.insert(switchTweens, Tween(item.slot, info, { Position = UDim2.new(0, width, 0, 0) }))
+                n = n + 1
+            end
+        end
+    end
+
+    local function ShowPage(entry)
+        for _, e in ipairs(tabEntries) do
+            if e ~= entry then
+                e.page.Visible = false
+                RestSlots(e.page)
+            end
+        end
+        entry.page.Visible = true
+        shownTab = entry
+    end
+
+    local function PaintTab(entry, on, animate)
+        local goal = { BackgroundColor3 = on and BG_TAB_ON or BG_TAB, TextColor3 = on and ACCENT or TEXT_DIM }
+        local mark = { BackgroundTransparency = on and 0 or 1, Size = UDim2.new(0, 3, 0, on and 16 or 4) }
+        if animate then
+            local info = TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+            Tween(entry.button, info, goal)
+            Tween(entry.marker, info, mark)
+        else
+            for k, v in pairs(goal) do entry.button[k] = v end
+            for k, v in pairs(mark) do entry.marker[k] = v end
+        end
+        entry.parts.selected = on
+        entry.parts.Fire(on)
+    end
+
+    local function SelectEntry(entry, instant)
+        if destroyed or not entry then return end
+        CloseOpenDropdown()
+        if hostEntry and hostEntry.closeDropdowns then hostEntry.closeDropdowns() end
+
+        activeTab = entry
+        if entry ~= hostEntry then
+            lastUserTab = entry
+            legacyOpen = false
+        end
+        for _, e in ipairs(tabEntries) do PaintTab(e, e == entry, not instant) end
+
+        switchToken = switchToken + 1
+        local token = switchToken
+        StopSwitchTweens()
+
+        if instant or not (MainFrame.Visible and ContentContainer.Visible) then
+            ShowPage(entry)
+            RestSlots(entry.page)
+        elseif shownTab == entry then
+            SlideIn(entry.page, false)          -- switched back before the old page left
+        elseif not shownTab then
+            ShowPage(entry)
+            SlideIn(entry.page, true)
+        else
+            SlideOut(shownTab.page)
+            Delay(0.18, function()
+                if token ~= switchToken then return end
+                ShowPage(entry)
+                SlideIn(entry.page, true)
+            end)
+        end
+    end
+
+    local function NewTabEntry(name, order)
+        local Page = New("ScrollingFrame", {
+            Name = name .. "Page",
+            Size = UDim2.new(1, 0, 1, 0),
+            BackgroundTransparency = 1,
+            Visible = false,
+            ScrollBarThickness = 3,
+            ScrollBarImageColor3 = SCROLL_COL,
+            CanvasSize = UDim2.new(0, 0, 0, 0),
+            AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            ScrollingDirection = Enum.ScrollingDirection.Y,
+            ZIndex = 4
+        }, ContentContainer)
+        New("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, Page)
+        New("UIPadding", {
+            PaddingLeft = UDim.new(0, 1), PaddingTop = UDim.new(0, 1),
+            PaddingRight = UDim.new(0, 6), PaddingBottom = UDim.new(0, 8),
+        }, Page)
+
+        local TabBtn = New("TextButton", {
+            Size = UDim2.new(1, -4, 0, 32),
+            Text = "  " .. name,
+            BackgroundColor3 = BG_TAB,
+            TextColor3 = TEXT_DIM,
+            Font = Enum.Font.GothamBold,
+            TextSize = 11,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            AutoButtonColor = false,
+            LayoutOrder = order,
+            ZIndex = 4
+        }, TabContainer)
+        Corner(TabBtn, UDim.new(0, 8))
+        Stroke(TabBtn, STROKE_SOFT, 1)
+        AttachMarquee(TabBtn, { PadRight = 4 })
+        local marker = New("Frame", {
+            Name = "Marker", AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 1, 0.5, 0),
+            Size = UDim2.new(0, 3, 0, 4), BackgroundColor3 = ACCENT, BackgroundTransparency = 1, ZIndex = 6,
+        }, TabBtn)
+        Corner(marker, UDim.new(1, 0))
+
+        local entry = { page = Page, button = TabBtn, marker = marker }
+        entry.parts = Skin("Tab", { Root = TabBtn, selected = false })
+        table.insert(tabEntries, entry)
+
+        local hover = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        TabBtn.MouseEnter:Connect(function()
+            if activeTab ~= entry then Tween(TabBtn, hover, { BackgroundColor3 = HOVER_COL }) end
+        end)
+        TabBtn.MouseLeave:Connect(function()
+            if activeTab ~= entry then Tween(TabBtn, hover, { BackgroundColor3 = BG_TAB }) end
+        end)
+
+        TabBtn.MouseButton1Click:Connect(function()
+            if entry == hostEntry then legacyOpen = true end
+            SelectEntry(entry)
+        end)
+        return entry
+    end
+
+    -- where the legacy Secondary UI lives now
+    local Host = {}
+    function Host.RegisterSlot(row, slot) slotOf[row] = slot end
+
+    function Host.Retitle()
+        if hostEntry then hostEntry.button.Text = "  " .. hostEntry.title() end
+    end
+
+    function Host.Ensure(titleFn, closeDropdowns)
+        if hostEntry then return hostEntry.page end
+        hostEntry = NewTabEntry("Extra", 100000)   -- always the last tab
+        hostEntry.title, hostEntry.closeDropdowns = titleFn, closeDropdowns
+        hostEntry.page:GetPropertyChangedSignal("CanvasPosition"):Connect(closeDropdowns)
+        OnLang(hostEntry.button, Host.Retitle)
+        if not activeTab then SelectEntry(hostEntry, true) end
+        return hostEntry.page
+    end
+
+    function Host.Remove()
+        local entry = hostEntry
+        if not entry then return end
+        local i = table.find(tabEntries, entry)
+        if i then table.remove(tabEntries, i) end
+        hostEntry, legacyOpen = nil, false
+        if shownTab == entry then shownTab = nil end
+        if activeTab == entry then
+            activeTab = nil
+            SelectEntry(lastUserTab or tabEntries[1], true)
+        end
+        entry.page:Destroy()
+        entry.button:Destroy()
+    end
+
+    function Host.Open()
+        if not hostEntry then return end
+        legacyOpen = true
+        if activeTab ~= hostEntry then SelectEntry(hostEntry) end
+    end
+
+    function Host.Close()
+        legacyOpen = false
+        if activeTab == hostEntry and lastUserTab then SelectEntry(lastUserTab) end
+    end
+
+    function Host.IsOpen() return legacyOpen end
+
     local Secondary = CreateSecondaryUI({
         New = New, Corner = Corner, Stroke = Stroke, Tween = Tween, SafeCall = SafeCall,
         Attach = AttachMarquee, Pal = Pal, L = L, OnLang = OnLang, Skin = Skin,
-        Gui = ScreenGui, MainFrame = MainFrame, Width = FULL_W, Height = FULL_H,
-        BorderTargets = borderTargets,
+        Host = Host,
         Register = function(key, obj)
             Window.Flags[key] = obj
             return obj
@@ -5277,82 +5458,58 @@ function Library:CreateWindow(config)
     function Window:CreateTab(name)
         name = tostring(name)
 
-        local Page = New("ScrollingFrame", {
-            Name = name .. "Page",
-            Size = UDim2.new(1, 0, 1, 0),
-            BackgroundTransparency = 1,
-            Visible = false,
-            ScrollBarThickness = 3,
-            ScrollBarImageColor3 = SCROLL_COL,
-            CanvasSize = UDim2.new(0, 0, 0, 0),
-            AutomaticCanvasSize = Enum.AutomaticSize.Y,
-            ScrollingDirection = Enum.ScrollingDirection.Y,
-            ZIndex = 4
-        }, ContentContainer)
-        New("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, Page)
-        New("UIPadding", { PaddingRight = UDim.new(0, 6), PaddingBottom = UDim.new(0, 8) }, Page)
+        local entry = NewTabEntry(name, #Window.TabButtons + 1)
+        local Page, TabBtn = entry.page, entry.button
 
         Page:GetPropertyChangedSignal("CanvasPosition"):Connect(CloseOpenDropdown)
-
-        local TabBtn = New("TextButton", {
-            Size = UDim2.new(1, -4, 0, 34),
-            Text = "  " .. name,
-            BackgroundColor3 = BG_TAB,
-            TextColor3 = TEXT_DIM,
-            Font = Enum.Font.GothamBold,
-            TextSize = 11,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            LayoutOrder = #Window.TabButtons + 1,
-            ZIndex = 4
-        }, TabContainer)
-        Corner(TabBtn, UDim.new(0, 6))
-        Stroke(TabBtn, STROKE_SOFT, 1)
-        AttachMarquee(TabBtn, { PadRight = 4 })
-        local tabParts = Skin("Tab", { Root = TabBtn, selected = (#Window.TabButtons == 0) })
-        table.insert(tabSkin, tabParts)
-
-        TabBtn.MouseButton1Click:Connect(function()
-            CloseOpenDropdown()
-            for _, p in ipairs(Window.Pages) do p.Visible = false end
-            for _, btn in ipairs(Window.TabButtons) do
-                Tween(btn, TweenInfo.new(0.2), { BackgroundColor3 = BG_TAB, TextColor3 = TEXT_DIM })
-            end
-            Page.Visible = true
-            Tween(TabBtn, TweenInfo.new(0.2), { BackgroundColor3 = BG_TAB_ON, TextColor3 = ACCENT })
-            for _, tp in ipairs(tabSkin) do
-                tp.selected = (tp == tabParts)
-                tp.Fire(tp.selected)
-            end
-        end)
-
-        if #Window.TabButtons == 0 then
-            Page.Visible = true
-            TabBtn.BackgroundColor3 = BG_TAB_ON
-            TabBtn.TextColor3 = ACCENT
-        end
 
         table.insert(Window.Pages, Page)
         table.insert(Window.TabButtons, TabBtn)
 
+        -- the first script tab is shown at once, also when the legacy host came first
+        if not activeTab or (activeTab == hostEntry and not legacyOpen) then
+            SelectEntry(entry, true)
+        else
+            PaintTab(entry, false, false)
+        end
+
         local function BuildControls(Container, scope)
             local order = 0
+            -- returns the layout row and the wrapper inside it that tab transitions slide;
+            -- height 0 = auto-sized (sections), otherwise the wrapper is drawn as a card
             local function MakeRow(height, zindex)
                 order = order + 1
-                return New("Frame", {
+                local auto = height == 0
+                local row = New("Frame", {
                     Size = UDim2.new(1, 0, 0, height),
                     BackgroundTransparency = 1,
                     LayoutOrder = order,
                     ZIndex = zindex or 4
                 }, Container)
+                local slot = New("Frame", {
+                    Name = "Slot",
+                    Size = UDim2.new(1, 0, auto and 0 or 1, 0),
+                    AutomaticSize = auto and Enum.AutomaticSize.Y or Enum.AutomaticSize.None,
+                    BackgroundColor3 = BG_PANEL,
+                    BackgroundTransparency = auto and 1 or 0,
+                    ZIndex = zindex or 4
+                }, row)
+                if not auto then
+                    Corner(slot, UDim.new(0, 8))
+                    Stroke(slot, STROKE_SOFT, 1)
+                end
+                slotOf[row] = slot
+                return row, slot
             end
 
             local function MakeLabel(parent, text, widthScale, zindex)
                 local lbl = New("TextLabel", {
-                    Size = UDim2.new(widthScale, 0, 1, 0),
+                    Size = UDim2.new(widthScale, -10, 1, 0),
+                    Position = UDim2.new(0, 10, 0, 0),
                     Text = text,
                     TextColor3 = TEXT_MAIN,
                     Font = Enum.Font.GothamMedium,
-                    TextSize = 13,
+                    TextSize = 12,
                     BackgroundTransparency = 1,
                     TextXAlignment = Enum.TextXAlignment.Left,
                     TextTruncate = Enum.TextTruncate.AtEnd,
@@ -5380,8 +5537,8 @@ function Library:CreateWindow(config)
             function Api:AddSwitch(labelText, default, callback, flag)
                 local pctl = PBegin("switch", labelText, flag)
                 if pctl then callback = pctl.Wrap(callback) end
-                local Row = MakeRow(38)
-                local rowLabel = MakeLabel(Row, labelText, 0.6)
+                local Row, Slot = MakeRow(34)
+                local rowLabel = MakeLabel(Slot, labelText, 0.7)
 
                 local state = default and true or false
                 local POS_ON  = UDim2.new(1, -18, 0.5, -7)
@@ -5389,10 +5546,10 @@ function Library:CreateWindow(config)
 
                 local BG = New("Frame", {
                     Size = UDim2.new(0, 38, 0, 20),
-                    Position = UDim2.new(1, -45, 0.5, -10),
+                    Position = UDim2.new(1, -46, 0.5, -10),
                     BackgroundColor3 = state and ACCENT_DARK or BG_OFF,
                     ZIndex = 4
-                }, Row)
+                }, Slot)
                 Corner(BG, UDim.new(1, 0))
 
                 local Ball = New("Frame", {
@@ -5408,7 +5565,7 @@ function Library:CreateWindow(config)
                     BackgroundTransparency = 1,
                     Text = "",
                     ZIndex = 5
-                }, Row)
+                }, Slot)
 
                 local swParts = Skin("Switch", {
                     Root = Row, Label = rowLabel, Track = BG, Ball = Ball, Click = ClickBtn, state = state,
@@ -5416,8 +5573,9 @@ function Library:CreateWindow(config)
 
                 local function Apply(v)
                     state = v and true or false
-                    Tween(Ball, TweenInfo.new(0.2), { Position = state and POS_ON or POS_OFF })
-                    Tween(BG, TweenInfo.new(0.2), { BackgroundColor3 = state and ACCENT_DARK or BG_OFF })
+                    local info = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+                    Tween(Ball, info, { Position = state and POS_ON or POS_OFF })
+                    Tween(BG, info, { BackgroundColor3 = state and ACCENT_DARK or BG_OFF })
                     swParts.state = state
                     swParts.Fire(state)
                 end
@@ -5447,14 +5605,14 @@ function Library:CreateWindow(config)
             function Api:AddTextBox(labelText, default, callback, placeholder, flag)
                 local pctl = PBegin("textbox", labelText, flag)
                 if pctl then callback = pctl.Wrap(callback) end
-                local Row = MakeRow(38)
-                local rowLabel = MakeLabel(Row, labelText, 0.5)
+                local Row, Slot = MakeRow(34)
+                local rowLabel = MakeLabel(Slot, labelText, 0.5)
 
                 local lastValue = default ~= nil and tostring(default) or ""
 
                 local Input = New("TextBox", {
-                    Size = UDim2.new(0, 75, 0, 26),
-                    Position = UDim2.new(1, -80, 0.5, -13),
+                    Size = UDim2.new(0, 76, 0, 24),
+                    Position = UDim2.new(1, -82, 0.5, -12),
                     BackgroundColor3 = BG_CONTROL,
                     TextColor3 = ACCENT,
                     PlaceholderText = placeholder or "...",
@@ -5465,8 +5623,8 @@ function Library:CreateWindow(config)
                     ClearTextOnFocus = true,
                     ClipsDescendants = true,
                     ZIndex = 5
-                }, Row)
-                Corner(Input, UDim.new(0, 6))
+                }, Slot)
+                Corner(Input, UDim.new(0, 8))
                 Stroke(Input, STROKE_COL, 1)
                 Skin("TextBox", { Root = Row, Label = rowLabel, Input = Input })
 
@@ -5491,12 +5649,12 @@ function Library:CreateWindow(config)
             end
 
             function Api:AddButton(labelText, buttonText, callback)
-                local Row = MakeRow(38)
-                local rowLabel = MakeLabel(Row, labelText, 0.5)
+                local Row, Slot = MakeRow(34)
+                local rowLabel = MakeLabel(Slot, labelText, 0.5)
 
                 local ActionBtn = New("TextButton", {
-                    Size = UDim2.new(0, 100, 0, 28),
-                    Position = UDim2.new(1, -105, 0.5, -14),
+                    Size = UDim2.new(0, 100, 0, 26),
+                    Position = UDim2.new(1, -106, 0.5, -13),
                     BackgroundColor3 = BG_CONTROL,
                     TextColor3 = ACCENT,
                     Text = buttonText or "Click",
@@ -5504,17 +5662,21 @@ function Library:CreateWindow(config)
                     Font = Enum.Font.GothamBold,
                     AutoButtonColor = false,
                     ZIndex = 5
-                }, Row)
-                Corner(ActionBtn, UDim.new(0, 6))
+                }, Slot)
+                Corner(ActionBtn, UDim.new(0, 8))
                 Stroke(ActionBtn, STROKE_COL, 1)
                 AttachMarquee(ActionBtn, { PadLeft = 6, PadRight = 6 })
                 Skin("Button", { Root = Row, Label = rowLabel, Button = ActionBtn })
 
+                Hoverable(ActionBtn)
+                local flash = 0
                 ActionBtn.MouseButton1Click:Connect(function()
+                    flash = flash + 1
+                    local mine = flash
                     Tween(ActionBtn, TweenInfo.new(0.08), { BackgroundColor3 = ACCENT_DARK, TextColor3 = WHITE })
-                    Delay(0.08, function()
-                        if ActionBtn and ActionBtn.Parent then
-                            Tween(ActionBtn, TweenInfo.new(0.1), { BackgroundColor3 = BG_CONTROL, TextColor3 = ACCENT })
+                    Delay(0.1, function()
+                        if mine == flash and ActionBtn and ActionBtn.Parent then
+                            Tween(ActionBtn, TweenInfo.new(0.18), { BackgroundColor3 = BG_CONTROL, TextColor3 = ACCENT })
                         end
                     end)
                     SafeCall(callback)
@@ -5530,14 +5692,14 @@ function Library:CreateWindow(config)
                 if pctl then callback = pctl.Wrap(callback) end
                 options = options or {}
 
-                local Row = MakeRow(38, 10)
-                local rowLabel = MakeLabel(Row, labelText, 0.4, 10)
+                local Row, Slot = MakeRow(34, 10)
+                local rowLabel = MakeLabel(Slot, labelText, 0.4, 10)
 
                 local current = options[1]
 
                 local MainBtn = New("TextButton", {
-                    Size = UDim2.new(0, 130, 0, 28),
-                    Position = UDim2.new(1, -135, 0.5, -14),
+                    Size = UDim2.new(0, 130, 0, 26),
+                    Position = UDim2.new(1, -136, 0.5, -13),
                     BackgroundColor3 = BG_CONTROL,
                     TextColor3 = ACCENT,
                     Text = current ~= nil and tostring(current) or "None",
@@ -5546,8 +5708,9 @@ function Library:CreateWindow(config)
                     TextTruncate = Enum.TextTruncate.AtEnd,
                     AutoButtonColor = false,
                     ZIndex = 10
-                }, Row)
-                Corner(MainBtn, UDim.new(0, 6))
+                }, Slot)
+                Corner(MainBtn, UDim.new(0, 8))
+                Hoverable(MainBtn)
                 Stroke(MainBtn, STROKE_COL, 1)
                 AttachMarquee(MainBtn, { PadLeft = 8, PadRight = 8 })
 
@@ -5561,7 +5724,7 @@ function Library:CreateWindow(config)
                     Active = true,
                     ZIndex = 51
                 }, DropLayer)
-                Corner(ListFrame, UDim.new(0, 6))
+                Corner(ListFrame, UDim.new(0, 8))
                 Stroke(ListFrame, ACCENT, 1)
                 New("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, ListFrame)
                 New("UIPadding", {
@@ -5622,7 +5785,7 @@ function Library:CreateWindow(config)
                             LayoutOrder = i,
                             ZIndex = 52
                         }, ListFrame)
-                        Corner(OptBtn, UDim.new(0, 4))
+                        Corner(OptBtn, UDim.new(0, 6))
                         AttachMarquee(OptBtn, { PadLeft = 4, PadRight = 4 })
                         OptBtn.MouseButton1Click:Connect(function() Select(opt) end)
                         local optParts = Skin("Option", {
@@ -5643,14 +5806,21 @@ function Library:CreateWindow(config)
                     if listH < 32 then listH = 32 end
 
                     local y = btnPos.Y + btnSize.Y + 4
+                    local upward = false
                     if y + listH > MainFrame.AbsoluteSize.Y - 4 then
                         y = btnPos.Y - listH - 4
+                        upward = true
                     end
                     y = math.max(y, 4)
 
-                    ListFrame.Position = UDim2.new(0, btnPos.X, 0, y)
-                    ListFrame.Size = UDim2.new(0, btnSize.X, 0, listH)
+                    -- unfold away from the button (downward, or upward near the bottom edge)
+                    ListFrame.Position = UDim2.new(0, btnPos.X, 0, upward and y + listH or y)
+                    ListFrame.Size = UDim2.new(0, btnSize.X, 0, 0)
                     ListFrame.Visible = true
+                    Tween(ListFrame, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+                        Position = UDim2.new(0, btnPos.X, 0, y),
+                        Size = UDim2.new(0, btnSize.X, 0, listH),
+                    })
                     DropLayer.Visible = true
                     isOpen = true
                     openDropdownClose = Close
@@ -5703,8 +5873,8 @@ function Library:CreateWindow(config)
                 if pctl then callback = pctl.Wrap(callback) end
                 options = options or {}
 
-                local Row = MakeRow(38, 10)
-                local rowLabel = MakeLabel(Row, labelText, 0.4, 10)
+                local Row, Slot = MakeRow(34, 10)
+                local rowLabel = MakeLabel(Slot, labelText, 0.4, 10)
 
                 local selected = {}
 
@@ -5719,8 +5889,8 @@ function Library:CreateWindow(config)
                 end
 
                 local MainBtn = New("TextButton", {
-                    Size = UDim2.new(0, 130, 0, 28),
-                    Position = UDim2.new(1, -135, 0.5, -14),
+                    Size = UDim2.new(0, 130, 0, 26),
+                    Position = UDim2.new(1, -136, 0.5, -13),
                     BackgroundColor3 = BG_CONTROL,
                     TextColor3 = ACCENT,
                     Text = L("md_none"),
@@ -5729,8 +5899,9 @@ function Library:CreateWindow(config)
                     TextTruncate = Enum.TextTruncate.AtEnd,
                     AutoButtonColor = false,
                     ZIndex = 10
-                }, Row)
-                Corner(MainBtn, UDim.new(0, 6))
+                }, Slot)
+                Corner(MainBtn, UDim.new(0, 8))
+                Hoverable(MainBtn)
                 Stroke(MainBtn, STROKE_COL, 1)
                 AttachMarquee(MainBtn, { PadLeft = 8, PadRight = 8 })
 
@@ -5744,7 +5915,7 @@ function Library:CreateWindow(config)
                     Active = true,
                     ZIndex = 51
                 }, DropLayer)
-                Corner(ListFrame, UDim.new(0, 6))
+                Corner(ListFrame, UDim.new(0, 8))
                 Stroke(ListFrame, ACCENT, 1)
                 New("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, ListFrame)
                 New("UIPadding", {
@@ -5812,7 +5983,7 @@ function Library:CreateWindow(config)
                             LayoutOrder = i,
                             ZIndex = 52
                         }, ListFrame)
-                        Corner(OptBtn, UDim.new(0, 4))
+                        Corner(OptBtn, UDim.new(0, 6))
 
                         local Box = New("Frame", {
                             Position = UDim2.new(0, 6, 0.5, -7),
@@ -5867,14 +6038,21 @@ function Library:CreateWindow(config)
                     if listH < 32 then listH = 32 end
 
                     local y = btnPos.Y + btnSize.Y + 4
+                    local upward = false
                     if y + listH > MainFrame.AbsoluteSize.Y - 4 then
                         y = btnPos.Y - listH - 4
+                        upward = true
                     end
                     y = math.max(y, 4)
 
-                    ListFrame.Position = UDim2.new(0, btnPos.X, 0, y)
-                    ListFrame.Size = UDim2.new(0, btnSize.X, 0, listH)
+                    -- unfold away from the button (downward, or upward near the bottom edge)
+                    ListFrame.Position = UDim2.new(0, btnPos.X, 0, upward and y + listH or y)
+                    ListFrame.Size = UDim2.new(0, btnSize.X, 0, 0)
                     ListFrame.Visible = true
+                    Tween(ListFrame, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+                        Position = UDim2.new(0, btnPos.X, 0, y),
+                        Size = UDim2.new(0, btnSize.X, 0, listH),
+                    })
                     DropLayer.Visible = true
                     isOpen = true
                     openDropdownClose = Close
@@ -5996,32 +6174,33 @@ function Library:CreateWindow(config)
 
                 local currentValue = math.clamp(Round(tonumber(defaultValue) or minValue), minValue, maxValue)
 
-                local Row = MakeRow(50)
+                local Row, Slot = MakeRow(46)
 
                 local sliderLabel = New("TextLabel", {
-                    Size = UDim2.new(1, -70, 0, 20),
+                    Size = UDim2.new(1, -80, 0, 20),
+                    Position = UDim2.new(0, 10, 0, 3),
                     BackgroundTransparency = 1,
                     Text = labelText,
                     TextColor3 = TEXT_MAIN,
                     Font = Enum.Font.GothamMedium,
-                    TextSize = 13,
+                    TextSize = 12,
                     TextXAlignment = Enum.TextXAlignment.Left,
                     TextTruncate = Enum.TextTruncate.AtEnd,
                     ZIndex = 4
-                }, Row)
+                }, Slot)
                 AttachMarquee(sliderLabel)
 
                 local ValuePill = New("Frame", {
                     AnchorPoint = Vector2.new(1, 0),
-                    Size = UDim2.new(0, 0, 0, 20),
-                    Position = UDim2.new(1, 0, 0, 0),
+                    Size = UDim2.new(0, 0, 0, 18),
+                    Position = UDim2.new(1, -8, 0, 4),
                     AutomaticSize = Enum.AutomaticSize.X,
                     BackgroundColor3 = BG_CONTROL,
                     ZIndex = 4
-                }, Row)
-                Corner(ValuePill, UDim.new(0, 6))
+                }, Slot)
+                Corner(ValuePill, UDim.new(0, 8))
                 Stroke(ValuePill, STROKE_COL, 1)
-                New("UISizeConstraint", { MinSize = Vector2.new(44, 20) }, ValuePill)
+                New("UISizeConstraint", { MinSize = Vector2.new(44, 18) }, ValuePill)
                 New("UIPadding", {
                     PaddingLeft = UDim.new(0, 8),
                     PaddingRight = UDim.new(0, 8)
@@ -6039,11 +6218,11 @@ function Library:CreateWindow(config)
                 }, ValuePill)
 
                 local BarBG = New("Frame", {
-                    Size = UDim2.new(1, -16, 0, 6),
-                    Position = UDim2.new(0, 8, 0, 34),
+                    Size = UDim2.new(1, -24, 0, 6),
+                    Position = UDim2.new(0, 12, 0, 31),
                     BackgroundColor3 = BG_OFF,
                     ZIndex = 4
-                }, Row)
+                }, Slot)
                 Corner(BarBG, UDim.new(1, 0))
 
                 local initPct = (currentValue - minValue) / (maxValue - minValue)
@@ -6068,13 +6247,13 @@ function Library:CreateWindow(config)
                 local KnobStroke = Stroke(Knob, ACCENT, 2)
 
                 local InputBtn = New("TextButton", {
-                    Size = UDim2.new(1, 0, 0, 28),
+                    Size = UDim2.new(1, 0, 0, 24),
                     Position = UDim2.new(0, 0, 0, 22),
                     BackgroundTransparency = 1,
                     Text = "",
                     AutoButtonColor = false,
                     ZIndex = 7
-                }, Row)
+                }, Slot)
 
                 local slParts = Skin("Slider", {
                     Root = Row, Label = sliderLabel, Pill = ValuePill, Value = ValueLabel,
@@ -6161,20 +6340,20 @@ function Library:CreateWindow(config)
                 if flag ~= nil then pctl = PBegin("section", title, flag) end
                 if pctl then callback = pctl.Wrap(callback) end
                 local isOpen      = defaultOpen and true or false
-                local PAD_V       = 6
-                local HEADER_H    = 34
+                local PAD_V       = 4
+                local HEADER_H    = 32
                 local RIGHT_RESERVE = 68
                 local heightTween = nil
                 local visToken    = 0
                 local hovering    = false
 
-                local Holder = MakeRow(0)
+                local Holder, Slot = MakeRow(0)
                 Holder.Name = "Section"
                 Holder.AutomaticSize = Enum.AutomaticSize.Y
                 New("UIListLayout", {
                     Padding = UDim.new(0, 4),
                     SortOrder = Enum.SortOrder.LayoutOrder
-                }, Holder)
+                }, Slot)
 
                 local Header = New("TextButton", {
                     Name = "Header",
@@ -6184,7 +6363,7 @@ function Library:CreateWindow(config)
                     AutoButtonColor = false,
                     LayoutOrder = 1,
                     ZIndex = 4
-                }, Holder)
+                }, Slot)
                 Corner(Header, UDim.new(0, 8))
                 local HeaderStroke = Stroke(Header, isOpen and ACCENT or STROKE_COL, 1, isOpen and 0.45 or 0)
                 New("UIGradient", {
@@ -6252,7 +6431,7 @@ function Library:CreateWindow(config)
                     BackgroundColor3 = isOpen and ACCENT or BG_CONTROL,
                     ZIndex = 5
                 }, Header)
-                Corner(Chip, UDim.new(0, 7))
+                Corner(Chip, UDim.new(0, 8))
                 local Arrow = New("TextLabel", {
                     AnchorPoint = Vector2.new(0.5, 0.5),
                     Size = UDim2.new(1, 0, 1, 0),
@@ -6287,7 +6466,7 @@ function Library:CreateWindow(config)
                     Visible = isOpen,
                     LayoutOrder = 2,
                     ZIndex = 4
-                }, Holder)
+                }, Slot)
                 Corner(Wrap, UDim.new(0, 8))
 
                 local Guide = New("Frame", {
@@ -6312,7 +6491,7 @@ function Library:CreateWindow(config)
                     PaddingBottom = UDim.new(0, PAD_V)
                 }, Body)
                 local ContentLayout = New("UIListLayout", {
-                    Padding = UDim.new(0, 6),
+                    Padding = UDim.new(0, 4),
                     SortOrder = Enum.SortOrder.LayoutOrder
                 }, Body)
 
