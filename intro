@@ -1118,8 +1118,1518 @@ local function RiftIntro(ctx)
     end
 end
 
+
+local function TerminalIntro(ctx)
+    local New, Corner, Stroke = ctx.New, ctx.Corner, ctx.Stroke
+    local Col = ctx.Colors
+    local ACCENT = Col.ACCENT
+    local WHITE = Col.WHITE
+    local TEXT_MAIN = Col.TEXT_MAIN
+    local TEXT_DIM = Col.TEXT_DIM
+
+    local RunService   = game:GetService("RunService")
+    local TweenService = game:GetService("TweenService")
+    local Lighting     = game:GetService("Lighting")
+
+    local TITLE     = ctx.Title or "COURIER CAT"
+    local SUBTITLE  = ctx.Subtitle or "Runtime Bootstrapper"
+    local MAX_TIME  = ctx.MaxTime or 25
+    local SKIPPABLE = ctx.Skippable ~= false
+    local STEPS     = ctx.Steps or {
+        "Setting up...",
+        "Connecting to server...",
+        "Downloading data...",
+        "Verifying...",
+        "Building interface...",
+        "Ready!",
+    }
+
+    local BG_DARK   = Color3.fromRGB(6, 9, 14)
+    local WIN_BG    = Color3.fromRGB(11, 15, 22)
+    local BAR_BG    = Color3.fromRGB(18, 24, 34)
+    local OK_COL    = Color3.fromRGB(72, 226, 154)
+    local WARN_COL  = Color3.fromRGB(246, 186, 72)
+    local LOAD_COL  = ACCENT:Lerp(Color3.fromRGB(98, 210, 255), 0.45)
+    local SYS_COL   = Color3.fromRGB(158, 134, 255)
+    local DOT_R     = Color3.fromRGB(255, 95, 86)
+    local DOT_Y     = Color3.fromRGB(255, 189, 46)
+    local DOT_G     = Color3.fromRGB(39, 201, 63)
+
+    local rng = Random.new()
+    local gui, blur
+    local conns = {}
+    local activeTweens = {}
+    local cleaned = false
+
+    local function TrackTween(inst, info, props)
+        if not inst or not inst.Parent then return nil end
+        local tw = TweenService:Create(inst, info, props)
+        activeTweens[#activeTweens + 1] = tw
+        tw:Play()
+        return tw
+    end
+
+    local function Cleanup()
+        if cleaned then return end
+        cleaned = true
+        for _, c in ipairs(conns) do
+            pcall(function() c:Disconnect() end)
+        end
+        table.clear(conns)
+        for _, tw in ipairs(activeTweens) do
+            pcall(function() tw:Cancel() end)
+        end
+        table.clear(activeTweens)
+        if blur then
+            pcall(function() blur:Destroy() end)
+            blur = nil
+        end
+        if gui then
+            pcall(function() gui:Destroy() end)
+            gui = nil
+        end
+    end
+
+    local function Utf8Chars(str)
+        local list = {}
+        local ok = pcall(function()
+            for _, cp in utf8.codes(str) do
+                list[#list + 1] = utf8.char(cp)
+            end
+        end)
+        if not ok then
+            for i = 1, #str do
+                list[#list + 1] = str:sub(i, i)
+            end
+        end
+        return list
+    end
+
+    local function HexEscape(s)
+        s = tostring(s or "")
+        s = s:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+        return s
+    end
+
+    local function ColorHex(c)
+        return string.format("#%02X%02X%02X",
+            math.clamp(math.floor(c.R * 255 + 0.5), 0, 255),
+            math.clamp(math.floor(c.G * 255 + 0.5), 0, 255),
+            math.clamp(math.floor(c.B * 255 + 0.5), 0, 255)
+        )
+    end
+
+    local function Run()
+        local vp = ctx.GetViewport()
+        local scale = math.clamp(math.min(vp.X, vp.Y) / 480, 0.68, 1.12)
+
+        gui = New("ScreenGui", {
+            Name = "CyberVibe_Terminal_" .. rng:NextInteger(1000, 9999),
+            ResetOnSpawn = false,
+            IgnoreGuiInset = true,
+            DisplayOrder = 1000,
+            ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+        })
+        ctx.ParentGui(gui)
+
+        pcall(function()
+            blur = Instance.new("BlurEffect")
+            blur.Name = "CyberVibe_TerminalBlur"
+            blur.Size = 0
+            blur.Parent = Lighting
+        end)
+
+        local dim = New("Frame", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundColor3 = BG_DARK,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Active = true,
+            ZIndex = 1,
+        }, gui)
+
+        -- Subtle moving scanline sweep behind terminal
+        local scanLine = New("Frame", {
+            Size = UDim2.new(1, 0, 0, 2),
+            Position = UDim2.fromScale(0, -0.05),
+            BackgroundColor3 = ACCENT,
+            BackgroundTransparency = 0.86,
+            BorderSizePixel = 0,
+            ZIndex = 2,
+        }, gui)
+        New("UIGradient", {
+            Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, 1),
+                NumberSequenceKeypoint.new(0.5, 0),
+                NumberSequenceKeypoint.new(1, 1),
+            }),
+        }, scanLine)
+
+        local winW = math.clamp(math.floor(vp.X * 0.86), 290, 520)
+        local winH = math.clamp(math.floor(vp.Y * 0.54), 220, 320)
+
+        local window = New("Frame", {
+            Name = "TerminalWindow",
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(winW, winH),
+            BackgroundColor3 = WIN_BG,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ClipsDescendants = true,
+            ZIndex = 4,
+        }, gui)
+        Corner(window, UDim.new(0, 12))
+        local winStroke = Stroke(window, ACCENT, 1.2, 1)
+        local winScale = New("UIScale", { Scale = scale * 0.86 }, window)
+
+        -- Title bar
+        local topBar = New("Frame", {
+            Size = UDim2.new(1, 0, 0, 30),
+            BackgroundColor3 = BAR_BG,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ZIndex = 5,
+        }, window)
+        local divider = New("Frame", {
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.fromScale(0, 1),
+            Size = UDim2.new(1, 0, 0, 1),
+            BackgroundColor3 = ACCENT,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ZIndex = 6,
+        }, topBar)
+
+        local dots = {}
+        for i, c in ipairs({ DOT_R, DOT_Y, DOT_G }) do
+            local d = New("Frame", {
+                AnchorPoint = Vector2.new(0, 0.5),
+                Position = UDim2.new(0, 12 + (i - 1) * 14, 0.5, 0),
+                Size = UDim2.fromOffset(9, 9),
+                BackgroundColor3 = c,
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                ZIndex = 6,
+            }, topBar)
+            Corner(d, UDim.new(1, 0))
+            dots[i] = d
+        end
+
+        local winTitle = New("TextLabel", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.new(1, -130, 1, 0),
+            BackgroundTransparency = 1,
+            Font = Enum.Font.Code,
+            Text = string.format("%s@luau — boot.sh", string.lower((TITLE:gsub("%s+", "-")))),
+            TextSize = 11,
+            TextColor3 = TEXT_DIM,
+            TextTransparency = 1,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ZIndex = 6,
+        }, topBar)
+
+        local uptimeLbl = New("TextLabel", {
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -12, 0.5, 0),
+            Size = UDim2.new(0, 52, 1, 0),
+            BackgroundTransparency = 1,
+            Font = Enum.Font.Code,
+            Text = "0.00s",
+            TextSize = 10,
+            TextColor3 = LOAD_COL,
+            TextTransparency = 1,
+            TextXAlignment = Enum.TextXAlignment.Right,
+            ZIndex = 6,
+        }, topBar)
+
+        -- Output area (clipped lines)
+        local body = New("Frame", {
+            Position = UDim2.new(0, 14, 0, 38),
+            Size = UDim2.new(1, -28, 1, -86),
+            BackgroundTransparency = 1,
+            ClipsDescendants = true,
+            ZIndex = 5,
+        }, window)
+
+        local lineLayout = New("UIListLayout", {
+            FillDirection = Enum.FillDirection.Vertical,
+            HorizontalAlignment = Enum.HorizontalAlignment.Left,
+            VerticalAlignment = Enum.VerticalAlignment.Bottom,
+            SortOrder = Enum.SortOrder.LayoutOrder,
+            Padding = UDim.new(0, 4),
+        }, body)
+
+        local maxVisibleLines = math.max(6, math.floor((winH - 88) / 18))
+        local lineLabels = {}
+
+        local function PushLine(order)
+            local lbl = New("TextLabel", {
+                Size = UDim2.new(1, 0, 0, 14),
+                BackgroundTransparency = 1,
+                Font = Enum.Font.Code,
+                RichText = true,
+                Text = "",
+                TextSize = 11,
+                TextColor3 = TEXT_MAIN,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                LayoutOrder = order,
+                ZIndex = 6,
+            }, body)
+            lineLabels[#lineLabels + 1] = lbl
+            if #lineLabels > maxVisibleLines then
+                local old = table.remove(lineLabels, 1)
+                if old and old.Parent then old:Destroy() end
+            end
+            return lbl
+        end
+
+        -- Footer progress bar inside terminal
+        local footer = New("Frame", {
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.new(0, 14, 1, -12),
+            Size = UDim2.new(1, -28, 0, 28),
+            BackgroundTransparency = 1,
+            ZIndex = 5,
+        }, window)
+
+        local progMeta = New("TextLabel", {
+            Size = UDim2.new(1, -50, 0, 14),
+            Position = UDim2.fromOffset(0, 0),
+            BackgroundTransparency = 1,
+            Font = Enum.Font.Code,
+            Text = "INIT  [bootloader]",
+            TextSize = 10,
+            TextColor3 = TEXT_DIM,
+            TextTransparency = 1,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ZIndex = 6,
+        }, footer)
+
+        local pctLbl = New("TextLabel", {
+            AnchorPoint = Vector2.new(1, 0),
+            Size = UDim2.new(0, 44, 0, 14),
+            Position = UDim2.fromScale(1, 0),
+            BackgroundTransparency = 1,
+            Font = Enum.Font.Code,
+            Text = "0%",
+            TextSize = 10,
+            TextColor3 = ACCENT,
+            TextTransparency = 1,
+            TextXAlignment = Enum.TextXAlignment.Right,
+            ZIndex = 6,
+        }, footer)
+
+        local barTrack = New("Frame", {
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.fromScale(0, 1),
+            Size = UDim2.new(1, 0, 0, 5),
+            BackgroundColor3 = Color3.fromRGB(28, 36, 52),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ZIndex = 6,
+        }, footer)
+        Corner(barTrack, UDim.new(1, 0))
+
+        local barFill = New("Frame", {
+            Size = UDim2.new(0, 0, 1, 0),
+            BackgroundColor3 = ACCENT,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ZIndex = 7,
+        }, barTrack)
+        Corner(barFill, UDim.new(1, 0))
+        New("UIGradient", {
+            Color = ColorSequence.new(ACCENT, OK_COL),
+        }, barFill)
+
+        local skipped = false
+        local skipBtn
+        if SKIPPABLE then
+            skipBtn = New("TextButton", {
+                AnchorPoint = Vector2.new(1, 1),
+                Position = UDim2.new(1, -14, 1, -10),
+                Size = UDim2.fromOffset(84, 28),
+                BackgroundTransparency = 1,
+                AutoButtonColor = false,
+                Font = Enum.Font.Code,
+                Text = "SKIP  >",
+                TextSize = 11,
+                TextColor3 = TEXT_DIM,
+                TextTransparency = 1,
+                ZIndex = 10,
+            }, gui)
+            conns[#conns + 1] = skipBtn.Activated:Connect(function()
+                skipped = true
+            end)
+        end
+
+        -- Build rich terminal command script synced to ctx.Steps
+        local scriptLines = {
+            { tag = "SYS",     tagCol = SYS_COL,  text = "$ cybervibe init --mode=ui --safe",      pct = 0.08, speed = 0.018, pause = 0.14 },
+            { tag = "LOADING", tagCol = LOAD_COL, text = STEPS[1] or "Setting up core runtime...",  pct = 0.22, speed = 0.019, pause = 0.16 },
+            { tag = "SUCCESS", tagCol = OK_COL,   text = "Core services & signal bus mounted",      pct = 0.36, speed = 0.016, pause = 0.12 },
+            { tag = "LOADING", tagCol = LOAD_COL, text = STEPS[2] or "Connecting modules...",       pct = 0.50, speed = 0.018, pause = 0.16 },
+            { tag = "WARNING", tagCol = WARN_COL, text = "Fallback font profile verified (OK)",     pct = 0.62, speed = 0.017, pause = 0.18 },
+            { tag = "LOADING", tagCol = LOAD_COL, text = STEPS[3] or "Downloading assets...",       pct = 0.74, speed = 0.018, pause = 0.16 },
+            { tag = "SUCCESS", tagCol = OK_COL,   text = STEPS[4] or "Integrity check passed",      pct = 0.85, speed = 0.016, pause = 0.14 },
+            { tag = "LOADING", tagCol = LOAD_COL, text = STEPS[5] or "Building interface...",       pct = 0.94, speed = 0.017, pause = 0.15, waitReady = true },
+            { tag = "SUCCESS", tagCol = OK_COL,   text = string.format("%s — %s", TITLE, STEPS[6] or "Ready!"), pct = 1.00, speed = 0.020, pause = 0.38 },
+        }
+
+        local hexAcc = ColorHex(ACCENT)
+        local hexDim = ColorHex(TEXT_DIM)
+        local hexMain = ColorHex(TEXT_MAIN)
+
+        local function FormatLine(entry, typed, cursorOn)
+            local tagHex = ColorHex(entry.tagCol)
+            local cur = cursorOn and string.format('<font color="%s">█</font>', hexAcc) or ""
+            return string.format(
+                '<font color="%s">[</font><font color="%s"><b>%s</b></font><font color="%s">]</font> <font color="%s">%s</font>%s',
+                hexDim, tagHex, entry.tag, hexDim, hexMain, HexEscape(typed), cur
+            )
+        end
+
+        -- Open animations
+        TrackTween(dim, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { BackgroundTransparency = 0.2 })
+        if blur then
+            TrackTween(blur, TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { Size = 12 })
+        end
+        TrackTween(window, TweenInfo.new(0.48, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { BackgroundTransparency = 0.06 })
+        TrackTween(winStroke, TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { Transparency = 0.45 })
+        TrackTween(winScale, TweenInfo.new(0.52, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = scale })
+        TrackTween(topBar, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { BackgroundTransparency = 0 })
+        TrackTween(divider, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { BackgroundTransparency = 0.72 })
+        for _, d in ipairs(dots) do
+            TrackTween(d, TweenInfo.new(0.4, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { BackgroundTransparency = 0.08 })
+        end
+        TrackTween(winTitle, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { TextTransparency = 0.15 })
+        TrackTween(uptimeLbl, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { TextTransparency = 0.1 })
+        TrackTween(progMeta, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { TextTransparency = 0.12 })
+        TrackTween(pctLbl, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { TextTransparency = 0.08 })
+        TrackTween(barTrack, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { BackgroundTransparency = 0.15 })
+        TrackTween(barFill, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { BackgroundTransparency = 0 })
+        if skipBtn then
+            task.delay(0.8, function()
+                if not cleaned and not skipped and skipBtn.Parent then
+                    TrackTween(skipBtn, TweenInfo.new(0.4, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { TextTransparency = 0.45 })
+                end
+            end)
+        end
+
+        local startTime = os.clock()
+        local lineIdx = 1
+        local charIdx = 0
+        local charTimer = 0
+        local pauseTimer = 0
+        local curEntry = scriptLines[1]
+        local curChars = Utf8Chars(curEntry.text)
+        local curLabel = PushLine(1)
+        local shownPct = 0
+        local targetPct = 0.04
+        local cursorBlink = 0
+        local done = false
+        local waitingReady = false
+        local readyWaitStart = 0
+        local scanY = 0
+        local failure = nil
+
+        local function AdvanceLine()
+            curLabel.Text = FormatLine(curEntry, curEntry.text, false)
+            targetPct = curEntry.pct
+            progMeta.Text = string.format("%s  •  %s", curEntry.tag, SUBTITLE)
+            lineIdx = lineIdx + 1
+            if lineIdx > #scriptLines then
+                done = true
+                return
+            end
+            curEntry = scriptLines[lineIdx]
+            curChars = Utf8Chars(curEntry.text)
+            charIdx = 0
+            charTimer = 0
+            curLabel = PushLine(lineIdx)
+        end
+
+        local function Step(dt)
+            local elapsed = os.clock() - startTime
+            uptimeLbl.Text = string.format("%.2fs", elapsed)
+
+            -- Continuous subtle scan line
+            scanY = (scanY + dt * 0.28) % 1.15
+            scanLine.Position = UDim2.fromScale(0, scanY - 0.07)
+
+            -- Smooth progress bar interpolation synced with terminal lines
+            shownPct = shownPct + (targetPct - shownPct) * math.min(1, dt * 8.5)
+            barFill.Size = UDim2.new(math.clamp(shownPct, 0, 1), 0, 1, 0)
+            pctLbl.Text = string.format("%d%%", math.floor(shownPct * 100 + 0.5))
+
+            cursorBlink = cursorBlink + dt
+            local cursorOn = (math.floor(cursorBlink * 3.8) % 2) == 0
+
+            if skipped then
+                -- Snap gracefully to complete state and exit
+                if lineIdx <= #scriptLines then
+                    local last = scriptLines[#scriptLines]
+                    curLabel.Text = FormatLine(last, last.text, false)
+                    targetPct = 1
+                    shownPct = 1
+                    barFill.Size = UDim2.new(1, 0, 1, 0)
+                    pctLbl.Text = "100%"
+                end
+                done = true
+                return
+            end
+
+            if elapsed >= MAX_TIME then
+                done = true
+                return
+            end
+
+            if waitingReady then
+                curLabel.Text = FormatLine(curEntry, curEntry.text, cursorOn)
+                if not ctx.IsReady or ctx.IsReady() or (os.clock() - readyWaitStart) >= MAX_TIME then
+                    waitingReady = false
+                    AdvanceLine()
+                end
+                return
+            end
+
+            if pauseTimer > 0 then
+                pauseTimer = pauseTimer - dt
+                curLabel.Text = FormatLine(curEntry, table.concat(curChars, "", 1, charIdx), cursorOn)
+                if pauseTimer <= 0 then
+                    if curEntry.waitReady and ctx.IsReady and not ctx.IsReady() then
+                        waitingReady = true
+                        readyWaitStart = os.clock()
+                    else
+                        AdvanceLine()
+                    end
+                end
+                return
+            end
+
+            -- Typewriter character emission
+            charTimer = charTimer + dt
+            local stepped = false
+            while charTimer >= curEntry.speed and charIdx < #curChars do
+                charIdx = charIdx + 1
+                local ch = curChars[charIdx]
+                local extra = (ch == "." or ch == ",") and 0.015 or (ch == " " and -0.004 or 0)
+                charTimer = charTimer - math.max(0.006, curEntry.speed + extra)
+                stepped = true
+            end
+            if stepped or charIdx == 0 then
+                targetPct = curEntry.pct * (0.25 + 0.75 * (charIdx / math.max(1, #curChars)))
+                if lineIdx > 1 then
+                    local prevPct = scriptLines[lineIdx - 1].pct
+                    targetPct = prevPct + (curEntry.pct - prevPct) * (charIdx / math.max(1, #curChars))
+                end
+            end
+            curLabel.Text = FormatLine(curEntry, table.concat(curChars, "", 1, charIdx), cursorOn)
+
+            if charIdx >= #curChars then
+                pauseTimer = curEntry.pause
+            end
+        end
+
+        local renderConn
+        renderConn = RunService.RenderStepped:Connect(function(dt)
+            if done then return end
+            local ok, err = pcall(Step, math.min(dt, 1 / 20))
+            if not ok then
+                failure = err
+                done = true
+            end
+        end)
+        conns[#conns + 1] = renderConn
+
+        while not done and gui and gui.Parent do
+            task.wait()
+        end
+        if renderConn then
+            pcall(function() renderConn:Disconnect() end)
+            renderConn = nil
+        end
+        if failure then error(failure) end
+
+        -- Brief emerald ready flash & smooth exit
+        TrackTween(winStroke, TweenInfo.new(0.22, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { Color = OK_COL, Transparency = 0.15 })
+        task.wait(skipped and 0.06 or 0.24)
+
+        local outT = skipped and 0.28 or 0.45
+        local outInfo = TweenInfo.new(outT, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+        TrackTween(winScale, outInfo, { Scale = scale * 0.92 })
+        TrackTween(window, outInfo, { BackgroundTransparency = 1 })
+        TrackTween(winStroke, outInfo, { Transparency = 1 })
+        TrackTween(topBar, outInfo, { BackgroundTransparency = 1 })
+        TrackTween(divider, outInfo, { BackgroundTransparency = 1 })
+        for _, d in ipairs(dots) do TrackTween(d, outInfo, { BackgroundTransparency = 1 }) end
+        TrackTween(winTitle, outInfo, { TextTransparency = 1 })
+        TrackTween(uptimeLbl, outInfo, { TextTransparency = 1 })
+        TrackTween(progMeta, outInfo, { TextTransparency = 1 })
+        TrackTween(pctLbl, outInfo, { TextTransparency = 1 })
+        TrackTween(barTrack, outInfo, { BackgroundTransparency = 1 })
+        TrackTween(barFill, outInfo, { BackgroundTransparency = 1 })
+        for _, lbl in ipairs(lineLabels) do
+            if lbl.Parent then TrackTween(lbl, outInfo, { TextTransparency = 1 }) end
+        end
+        if skipBtn then TrackTween(skipBtn, outInfo, { TextTransparency = 1 }) end
+        TrackTween(scanLine, outInfo, { BackgroundTransparency = 1 })
+        TrackTween(dim, outInfo, { BackgroundTransparency = 1 })
+        if blur then TrackTween(blur, outInfo, { Size = 0 }) end
+        task.wait(outT + 0.06)
+    end
+
+    local ok, err = pcall(Run)
+    if not ok then warn("[CyberVibe Intro] Terminal: " .. tostring(err)) end
+    Cleanup()
+end
+
+local function ParticleAssembleIntro(ctx)
+    local New, Corner, Stroke = ctx.New, ctx.Corner, ctx.Stroke
+    local Col = ctx.Colors
+    local ACCENT, WHITE, TEXT_MAIN, TEXT_DIM = Col.ACCENT, Col.WHITE, Col.TEXT_MAIN, Col.TEXT_DIM
+
+    local RunService   = game:GetService("RunService")
+    local TweenService = game:GetService("TweenService")
+    local Lighting     = game:GetService("Lighting")
+
+    local PURPLE    = Color3.fromRGB(154, 96, 255)
+    local CYAN      = ACCENT:Lerp(Color3.fromRGB(115, 225, 255), 0.5)
+    local VOID      = Color3.fromRGB(5, 6, 11)
+    local TITLE     = ctx.Title or "COURIER CAT"
+    local SUBTITLE  = ctx.Subtitle or ""
+    local MAX_TIME  = ctx.MaxTime or 25
+    local SKIPPABLE = ctx.Skippable ~= false
+    local STEPS     = ctx.Steps or { "Initializing...", "Ready!" }
+
+    local rng = Random.new()
+    local gui, blur
+    local conns = {}
+    local activeTweens = {}
+    local cleaned = false
+
+    local function TrackTween(inst, info, props)
+        if not inst or not inst.Parent then return nil end
+        local tw = TweenService:Create(inst, info, props)
+        activeTweens[#activeTweens + 1] = tw
+        tw:Play()
+        return tw
+    end
+
+    local function Cleanup()
+        if cleaned then return end
+        cleaned = true
+        for _, c in ipairs(conns) do
+            pcall(function() c:Disconnect() end)
+        end
+        table.clear(conns)
+        for _, tw in ipairs(activeTweens) do
+            pcall(function() tw:Cancel() end)
+        end
+        table.clear(activeTweens)
+        if blur then
+            pcall(function() blur:Destroy() end)
+            blur = nil
+        end
+        if gui then
+            pcall(function() gui:Destroy() end)
+            gui = nil
+        end
+    end
+
+    local function EaseOutCubic(x)
+        x = math.clamp(x, 0, 1)
+        local inv = 1 - x
+        return 1 - inv * inv * inv
+    end
+    local function EaseInOutCubic(x)
+        x = math.clamp(x, 0, 1)
+        if x < 0.5 then return 4 * x * x * x end
+        return 1 - ((-2 * x + 2) ^ 3) / 2
+    end
+
+    -- Build a crisp procedural 3D emblem target point cloud (double-arc C emblem + halo ring + core diamond)
+    local function BuildLogoTargets()
+        local pts = {}
+        -- Outer luminous ring
+        local ringCount = 68
+        for i = 1, ringCount do
+            local a = (i / ringCount) * math.pi * 2
+            pts[#pts + 1] = { x = math.cos(a) * 62, y = math.sin(a) * 62, z = math.sin(a * 3) * 8, kind = 1 }
+        end
+        -- Stylized left & right interlocking arcs (signature C-core emblem)
+        local arcCount = 46
+        for i = 1, arcCount do
+            local t = (i - 1) / (arcCount - 1)
+            local aL = math.rad(120 + t * 120)
+            local aR = math.rad(-60 + t * 120)
+            pts[#pts + 1] = { x = math.cos(aL) * 40 - 4, y = math.sin(aL) * 40, z = math.cos(t * math.pi) * 14, kind = 2 }
+            pts[#pts + 1] = { x = math.cos(aR) * 40 + 4, y = math.sin(aR) * 40, z = -math.cos(t * math.pi) * 14, kind = 2 }
+        end
+        -- Inner diamond core
+        local diam = { { 0, -24 }, { 24, 0 }, { 0, 24 }, { -24, 0 } }
+        for e = 1, 4 do
+            local p1 = diam[e]
+            local p2 = diam[(e % 4) + 1]
+            for s = 0, 7 do
+                local k = s / 8
+                pts[#pts + 1] = {
+                    x = p1[1] + (p2[1] - p1[1]) * k,
+                    y = p1[2] + (p2[2] - p1[2]) * k,
+                    z = 10, kind = 3,
+                }
+            end
+        end
+        -- Center nucleus glow points
+        for i = 1, 14 do
+            local a = (i / 14) * math.pi * 2
+            local r = rng:NextNumber(2, 10)
+            pts[#pts + 1] = { x = math.cos(a) * r, y = math.sin(a) * r, z = 14, kind = 3 }
+        end
+        -- Soft ambient dust particles that stay orbiting slightly further out
+        for i = 1, 34 do
+            local a = rng:NextNumber(0, math.pi * 2)
+            local r = rng:NextNumber(78, 130)
+            pts[#pts + 1] = {
+                x = math.cos(a) * r, y = math.sin(a) * r * 0.72, z = rng:NextNumber(-40, 40),
+                kind = 4, ambient = true,
+            }
+        end
+        return pts
+    end
+
+    local function Run()
+        local vp = ctx.GetViewport()
+        local logoScale = math.clamp(math.min(vp.X, vp.Y) / 420, 0.72, 1.32)
+
+        gui = New("ScreenGui", {
+            Name = "CyberVibe_Particles_" .. rng:NextInteger(1000, 9999),
+            ResetOnSpawn = false,
+            IgnoreGuiInset = true,
+            DisplayOrder = 1000,
+            ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+        })
+        ctx.ParentGui(gui)
+
+        pcall(function()
+            blur = Instance.new("BlurEffect")
+            blur.Name = "CyberVibe_ParticleBlur"
+            blur.Size = 0
+            blur.Parent = Lighting
+        end)
+
+        local dim = New("Frame", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundColor3 = VOID,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Active = true,
+            ZIndex = 1,
+        }, gui)
+
+        -- Expanding radial energy glow behind assembled emblem
+        local coreGlow = New("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.45),
+            Size = UDim2.fromOffset(0, 0),
+            BackgroundColor3 = CYAN,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ZIndex = 2,
+        }, gui)
+        Corner(coreGlow, UDim.new(1, 0))
+
+        local shock = New("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.45),
+            Size = UDim2.fromOffset(20, 20),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ZIndex = 3,
+        }, gui)
+        Corner(shock, UDim.new(1, 0))
+        local shockStroke = Stroke(shock, CYAN, 2.5, 1)
+
+        local shock2 = New("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.45),
+            Size = UDim2.fromOffset(20, 20),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ZIndex = 3,
+        }, gui)
+        Corner(shock2, UDim.new(1, 0))
+        local shock2Stroke = Stroke(shock2, PURPLE, 1.8, 1)
+
+        -- Particle layer
+        local stage = New("Frame", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1,
+            ZIndex = 4,
+        }, gui)
+
+        local targets = BuildLogoTargets()
+        local particles = {}
+        for i, tgt in ipairs(targets) do
+            local col
+            if tgt.kind == 3 then col = WHITE
+            elseif tgt.kind == 2 then col = (i % 2 == 0) and CYAN or ACCENT
+            elseif tgt.kind == 1 then col = (i % 3 == 0) and PURPLE or CYAN
+            else col = (i % 2 == 0) and WHITE or PURPLE end
+
+            local baseSz = (tgt.kind == 3) and rng:NextNumber(3.4, 4.6)
+                or (tgt.ambient and rng:NextNumber(1.8, 3.0) or rng:NextNumber(2.6, 3.8))
+
+            local f = New("Frame", {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Size = UDim2.fromOffset(baseSz, baseSz),
+                BackgroundColor3 = col,
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                ZIndex = 5,
+            }, stage)
+            Corner(f, UDim.new(1, 0))
+
+            local spreadAng = rng:NextNumber(0, math.pi * 2)
+            local spreadR = rng:NextNumber(170, 420)
+            local sx = math.cos(spreadAng) * spreadR
+            local sy = math.sin(spreadAng) * spreadR * 0.72
+            local sz = rng:NextNumber(-180, 220)
+
+            particles[i] = {
+                f = f,
+                sx = sx, sy = sy, sz = sz,
+                tx = tgt.x, ty = tgt.y, tz = tgt.z,
+                baseSz = baseSz,
+                delay = tgt.ambient and rng:NextNumber(0.1, 0.8) or rng:NextNumber(0.0, 0.85),
+                twinkle = rng:NextNumber(0, math.pi * 2),
+                swirlSign = (i % 2 == 0) and 1 or -1,
+                ambient = tgt.ambient == true,
+                outAng = math.atan2(tgt.y, tgt.x) + rng:NextNumber(-0.35, 0.35),
+                outSpd = rng:NextNumber(140, 360),
+                outDelay = rng:NextNumber(0, 0.25),
+            }
+        end
+
+        -- Title & subtitle below assembled emblem
+        local titleLbl = New("TextLabel", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.new(0.5, 0, 0.45, math.floor(94 * logoScale)),
+            Size = UDim2.new(0.9, 0, 0, 32),
+            BackgroundTransparency = 1,
+            Font = Enum.Font.GothamBlack,
+            Text = TITLE,
+            TextSize = math.floor(24 * logoScale),
+            TextColor3 = TEXT_MAIN,
+            TextTransparency = 1,
+            ZIndex = 8,
+        }, gui)
+        local subLbl = New("TextLabel", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.new(0.5, 0, 0.45, math.floor(118 * logoScale)),
+            Size = UDim2.new(0.9, 0, 0, 18),
+            BackgroundTransparency = 1,
+            Font = Enum.Font.GothamMedium,
+            Text = SUBTITLE ~= "" and SUBTITLE or (STEPS[1] or ""),
+            TextSize = math.floor(11 * logoScale),
+            TextColor3 = TEXT_DIM,
+            TextTransparency = 1,
+            ZIndex = 8,
+        }, gui)
+
+        local skipped = false
+        local skipBtn
+        if SKIPPABLE then
+            skipBtn = New("TextButton", {
+                AnchorPoint = Vector2.new(1, 1),
+                Position = UDim2.new(1, -14, 1, -10),
+                Size = UDim2.fromOffset(84, 28),
+                BackgroundTransparency = 1,
+                AutoButtonColor = false,
+                Font = Enum.Font.GothamMedium,
+                Text = "SKIP  >",
+                TextSize = 11,
+                TextColor3 = TEXT_DIM,
+                TextTransparency = 1,
+                ZIndex = 12,
+            }, gui)
+            conns[#conns + 1] = skipBtn.Activated:Connect(function()
+                skipped = true
+            end)
+        end
+
+        TrackTween(dim, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { BackgroundTransparency = 0.14 })
+        if blur then
+            TrackTween(blur, TweenInfo.new(0.65, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { Size = 14 })
+        end
+        if skipBtn then
+            task.delay(0.85, function()
+                if not cleaned and not skipped and skipBtn.Parent then
+                    TrackTween(skipBtn, TweenInfo.new(0.4, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { TextTransparency = 0.45 })
+                end
+            end)
+        end
+
+        local T_ASSEMBLE_START = 0.55
+        local T_ASSEMBLE_END   = 2.65
+        local T_HOLD_END       = 3.95
+        local T_DISPERSE_END   = 4.85
+        local focal = 340
+
+        local t, realT = 0, 0
+        local pulsed = false
+        local fadingOut = false
+        local done = false
+        local failure = nil
+
+        local function Step(dt)
+            realT = realT + dt
+            t = t + dt
+            if skipped and t < T_HOLD_END then
+                t = T_HOLD_END
+            end
+            if t >= T_HOLD_END and not skipped and ctx.IsReady and not ctx.IsReady() and realT < MAX_TIME then
+                t = T_HOLD_END - 0.05
+            end
+
+            local sz = gui.AbsoluteSize
+            local W, H = sz.X, sz.Y
+            if W < 2 then local v = ctx.GetViewport() W, H = v.X, v.Y end
+            local cx, cy = W * 0.5, H * 0.45
+
+            -- Slow cinematic 3D Y-axis rotation of the particle cloud
+            local rotY = (t < T_ASSEMBLE_END) and (0.95 * (1 - EaseOutCubic((t - T_ASSEMBLE_START) / 2.1)))
+                or (math.sin(t * 1.1) * 0.18)
+            local cosY, sinY = math.cos(rotY), math.sin(rotY)
+
+            -- Trigger energy shockwave & logo reveal once particles assemble
+            if not pulsed and t >= T_ASSEMBLE_END - 0.12 then
+                pulsed = true
+                local reach = math.floor(math.min(W, H) * 0.72)
+                coreGlow.Size = UDim2.fromOffset(math.floor(40 * logoScale), math.floor(40 * logoScale))
+                coreGlow.BackgroundTransparency = 0.62
+                TrackTween(coreGlow, TweenInfo.new(0.85, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+                    Size = UDim2.fromOffset(math.floor(175 * logoScale), math.floor(175 * logoScale)),
+                    BackgroundTransparency = 0.88,
+                })
+                shockStroke.Transparency = 0.1
+                TrackTween(shock, TweenInfo.new(0.85, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+                    Size = UDim2.fromOffset(reach, reach),
+                })
+                TrackTween(shockStroke, TweenInfo.new(0.85, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+                    Transparency = 1,
+                })
+                task.delay(0.12, function()
+                    if not cleaned and shock2.Parent then
+                        shock2Stroke.Transparency = 0.25
+                        TrackTween(shock2, TweenInfo.new(0.9, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+                            Size = UDim2.fromOffset(math.floor(reach * 0.86), math.floor(reach * 0.86)),
+                        })
+                        TrackTween(shock2Stroke, TweenInfo.new(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+                            Transparency = 1,
+                        })
+                    end
+                end)
+                TrackTween(titleLbl, TweenInfo.new(0.65, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { TextTransparency = 0 })
+                TrackTween(subLbl, TweenInfo.new(0.75, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { TextTransparency = 0.18 })
+                if STEPS[#STEPS] and SUBTITLE == "" then
+                    subLbl.Text = STEPS[#STEPS]
+                end
+            end
+
+            -- Begin smooth outro fade once entering disperse phase
+            if not fadingOut and t >= T_HOLD_END then
+                fadingOut = true
+                local fadeT = 0.65
+                local fi = TweenInfo.new(fadeT, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+                TrackTween(coreGlow, fi, { BackgroundTransparency = 1 })
+                TrackTween(titleLbl, fi, { TextTransparency = 1 })
+                TrackTween(subLbl, fi, { TextTransparency = 1 })
+                if skipBtn then TrackTween(skipBtn, fi, { TextTransparency = 1 }) end
+                TrackTween(dim, TweenInfo.new(0.8, Enum.EasingStyle.Sine, Enum.EasingDirection.In), { BackgroundTransparency = 1 })
+                if blur then TrackTween(blur, TweenInfo.new(0.8, Enum.EasingStyle.Sine, Enum.EasingDirection.In), { Size = 0 }) end
+            end
+
+            local disperseT = math.max(0, t - T_HOLD_END)
+            local breathe = 1 + math.sin(t * 3.1) * 0.03
+
+            for _, p in ipairs(particles) do
+                local px, py, pz
+                local alpha = 1
+
+                if t < T_ASSEMBLE_START then
+                    -- Gentle floating 3D drift
+                    local fadeIn = math.clamp(t / 0.55, 0, 1)
+                    px = p.sx + math.sin(t * 0.9 + p.twinkle) * 14
+                    py = p.sy + math.cos(t * 0.7 + p.twinkle) * 12
+                    pz = p.sz + math.sin(t * 0.6 + p.twinkle) * 20
+                    alpha = fadeIn * 0.78
+                elseif t < T_HOLD_END then
+                    local prog = math.clamp((t - (T_ASSEMBLE_START + p.delay)) / 1.35, 0, 1)
+                    local e = EaseInOutCubic(prog)
+                    local swirl = (1 - e) * 1.6 * p.swirlSign
+                    local cs, sn = math.cos(swirl), math.sin(swirl)
+                    local sx = (p.sx * cs - p.sy * sn)
+                    local sy = (p.sx * sn + p.sy * cs)
+                    local tx = p.tx * logoScale * breathe
+                    local ty = p.ty * logoScale * breathe
+                    local tz = p.tz * logoScale
+                    if p.ambient then
+                        local oa = t * 0.35 + p.twinkle
+                        tx = tx + math.cos(oa) * 8
+                        ty = ty + math.sin(oa) * 6
+                    end
+                    px = sx + (tx - sx) * e
+                    py = sy + (ty - sy) * e
+                    pz = p.sz + (tz - p.sz) * e
+                    alpha = p.ambient and (0.28 + 0.25 * math.sin(t * 3.2 + p.twinkle)) or (0.72 + 0.28 * e)
+                else
+                    -- Staggered organic disperse
+                    local dp = math.clamp((disperseT - p.outDelay) / 0.72, 0, 1)
+                    local ed = EaseOutCubic(dp)
+                    local dist = p.outSpd * ed
+                    px = p.tx * logoScale + math.cos(p.outAng) * dist
+                    py = p.ty * logoScale + math.sin(p.outAng) * dist
+                    pz = p.tz * logoScale + ed * 140
+                    alpha = (1 - dp) * (p.ambient and 0.45 or 0.95)
+                end
+
+                -- Apply 3D Y-rotation + perspective projection
+                local rx = px * cosY - pz * sinY
+                local rz = px * sinY + pz * cosY
+                local persp = focal / math.max(90, focal - rz)
+                local scrX = cx + rx * persp
+                local scrY = cy + py * persp
+                local drawSz = math.clamp(p.baseSz * persp, 1.2, 8.5)
+                local twinkle = 0.85 + 0.15 * math.sin(t * 5.2 + p.twinkle)
+
+                p.f.Position = UDim2.fromOffset(scrX, scrY)
+                p.f.Size = UDim2.fromOffset(drawSz, drawSz)
+                p.f.BackgroundTransparency = math.clamp(1 - alpha * twinkle, 0, 1)
+                p.f.ZIndex = (rz > 0) and 6 or 4
+            end
+
+            if t >= T_DISPERSE_END then
+                done = true
+            end
+        end
+
+        local renderConn
+        renderConn = RunService.RenderStepped:Connect(function(dt)
+            if done then return end
+            local ok, err = pcall(Step, math.min(dt, 1 / 20))
+            if not ok then
+                failure = err
+                done = true
+            end
+        end)
+        conns[#conns + 1] = renderConn
+
+        while not done and gui and gui.Parent do
+            task.wait()
+        end
+        if renderConn then
+            pcall(function() renderConn:Disconnect() end)
+            renderConn = nil
+        end
+        if failure then error(failure) end
+    end
+
+    local ok, err = pcall(Run)
+    if not ok then warn("[CyberVibe Intro] ParticleAssemble: " .. tostring(err)) end
+    Cleanup()
+end
+
+local function LightTunnelIntro(ctx)
+    local New, Corner, Stroke = ctx.New, ctx.Corner, ctx.Stroke
+    local Col = ctx.Colors
+    local ACCENT, WHITE, TEXT_MAIN, TEXT_DIM = Col.ACCENT, Col.WHITE, Col.TEXT_MAIN, Col.TEXT_DIM
+
+    local RunService   = game:GetService("RunService")
+    local TweenService = game:GetService("TweenService")
+    local Lighting     = game:GetService("Lighting")
+
+    local PURPLE    = Color3.fromRGB(150, 88, 255)
+    local CYAN      = ACCENT:Lerp(Color3.fromRGB(100, 224, 255), 0.55)
+    local VOID      = Color3.fromRGB(4, 5, 12)
+    local TITLE     = ctx.Title or "COURIER CAT"
+    local SUBTITLE  = ctx.Subtitle or ""
+    local MAX_TIME  = ctx.MaxTime or 25
+    local SKIPPABLE = ctx.Skippable ~= false
+    local STEPS     = ctx.Steps or { "Engaging warp...", "Ready!" }
+
+    local rng = Random.new()
+    local gui, blur
+    local conns = {}
+    local activeTweens = {}
+    local cleaned = false
+
+    local function TrackTween(inst, info, props)
+        if not inst or not inst.Parent then return nil end
+        local tw = TweenService:Create(inst, info, props)
+        activeTweens[#activeTweens + 1] = tw
+        tw:Play()
+        return tw
+    end
+
+    local function Cleanup()
+        if cleaned then return end
+        cleaned = true
+        for _, c in ipairs(conns) do
+            pcall(function() c:Disconnect() end)
+        end
+        table.clear(conns)
+        for _, tw in ipairs(activeTweens) do
+            pcall(function() tw:Cancel() end)
+        end
+        table.clear(activeTweens)
+        if blur then
+            pcall(function() blur:Destroy() end)
+            blur = nil
+        end
+        if gui then
+            pcall(function() gui:Destroy() end)
+            gui = nil
+        end
+    end
+
+    local function EaseInCubic(x)
+        x = math.clamp(x, 0, 1)
+        return x * x * x
+    end
+    local function EaseOutCubic(x)
+        x = math.clamp(x, 0, 1)
+        local inv = 1 - x
+        return 1 - inv * inv * inv
+    end
+
+    local function Run()
+        local vp = ctx.GetViewport()
+        local logoScale = math.clamp(math.min(vp.X, vp.Y) / 430, 0.7, 1.28)
+
+        gui = New("ScreenGui", {
+            Name = "CyberVibe_LightTunnel_" .. rng:NextInteger(1000, 9999),
+            ResetOnSpawn = false,
+            IgnoreGuiInset = true,
+            DisplayOrder = 1000,
+            ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+        })
+        ctx.ParentGui(gui)
+
+        pcall(function()
+            blur = Instance.new("BlurEffect")
+            blur.Name = "CyberVibe_TunnelBlur"
+            blur.Size = 0
+            blur.Parent = Lighting
+        end)
+
+        local dim = New("Frame", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundColor3 = VOID,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Active = true,
+            ZIndex = 1,
+        }, gui)
+
+        -- Bright vanishing-point glow core at the end of the tunnel
+        local coreLight = New("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(30, 30),
+            BackgroundColor3 = CYAN,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ZIndex = 2,
+        }, gui)
+        Corner(coreLight, UDim.new(1, 0))
+
+        local coreInner = New("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(10, 10),
+            BackgroundColor3 = WHITE,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ZIndex = 3,
+        }, gui)
+        Corner(coreInner, UDim.new(1, 0))
+
+        -- Concentric perspective tunnel rings
+        local RING_COUNT = 14
+        local rings = {}
+        for i = 1, RING_COUNT do
+            local rf = New("Frame", {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.fromScale(0.5, 0.5),
+                Size = UDim2.fromOffset(20, 20),
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                ZIndex = 4,
+            }, gui)
+            Corner(rf, UDim.new(1, 0))
+            local col = (i % 2 == 0) and CYAN or PURPLE
+            local st = Stroke(rf, col, 1.5, 1)
+            rings[i] = { f = rf, st = st, z = (i - 1) / RING_COUNT, col = col }
+        end
+
+        -- Radial neon speed streaks flying past the camera
+        local STREAK_COUNT = 34
+        local streaks = {}
+        for i = 1, STREAK_COUNT do
+            local ang = (i / STREAK_COUNT) * math.pi * 2 + rng:NextNumber(-0.08, 0.08)
+            local col = (i % 4 == 0) and WHITE or ((i % 2 == 0) and CYAN or PURPLE)
+            local sf = New("Frame", {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Size = UDim2.fromOffset(12, 2),
+                BackgroundColor3 = col,
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                Rotation = math.deg(ang),
+                ZIndex = 5,
+            }, gui)
+            Corner(sf, UDim.new(1, 0))
+            streaks[i] = {
+                f = sf,
+                ang = ang,
+                z = rng:NextNumber(0.05, 1.0),
+                rad = rng:NextNumber(0.32, 0.72),
+                thick = rng:NextNumber(1.4, 2.8),
+            }
+        end
+
+        -- Floating perspective star points rushing forward
+        local SPARK_COUNT = 54
+        local sparks = {}
+        for i = 1, SPARK_COUNT do
+            local ang = rng:NextNumber(0, math.pi * 2)
+            local sz = rng:NextNumber(1.8, 3.6)
+            local pf = New("Frame", {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Size = UDim2.fromOffset(sz, sz),
+                BackgroundColor3 = (i % 3 == 0) and CYAN or WHITE,
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                ZIndex = 6,
+            }, gui)
+            Corner(pf, UDim.new(1, 0))
+            sparks[i] = {
+                f = pf,
+                ang = ang,
+                z = rng:NextNumber(0.04, 1.0),
+                rad = rng:NextNumber(0.14, 0.85),
+                sz = sz,
+            }
+        end
+
+        -- Flash overlay at tunnel exit
+        local flash = New("Frame", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundColor3 = WHITE,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ZIndex = 10,
+        }, gui)
+
+        -- Center logo revealed after exiting the tunnel
+        local logoHolder = New("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(260, 140),
+            BackgroundTransparency = 1,
+            ZIndex = 11,
+        }, gui)
+        local logoUIScale = New("UIScale", { Scale = logoScale * 0.72 }, logoHolder)
+
+        local emblem = New("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.new(0.5, 0, 0, 38),
+            Size = UDim2.fromOffset(58, 58),
+            BackgroundColor3 = VOID,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ZIndex = 12,
+        }, logoHolder)
+        Corner(emblem, UDim.new(1, 0))
+        local emblemStroke = Stroke(emblem, CYAN, 2.2, 1)
+
+        local emblemGlyph = New("TextLabel", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1,
+            Font = Enum.Font.GothamBlack,
+            Text = TITLE:sub(1, 1),
+            TextSize = 28,
+            TextColor3 = WHITE,
+            TextTransparency = 1,
+            ZIndex = 13,
+        }, emblem)
+
+        local titleLbl = New("TextLabel", {
+            AnchorPoint = Vector2.new(0.5, 0),
+            Position = UDim2.new(0.5, 0, 0, 78),
+            Size = UDim2.new(1, 0, 0, 30),
+            BackgroundTransparency = 1,
+            Font = Enum.Font.GothamBlack,
+            Text = TITLE,
+            TextSize = 24,
+            TextColor3 = TEXT_MAIN,
+            TextTransparency = 1,
+            ZIndex = 12,
+        }, logoHolder)
+
+        local subLbl = New("TextLabel", {
+            AnchorPoint = Vector2.new(0.5, 0),
+            Position = UDim2.new(0.5, 0, 0, 108),
+            Size = UDim2.new(1, 0, 0, 18),
+            BackgroundTransparency = 1,
+            Font = Enum.Font.GothamMedium,
+            Text = SUBTITLE ~= "" and SUBTITLE or (STEPS[#STEPS] or "Ready!"),
+            TextSize = 11,
+            TextColor3 = TEXT_DIM,
+            TextTransparency = 1,
+            ZIndex = 12,
+        }, logoHolder)
+
+        local skipped = false
+        local skipBtn
+        if SKIPPABLE then
+            skipBtn = New("TextButton", {
+                AnchorPoint = Vector2.new(1, 1),
+                Position = UDim2.new(1, -14, 1, -10),
+                Size = UDim2.fromOffset(84, 28),
+                BackgroundTransparency = 1,
+                AutoButtonColor = false,
+                Font = Enum.Font.GothamMedium,
+                Text = "SKIP  >",
+                TextSize = 11,
+                TextColor3 = WHITE,
+                TextTransparency = 1,
+                ZIndex = 15,
+            }, gui)
+            conns[#conns + 1] = skipBtn.Activated:Connect(function()
+                skipped = true
+            end)
+        end
+
+        TrackTween(dim, TweenInfo.new(0.4, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { BackgroundTransparency = 0.08 })
+        if blur then
+            TrackTween(blur, TweenInfo.new(0.65, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { Size = 14 })
+        end
+        if skipBtn then
+            task.delay(0.75, function()
+                if not cleaned and not skipped and skipBtn.Parent then
+                    TrackTween(skipBtn, TweenInfo.new(0.4, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { TextTransparency = 0.45 })
+                end
+            end)
+        end
+
+        local T_EXIT_AT  = 3.15
+        local T_REVEAL   = 3.45
+        local T_HOLD_END = 4.65
+        local T_DONE     = 5.35
+
+        local t, realT = 0, 0
+        local exited = false
+        local revealed = false
+        local fading = false
+        local done = false
+        local failure = nil
+
+        local function Step(dt)
+            realT = realT + dt
+            t = t + dt
+            if skipped and t < T_EXIT_AT then
+                t = T_EXIT_AT
+            end
+            if t >= T_HOLD_END and not skipped and ctx.IsReady and not ctx.IsReady() and realT < MAX_TIME then
+                t = T_HOLD_END - 0.05
+            end
+
+            local sz = gui.AbsoluteSize
+            local W, H = sz.X, sz.Y
+            if W < 2 then local v = ctx.GetViewport() W, H = v.X, v.Y end
+            local diag = math.sqrt(W * W + H * H)
+            local m = math.min(W, H)
+
+            -- Accelerating warp speed curve
+            local accel = EaseInCubic(math.clamp(t / T_EXIT_AT, 0, 1))
+            local exitFade = math.clamp((t - T_EXIT_AT) / 0.45, 0, 1)
+            local warpSpeed = (0.36 + accel * 2.85) * (1 - exitFade * 0.5)
+
+            -- Gentle dynamic camera banking & micro shake at peak warp
+            local shake = (accel > 0.55 and t < T_EXIT_AT) and ((accel - 0.55) * 9) or 0
+            local cx = W * 0.5 + math.sin(t * 1.4) * 14 * (1 - exitFade) + rng:NextNumber(-shake, shake)
+            local cy = H * 0.5 + math.cos(t * 1.1) * 9 * (1 - exitFade) + rng:NextNumber(-shake, shake)
+            local roll = math.sin(t * 0.9) * 0.22
+
+            -- Vanishing-point core swells brightly toward tunnel exit
+            local coreSz = m * (0.06 + accel * 0.42)
+            coreLight.Position = UDim2.fromOffset(cx, cy)
+            coreLight.Size = UDim2.fromOffset(coreSz, coreSz)
+            coreLight.BackgroundTransparency = math.clamp(0.86 - accel * 0.6 + exitFade * 0.95, 0, 1)
+            coreInner.Position = UDim2.fromOffset(cx, cy)
+            coreInner.Size = UDim2.fromOffset(coreSz * 0.42, coreSz * 0.42)
+            coreInner.BackgroundTransparency = math.clamp(0.75 - accel * 0.72 + exitFade * 0.95, 0, 1)
+
+            -- Animate concentric perspective rings rushing past viewer
+            for _, r in ipairs(rings) do
+                r.z = r.z - dt * warpSpeed * 0.72
+                if r.z <= 0.03 then
+                    r.z = r.z + 1.0
+                end
+                local persp = 1 / math.max(0.08, r.z)
+                local rw = math.min(diag * 1.45, m * 0.14 * persp)
+                local rh = rw * 0.72
+                local alpha = math.sin(math.clamp(1 - r.z, 0, 1) * math.pi) * (1 - exitFade)
+                r.f.Position = UDim2.fromOffset(cx, cy)
+                r.f.Size = UDim2.fromOffset(rw, rh)
+                r.st.Thickness = 1 + (1 - r.z) * (1.8 + accel * 1.8)
+                r.st.Color = r.col:Lerp(WHITE, accel * 0.45 * (1 - r.z))
+                r.st.Transparency = math.clamp(1 - alpha * 0.85, 0, 1)
+            end
+
+            -- Animate radial neon speed streaks
+            for _, s in ipairs(streaks) do
+                s.z = s.z - dt * warpSpeed * 0.95
+                if s.z <= 0.04 then
+                    s.z = 1.0
+                end
+                local a = s.ang + roll
+                local invZ = 1 / math.max(0.08, s.z)
+                local dist = m * 0.07 * s.rad * invZ
+                local len = math.clamp(10 + invZ * (10 + accel * 48), 8, diag * 0.36)
+                local sx = cx + math.cos(a) * dist
+                local sy = cy + math.sin(a) * dist
+                local alpha = math.clamp((1 - s.z) * 1.1, 0, 1) * (1 - exitFade)
+
+                s.f.Position = UDim2.fromOffset(sx, sy)
+                s.f.Size = UDim2.fromOffset(len, s.thick)
+                s.f.Rotation = math.deg(a)
+                s.f.BackgroundTransparency = math.clamp(1 - alpha * 0.9, 0, 1)
+            end
+
+            -- Animate perspective star points
+            for _, p in ipairs(sparks) do
+                p.z = p.z - dt * warpSpeed * 1.05
+                if p.z <= 0.04 then
+                    p.z = 1.0
+                end
+                local a = p.ang + roll * 0.6
+                local invZ = 1 / math.max(0.08, p.z)
+                local dist = m * 0.08 * p.rad * invZ
+                local px = cx + math.cos(a) * dist
+                local py = cy + math.sin(a) * dist
+                local drawSz = math.clamp(p.sz * (0.6 + invZ * 0.45), 1.5, 7.5)
+                local alpha = math.clamp((1 - p.z) * 1.25, 0, 1) * (1 - exitFade)
+
+                p.f.Position = UDim2.fromOffset(px, py)
+                p.f.Size = UDim2.fromOffset(drawSz, drawSz)
+                p.f.BackgroundTransparency = math.clamp(1 - alpha * 0.95, 0, 1)
+            end
+
+            -- Exit tunnel flash
+            if not exited and t >= T_EXIT_AT then
+                exited = true
+                flash.BackgroundTransparency = 0.08
+                TrackTween(flash, TweenInfo.new(0.65, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+                    BackgroundTransparency = 1,
+                })
+            end
+
+            -- Logo reveal at center right after bright exit flash
+            if not revealed and t >= T_REVEAL then
+                revealed = true
+                TrackTween(logoUIScale, TweenInfo.new(0.65, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = logoScale })
+                TrackTween(emblem, TweenInfo.new(0.5, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { BackgroundTransparency = 0.12 })
+                TrackTween(emblemStroke, TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { Transparency = 0.08 })
+                TrackTween(emblemGlyph, TweenInfo.new(0.5, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { TextTransparency = 0 })
+                TrackTween(titleLbl, TweenInfo.new(0.6, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { TextTransparency = 0 })
+                TrackTween(subLbl, TweenInfo.new(0.7, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { TextTransparency = 0.18 })
+            end
+
+            -- Final smooth transition into main UI
+            if not fading and t >= T_HOLD_END then
+                fading = true
+                local fadeT = 0.62
+                local fi = TweenInfo.new(fadeT, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+                TrackTween(logoUIScale, TweenInfo.new(fadeT, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Scale = logoScale * 1.1 })
+                TrackTween(emblem, fi, { BackgroundTransparency = 1 })
+                TrackTween(emblemStroke, fi, { Transparency = 1 })
+                TrackTween(emblemGlyph, fi, { TextTransparency = 1 })
+                TrackTween(titleLbl, fi, { TextTransparency = 1 })
+                TrackTween(subLbl, fi, { TextTransparency = 1 })
+                if skipBtn then TrackTween(skipBtn, fi, { TextTransparency = 1 }) end
+                TrackTween(dim, fi, { BackgroundTransparency = 1 })
+                if blur then TrackTween(blur, fi, { Size = 0 }) end
+            end
+
+            if t >= T_DONE then
+                done = true
+            end
+        end
+
+        local renderConn
+        renderConn = RunService.RenderStepped:Connect(function(dt)
+            if done then return end
+            local ok, err = pcall(Step, math.min(dt, 1 / 20))
+            if not ok then
+                failure = err
+                done = true
+            end
+        end)
+        conns[#conns + 1] = renderConn
+
+        while not done and gui and gui.Parent do
+            task.wait()
+        end
+        if renderConn then
+            pcall(function() renderConn:Disconnect() end)
+            renderConn = nil
+        end
+        if failure then error(failure) end
+    end
+
+    local ok, err = pcall(Run)
+    if not ok then warn("[CyberVibe Intro] LightTunnel: " .. tostring(err)) end
+    Cleanup()
+end
+
+local INTROS = {
+    CatIntro,
+    RiftIntro,
+    TerminalIntro,
+    ParticleAssembleIntro,
+    LightTunnelIntro,
+}
+
+local INTRO_NAMES = {
+    cat = 1,
+    courier = 1,
+    rift = 2,
+    terminal = 3,
+    particle = 4,
+    particles = 4,
+    assemble = 4,
+    tunnel = 5,
+    lighttunnel = 5,
+    light = 5,
+}
+
 return function(ctx)
-    local intros = { CatIntro, RiftIntro }
-    local pick = intros[ctx.Variant] or intros[Random.new():NextInteger(1, #intros)]
+    ctx = ctx or {}
+    local v = ctx.Variant
+    local idx = nil
+    if type(v) == "number" then
+        idx = INTROS[v] and v or nil
+    elseif type(v) == "string" then
+        idx = INTRO_NAMES[string.lower(v)]
+    end
+    local pick = INTROS[idx] or INTROS[Random.new():NextInteger(1, #INTROS)]
     pick(ctx)
 end
