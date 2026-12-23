@@ -1,7 +1,7 @@
 local Library = {}
 Library.Version = "3,4"
 
-local Players          = game:GetService("Players")
+loPlayers          = game:GetService("Players")
 local TweenService     = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local RunService       = game:GetService("RunService")
