@@ -2837,6 +2837,1063 @@ Library.Error   = MakeShortcut("error")
 --  NERO (PILL PET): Personality / Behavior / Limbs / Split / Environment
 --  Không tạo vòng lặp riêng: chạy chung Heartbeat của Assistant.
 -- ════════════════════════════════════════════════════════════════════
+Assistant.CreateNero3D = function(env)
+    local Players = game:GetService("Players")
+    local PathfindingService = game:GetService("PathfindingService")
+    local rgb, V3, CF, ANG = Color3.fromRGB, Vector3.new, CFrame.new, CFrame.Angles
+    local T, VI = env.T, env.VI
+    local me = Players.LocalPlayer
+
+    local BODY, BELLY = rgb(12, 13, 20), rgb(24, 27, 39)
+    local ARM, TIP = rgb(30, 33, 43), rgb(58, 63, 82)
+    local ORANGE, ORANGE_D, FLESH = rgb(236, 112, 30), rgb(186, 78, 20), rgb(255, 204, 122)
+
+    local alive, showLimbs = true, true
+    local model = Instance.new("Model")
+    model.Name = "CyberVibe_Nero3D"
+    model.Parent = workspace.CurrentCamera or workspace
+
+    local parts, cframes, count = {}, {}, 0
+    local function Make(color, sx, sy, sz, material)
+        local p = Instance.new("Part")
+        p.Anchored = true
+        p.CanCollide = false
+        p.CanTouch = false
+        p.CanQuery = false
+        p.CastShadow = false
+        p.Material = material or Enum.Material.SmoothPlastic
+        p.Color = color
+        p.Size = V3(sx, sy, sz)
+        p.Transparency = 1
+        local m = Instance.new("SpecialMesh")
+        m.MeshType = Enum.MeshType.Sphere
+        m.Parent = p
+        p.Parent = model
+        return { p = p, size = V3(sx, sy, sz) }
+    end
+
+    local function Put(o, cf, k, sx, sy, sz, alpha)
+        local size = V3(math.max(0.02, (sx or o.size.X) * k), math.max(0.02, (sy or o.size.Y) * k), math.max(0.02, (sz or o.size.Z) * k))
+        if o.last ~= size then
+            o.last = size
+            o.p.Size = size
+        end
+        local tr = alpha or 0
+        if o.tr ~= tr then
+            o.tr = tr
+            o.p.Transparency = tr
+        end
+        count = count + 1
+        parts[count] = o.p
+        cframes[count] = cf
+    end
+
+    local function Hide(o)
+        if o.tr ~= 1 then
+            o.tr = 1
+            o.p.Transparency = 1
+        end
+    end
+
+    local function Flush()
+        for i = #parts, count + 1, -1 do
+            parts[i] = nil
+            cframes[i] = nil
+        end
+        if count > 0 then
+            workspace:BulkMoveTo(parts, cframes, Enum.BulkMoveMode.FireCFrameChanged)
+        end
+        count = 0
+    end
+
+    local body = Make(BODY, 2.3, 2.1, 2.1)
+    local belly = Make(BELLY, 1.55, 1.15, 0.5)
+    local gloss = Make(rgb(190, 200, 235), 0.55, 0.3, 0.2)
+    local tuft = { Make(BODY, 0.5, 0.75, 0.5), Make(BODY, 0.34, 0.55, 0.34), Make(BODY, 0.24, 0.24, 0.24) }
+    local eyes, pupils, glints, brows, blush = {}, {}, {}, {}, {}
+    for i = 1, 2 do
+        eyes[i] = Make(rgb(245, 248, 255), 0.5, 0.68, 0.26, Enum.Material.Neon)
+        pupils[i] = Make(BODY, 0.2, 0.3, 0.1)
+        glints[i] = Make(rgb(255, 255, 255), 0.08, 0.08, 0.05, Enum.Material.Neon)
+        brows[i] = Make(rgb(150, 162, 196), 0.5, 0.1, 0.12)
+        blush[i] = Make(rgb(255, 122, 142), 0.34, 0.18, 0.08)
+    end
+    local mouth = Make(rgb(230, 234, 248), 0.36, 0.1, 0.1)
+    local tongue = Make(rgb(196, 92, 108), 0.24, 0.12, 0.1)
+
+    local arms, legs = {}, {}
+    for i = 1, 2 do
+        local a = { seg = {}, toe = {}, palm = Make(TIP, 0.42, 0.42, 0.42), pos = V3(0, 0, 0), vel = V3(0, 0, 0) }
+        for n = 1, 5 do a.seg[n] = Make(ARM, 0.3 - n * 0.012, 0.3 - n * 0.012, 0.3 - n * 0.012) end
+        for n = 1, 3 do a.toe[n] = Make(TIP, 0.19, 0.19, 0.19) end
+        arms[i] = a
+        legs[i] = { seg = { Make(ARM, 0.36, 0.36, 0.36), Make(ARM, 0.34, 0.34, 0.34) }, foot = Make(TIP, 0.62, 0.34, 0.82) }
+    end
+
+    local SEGS, SEG_LEN = 9, 0.2
+    local car = { seg = {}, ring = {}, leaf = {}, flesh = Make(FLESH, 0.3, 0.1, 0.3), eaten = 0, state = "hand", pos = V3(0, 0, 0), vel = V3(0, 0, 0), spin = 0 }
+    for i = 1, SEGS do
+        local k = (i - 1) / (SEGS - 1)
+        local d = 0.12 + 0.46 * math.sin(math.min(k / 0.85, 1) * math.pi / 2) - math.max(0, k - 0.85) * 0.5
+        car.seg[i] = { o = Make(ORANGE_D:Lerp(ORANGE, math.min(1, k * 1.6)), d, SEG_LEN * 2.1, d), d = d }
+        if i == 3 or i == 5 or i == 7 then car.ring[i] = Make(ORANGE_D, d * 1.02, 0.045, d * 1.02) end
+    end
+    for i = 1, 4 do
+        car.leaf[i] = { stem = Make(rgb(92, 160, 74), 0.08, 0.5, 0.08), blade = Make(i % 2 == 0 and rgb(108, 200, 96) or rgb(62, 150, 80), 0.24, 0.5, 0.1), a = (i - 2.5) * 0.45 }
+    end
+
+    local light = Instance.new("PointLight")
+    light.Color = rgb(170, 185, 255)
+    light.Range = 7
+    light.Brightness = 0.6
+    light.Shadows = false
+    light.Parent = body.p
+
+    local outline = Instance.new("Highlight")
+    outline.FillTransparency = 1
+    outline.OutlineColor = rgb(150, 165, 220)
+    outline.OutlineTransparency = 0.55
+    outline.DepthMode = Enum.HighlightDepthMode.Occluded
+    outline.Adornee = model
+    outline.Parent = model
+
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    pcall(function() params.RespectCanCollide = true end)
+    local filterAt = 0
+    local function RefreshFilter(now)
+        if now < filterAt then return end
+        filterAt = now + 1
+        local list = { model }
+        for _, pl in ipairs(Players:GetPlayers()) do
+            if pl.Character then table.insert(list, pl.Character) end
+        end
+        params.FilterDescendantsInstances = list
+    end
+    local function Ray(from, dir) return workspace:Raycast(from, dir, params) end
+    local function Flat(v) return V3(v.X, 0, v.Z) end
+    local function Unit(v, alt)
+        if v.Magnitude < 1e-3 then return alt or V3(0, 0, -1) end
+        return v.Unit
+    end
+
+    local function Root()
+        local c = me.Character
+        return c and c:FindFirstChild("HumanoidRootPart")
+    end
+
+    local N = {
+        pos = V3(0, 0, 0), vy = 0, yaw = 0, grounded = true, speed = 0, phase = 0, peak = 0,
+        mood = "normal", moodUntil = 0, stamina = 100,
+        squash = 0, squashV = 0, lean = 0, roll = 0, sink = 0, headTurn = 0,
+        eye = 1, happy = 0, brow = 0, browY = 0, mw = 0.36, mh = 0.1, cheek = 0,
+        blinkAt = 0, blinkUntil = 0, bumpAt = 0, scareAt = 0,
+    }
+    local act = { name = "none", t = 0, dur = 0 }
+    local move = { goal = nil, points = nil, index = 1, speed = 6, token = 0, checkAt = 0, checkPos = nil, stuck = 0, pathAt = 0, detour = nil, detourUntil = 0 }
+
+    local function GroundAt(p)
+        local hit = Ray(p + V3(0, 2.2, 0), V3(0, -220, 0))
+        if hit then return hit.Position.Y, hit end
+        return nil
+    end
+
+    local function SpawnPoint()
+        local root = Root()
+        local base = root and root.Position or (workspace.CurrentCamera and workspace.CurrentCamera.CFrame.Position) or V3(0, 10, 0)
+        local look = root and Flat(root.CFrame.LookVector) or V3(0, 0, -1)
+        look = Unit(look)
+        for _, a in ipairs({ 0, 0.8, -0.8, 1.6, -1.6, 3.14 }) do
+            local dir = ANG(0, a, 0):VectorToWorldSpace(look)
+            if not Ray(base, dir * 6) then
+                local p = base + dir * 6
+                local y = GroundAt(p)
+                if y and math.abs(y - base.Y) < 14 then return V3(p.X, y, p.Z) end
+            end
+        end
+        local y = GroundAt(base)
+        return V3(base.X, y or (base.Y - 3), base.Z)
+    end
+
+    local function StopMove()
+        move.token = move.token + 1
+        move.goal, move.points, move.detour = nil, nil, nil
+        move.stuck, move.checkPos = 0, nil
+    end
+
+    local function RequestPath(goal)
+        move.pathAt = os.clock()
+        local token = move.token
+        local from = N.pos + V3(0, 1.5, 0)
+        task.spawn(function()
+            local ok, path = pcall(function()
+                local p = PathfindingService:CreatePath({ AgentRadius = 1.5, AgentHeight = 3, AgentCanJump = true, WaypointSpacing = 4 })
+                p:ComputeAsync(from, goal + V3(0, 1.5, 0))
+                return p
+            end)
+            if not alive or token ~= move.token or not ok then return end
+            if path.Status == Enum.PathStatus.Success then
+                move.points = path:GetWaypoints()
+                move.index = 2
+            end
+        end)
+    end
+
+    local function MoveTo(goal, speed)
+        StopMove()
+        move.goal, move.speed = goal, speed
+        RequestPath(goal)
+    end
+
+    local function RandomGoal(center, rmin, rmax)
+        for _ = 1, 6 do
+            local a, r = math.random() * math.pi * 2, rmin + math.random() * (rmax - rmin)
+            local p = center + V3(math.cos(a) * r, 8, math.sin(a) * r)
+            local hit = Ray(p, V3(0, -40, 0))
+            if hit and hit.Normal.Y > 0.7 and math.abs(hit.Position.Y - center.Y) < 14 then return hit.Position end
+        end
+        return nil
+    end
+
+    local function Jump(power)
+        if N.grounded then
+            N.vy = power or 24
+            N.grounded = false
+            N.squash = 0.22
+        end
+    end
+
+    local function SetMood(m, seconds)
+        N.mood = m
+        N.moodUntil = os.clock() + seconds
+    end
+
+    local function Start(name, dur, data)
+        act = data or {}
+        act.name, act.t, act.dur = name, 0, dur
+    end
+
+    local function Say(vi, en) env.Say(VI() and vi or en) end
+
+    local function DropCarrot(away)
+        if car.state ~= "hand" and car.state ~= "air" then return end
+        if car.eaten >= SEGS - 1 then return end
+        car.state = "dropped"
+        car.vel = away * 9 + V3(0, 14, 0)
+        car.rest = false
+    end
+
+    local function FetchCarrot()
+        StopMove()
+        Start("fetch", 14)
+        MoveTo(car.pos, 11)
+    end
+
+    local morph
+    local function ClearMorph()
+        if morph then
+            for _, o in ipairs(morph.blobs) do o.p:Destroy() end
+            morph = nil
+        end
+    end
+
+    local function BeginMorph(point)
+        ClearMorph()
+        StopMove()
+        N.pos, N.vy, N.grounded, N.squash, N.squashV = point, 0, true, 0, 0
+        local root = Root()
+        if root then
+            local d = Flat(root.Position - point)
+            if d.Magnitude > 0.1 then N.yaw = math.atan2(-d.X, -d.Z) end
+        end
+        car.state = car.eaten < SEGS - 1 and "hand" or "none"
+        car.pos = point
+        morph = { t = 0, blobs = {} }
+        morph.pool = Make(BODY, 4.6, 0.3, 4.6, Enum.Material.Glass)
+        morph.pool.p.Reflectance = 0.12
+        table.insert(morph.blobs, morph.pool)
+        for i = 1, 12 do
+            local o = Make(i % 3 == 0 and BELLY or BODY, 1, 1, 1)
+            o.p.Reflectance = 0.08
+            o.a = i * 2.399
+            o.r = 1.1 + (i % 4) * 0.5
+            o.s = 0.55 + (i % 5) * 0.14
+            table.insert(morph.blobs, o)
+        end
+        Start("morph", 4.3)
+    end
+
+    local function Smooth(k) k = math.clamp(k, 0, 1); return k * k * (3 - 2 * k) end
+
+    local function DrawMorph(t, now)
+        local base = N.pos
+        local spread = Smooth(t / 0.7)
+        local gather = Smooth((t - 1.1) / 1.2)
+        local shrink = Smooth((t - 2.4) / 0.9)
+        local fade = Smooth((t - 3.2) / 0.6)
+        local wob = math.sin(now * 9) * 0.12 * (1 - fade)
+        local pool = 4.6 * spread * (1 - gather * 0.65) * (1 - fade)
+        if pool > 0.05 then
+            Put(morph.pool, CF(base + V3(0, 0.08, 0)), 1, pool * (1 + wob), 0.16 + gather * 0.2, pool * (1 - wob))
+        else
+            Hide(morph.pool)
+        end
+        for i = 2, #morph.blobs do
+            local o = morph.blobs[i]
+            local r = o.r * spread * (1 - gather * 0.8) * (1 - shrink * 0.8)
+            local a = o.a + now * (0.4 + gather * 2.2)
+            local n = math.noise(now * 2.4, i * 1.7, 0.5)
+            local heap = gather * (1 - shrink * 0.35)
+            local up = 0.08 + heap * (0.25 + (i % 4) * 0.34 + n * 0.5) + shrink * 0.5
+            local s = o.s * spread * (0.6 + gather * 0.8 + n * 0.35) * (1 - fade)
+            if s > 0.05 then
+                local flat = 0.25 + heap * 0.75
+                Put(o, CF(base + V3(math.cos(a) * r, up, math.sin(a) * r)), 1, s * (1.35 - gather * 0.25), s * flat, s * (1.35 - gather * 0.25))
+            else
+                Hide(o)
+            end
+        end
+    end
+
+    local function Choose(now)
+        local root = Root()
+        local dist = root and (root.Position - N.pos).Magnitude or 0
+        local playful, curious, lazy, friendly = T("playfulness"), T("curiosity"), T("laziness"), T("friendliness")
+        if car.state == "dropped" then FetchCarrot() return end
+        if N.stamina < 25 then
+            SetMood("tired", 10)
+            Start("rest", 7 + lazy * 5)
+            return
+        end
+        if root and dist > 34 then
+            local g = RandomGoal(root.Position - V3(0, 3, 0), 5, 10)
+            if g then Start("walk", 10, { why = "follow" }); MoveTo(g, dist > 60 and 18 or 12) return end
+        end
+        if not env.auto() then
+            if root and dist > 14 then
+                Start("walk", 8, { why = "follow" }); MoveTo(root.Position - V3(0, 3, 0) - Unit(Flat(root.Position - N.pos)) * 6, 9)
+            else
+                Start("idle", 3)
+            end
+            return
+        end
+        if car.state == "none" and now >= (car.regrowAt or 0) then
+            car.eaten, car.state = 0, "hand"
+            Start("inspect", 2.4)
+            Say("Cà rốt mới!", "New carrot!")
+            return
+        end
+        local list = {
+            { "explore", 2 + curious * 2 }, { "near", 0.6 + friendly * 1.6 }, { "idle", 1.2 },
+            { "look", 0.4 + curious * 2 }, { "rest", 0.15 + lazy }, { "happy", 0.3 + playful + T("happiness") },
+            { "trip", 0.15 + T("mischief") * 0.3 },
+        }
+        if car.state == "hand" then
+            table.insert(list, { "eat", 1.1 })
+            table.insert(list, { "play", 0.4 + playful * 1.4 })
+            table.insert(list, { "inspect", 0.5 })
+        end
+        local total = 0
+        for _, e in ipairs(list) do total = total + e[2] end
+        local roll, pick = math.random() * total, "idle"
+        for _, e in ipairs(list) do
+            roll = roll - e[2]
+            if roll <= 0 then pick = e[1] break end
+        end
+        local walkSpeed = 5 + T("energy") * 4
+        if pick == "explore" then
+            local g = RandomGoal(N.pos, 10, 30)
+            if g then Start("walk", 9, { why = "explore" }); MoveTo(g, walkSpeed) return end
+        elseif pick == "near" and root then
+            local g = RandomGoal(root.Position - V3(0, 3, 0), 4, 7)
+            if g then Start("walk", 8, { why = "near" }); MoveTo(g, walkSpeed + 5) return end
+        elseif pick == "look" then
+            local found = workspace:GetPartBoundsInRadius(N.pos, 24)
+            local options = {}
+            for _, p in ipairs(found) do
+                if p.Transparency < 0.5 and p.Size.Magnitude < 14 and p.Size.Magnitude > 1.5 and not p:IsDescendantOf(model) then
+                    local owner = p:FindFirstAncestorOfClass("Model")
+                    if not (owner and Players:GetPlayerFromCharacter(owner)) then table.insert(options, p) end
+                end
+                if #options >= 12 then break end
+            end
+            if #options > 0 then
+                local target = options[math.random(1, #options)].Position
+                local g = target + Unit(Flat(N.pos - target)) * 4
+                SetMood("curious", 8)
+                Start("walk", 8, { why = "curious", target = target })
+                MoveTo(V3(g.X, N.pos.Y, g.Z), walkSpeed * 0.75)
+                return
+            end
+        elseif pick == "happy" then
+            SetMood("happy", 7)
+            Start("happy", 3.2)
+            return
+        elseif pick == "eat" then
+            Start("eat", 5)
+            return
+        elseif pick == "play" then
+            SetMood("happy", 5)
+            Start("play", 4.5)
+            return
+        elseif pick == "inspect" then
+            Start("inspect", 3)
+            return
+        elseif pick == "rest" then
+            Start("rest", 5 + lazy * 5)
+            return
+        elseif pick == "trip" then
+            Start("trip", 1.9)
+            return
+        end
+        Start("idle", 1.5 + math.random() * 2.5)
+    end
+
+    local function Flee(from)
+        if os.clock() < N.scareAt then return end
+        N.scareAt = os.clock() + 7
+        DropCarrot(Unit(Flat(N.pos - from)))
+        SetMood("scared", 5)
+        StopMove()
+        Start("startled", 0.55, { next = "flee", from = from })
+        Jump(20)
+        Say("Á á á!", "Eeek!")
+    end
+
+    local function Interact(now)
+        local root = Root()
+        if not root then return end
+        local offset = N.pos - (root.Position - V3(0, 2.6, 0))
+        local flat = Flat(offset)
+        local vel = root.AssemblyLinearVelocity
+        local speed = vel.Magnitude
+        if now >= N.bumpAt and flat.Magnitude < 2.4 and math.abs(offset.Y) < 3.5 then
+            N.bumpAt = now + 3.5
+            local away = Unit(flat, V3(1, 0, 0))
+            StopMove()
+            if speed < 3 then
+                Start("walk", 2, { why = "step" })
+                MoveTo(N.pos + away * 4, 6)
+                return
+            end
+            DropCarrot(away)
+            SetMood("angry", 6)
+            if speed > 20 then
+                Start("trip", 1.9, { next = "angry" })
+            else
+                Start("startled", 0.6, { next = "angry" })
+            end
+            Jump(speed > 20 and 26 or 16)
+            Say("Ê! Đau đó!", "Hey! Watch it!")
+        elseif speed > 42 - T("shyness") * 16 and flat.Magnitude < 20 and Flat(vel):Dot(flat) > 0 and Unit(Flat(vel)):Dot(Unit(flat)) > 0.85 then
+            Flee(root.Position)
+        end
+    end
+
+    local function Locomote(dt, now)
+        local want = 0
+        local dirWanted
+        if move.goal then
+            local target = move.goal
+            if move.points then
+                local wp = move.points[move.index]
+                if wp then
+                    target = wp.Position
+                    if wp.Action == Enum.PathWaypointAction.Jump then Jump(26) end
+                    if Flat(wp.Position - N.pos).Magnitude < 1.4 then move.index = move.index + 1 end
+                end
+            end
+            local to = Flat(target - N.pos)
+            if Flat(move.goal - N.pos).Magnitude < 1.3 then
+                StopMove()
+                act.arrived = true
+            elseif to.Magnitude > 0.1 then
+                dirWanted = to.Unit
+                want = move.speed
+                if N.mood == "tired" then want = math.min(want, 4) end
+            end
+        end
+        if dirWanted and move.detour and now < move.detourUntil then dirWanted = move.detour end
+        if dirWanted and want > 0 then
+            local low = Ray(N.pos + V3(0, 0.7, 0), dirWanted * 2.2)
+            if low and low.Normal.Y < 0.6 then
+                if not Ray(N.pos + V3(0, 4.2, 0), dirWanted * 3) then
+                    Jump(30)
+                else
+                    for _, a in ipairs({ 0.7, -0.7, 1.4, -1.4, 2.2, -2.2 }) do
+                        local d = ANG(0, a, 0):VectorToWorldSpace(dirWanted)
+                        if not Ray(N.pos + V3(0, 0.9, 0), d * 3.5) then
+                            move.detour, move.detourUntil, dirWanted = d, now + 0.6, d
+                            break
+                        end
+                    end
+                end
+            end
+            if N.grounded and not Ray(N.pos + dirWanted * 2 + V3(0, 2, 0), V3(0, -16, 0)) then
+                want = 0
+                StopMove()
+                act.arrived = true
+            end
+        end
+        N.speed = N.speed + (want - N.speed) * math.min(1, dt * 6)
+        if dirWanted then
+            local targetYaw = math.atan2(-dirWanted.X, -dirWanted.Z)
+            local diff = (targetYaw - N.yaw + math.pi) % (math.pi * 2) - math.pi
+            N.yaw = N.yaw + diff * math.min(1, dt * 9)
+        end
+        if N.speed > 0.2 then
+            local forward = dirWanted or ANG(0, N.yaw, 0):VectorToWorldSpace(V3(0, 0, -1))
+            local step = forward * (N.speed * dt)
+            local hit = Ray(N.pos + V3(0, 1.3, 0), forward * (step.Magnitude + 1.1))
+            if hit and hit.Normal.Y < 0.6 then
+                local normal = Unit(Flat(hit.Normal))
+                step = step - normal * math.min(0, step:Dot(normal))
+                if Ray(N.pos + V3(0, 1.3, 0), Unit(step) * 1.1) then step = V3(0, 0, 0) end
+            end
+            N.pos = N.pos + step
+        end
+
+        local ground = GroundAt(N.pos)
+        if N.grounded and ground and ground >= N.pos.Y - 0.9 then
+            if ground > N.pos.Y + 0.3 then N.squash = 0.12 end
+            N.pos = V3(N.pos.X, N.pos.Y + (ground - N.pos.Y) * math.min(1, dt * 18), N.pos.Z)
+            N.vy, N.peak = 0, N.pos.Y
+        else
+            N.grounded = false
+            N.vy = N.vy - 75 * dt
+            local y = N.pos.Y + N.vy * dt
+            N.peak = math.max(N.peak, y)
+            if ground and y <= ground and N.vy <= 0 then
+                y = ground
+                local fall = N.peak - y
+                N.grounded = true
+                N.squash = -math.clamp(-N.vy / 110, 0.1, 0.4)
+                N.vy = 0
+                if fall > 22 then
+                    SetMood("scared", 4)
+                    StopMove()
+                    Start("trip", 2.2)
+                end
+            end
+            N.pos = V3(N.pos.X, y, N.pos.Z)
+        end
+
+        if move.goal then
+            if not move.checkPos then move.checkPos, move.checkAt = N.pos, now + 1.3 end
+            if now >= move.checkAt then
+                if Flat(N.pos - move.checkPos).Magnitude < 0.8 then
+                    move.stuck = move.stuck + 1
+                    if move.stuck == 1 then
+                        Jump(30)
+                        move.points = nil
+                        RequestPath(move.goal)
+                    elseif move.stuck == 2 then
+                        local g = RandomGoal(N.pos, 5, 10)
+                        if g then
+                            move.detour, move.detourUntil = Unit(Flat(g - N.pos)), now + 1.2
+                        end
+                    elseif car.state == "dropped" or act.why == "follow" then
+                        BeginMorph(SpawnPoint())
+                        return
+                    else
+                        StopMove()
+                        act.arrived = true
+                        return
+                    end
+                end
+                move.checkPos, move.checkAt = N.pos, now + 1.3
+            elseif now - move.pathAt > 4 then
+                RequestPath(move.goal)
+            end
+        end
+    end
+
+    local function UpdateCarrot(dt)
+        if car.state ~= "dropped" then return end
+        if not car.rest then
+            car.vel = car.vel - V3(0, 55 * dt, 0)
+            local nextPos = car.pos + car.vel * dt
+            local hit = Ray(car.pos, nextPos - car.pos)
+            if hit then
+                nextPos = hit.Position + hit.Normal * 0.25
+                car.vel = (car.vel - hit.Normal * (2 * car.vel:Dot(hit.Normal))) * 0.35
+                if car.vel.Magnitude < 3 and hit.Normal.Y > 0.6 then car.rest = true end
+            end
+            car.spin = car.spin + dt * 11
+            car.pos = nextPos
+        end
+        local root = Root()
+        if car.pos.Y < N.pos.Y - 60 or (root and (car.pos - root.Position).Magnitude > 150) then
+            car.state = "hand"
+        end
+    end
+
+    local function Think(dt, now)
+        act.t = act.t + dt
+        local name = act.name
+        if name == "morph" then
+            if act.t >= act.dur then
+                ClearMorph()
+                SetMood("happy", 3)
+                Start("happy", 1.6)
+                Say("Nero ra ngoài rồi!", "Nero is out!")
+            end
+            return
+        end
+        if name == "fetch" then
+            if car.state ~= "dropped" then
+                Start("idle", 1)
+            elseif Flat(car.pos - N.pos).Magnitude < 2 and math.abs(car.pos.Y - N.pos.Y) < 4 then
+                StopMove()
+                Start("pickup", 1.1)
+            elseif act.t >= act.dur then
+                car.state = "hand"
+                Start("inspect", 2)
+            elseif act.arrived or not move.goal or (move.goal - car.pos).Magnitude > 3 then
+                act.arrived = false
+                MoveTo(car.pos, 11)
+            end
+        elseif name == "pickup" then
+            if act.t >= 0.55 and car.state == "dropped" then car.state = "hand" end
+            if act.t >= act.dur then
+                SetMood("happy", 3)
+                Start("inspect", 1.8)
+            end
+        elseif name == "walk" then
+            if act.arrived or act.t >= act.dur then
+                StopMove()
+                if act.why == "curious" and act.target then
+                    local d = Flat(act.target - N.pos)
+                    if d.Magnitude > 0.1 then N.yaw = math.atan2(-d.X, -d.Z) end
+                    Start("inspectWorld", 2.8)
+                else
+                    Start("idle", 1 + math.random() * 2)
+                end
+            end
+        elseif name == "startled" then
+            if act.t >= act.dur then
+                if act.next == "flee" then
+                    local away = Unit(Flat(N.pos - act.from))
+                    local g = RandomGoal(N.pos + away * 16, 0, 6)
+                    Start("walk", 3.5, { why = "flee" })
+                    MoveTo(g or (N.pos + away * 14), 19)
+                else
+                    Start("angry", 2.2)
+                end
+            end
+        elseif name == "eat" then
+            local bites = math.floor(math.max(0, act.t - 0.9) / 1.1)
+            if car.state ~= "hand" then
+                Start("idle", 1)
+            elseif bites > (act.bites or 0) and bites <= 3 then
+                act.bites = bites
+                car.eaten = math.min(SEGS - 1, car.eaten + 2)
+                N.squash = -0.08
+                if car.eaten >= SEGS - 1 then
+                    car.state, car.regrowAt = "none", now + 14
+                    SetMood("happy", 4)
+                    Start("happy", 2)
+                end
+            end
+            if act.name == "eat" and act.t >= act.dur then Start("idle", 1.5) end
+        elseif name == "play" then
+            if car.state == "hand" or car.state == "air" then
+                local k = (act.t % 1.5) / 1.5
+                car.state = (k > 0.25 and k < 0.85 and act.t < act.dur - 0.4) and "air" or "hand"
+            end
+            if act.t >= act.dur then
+                if car.state == "air" then car.state = "hand" end
+                Start("idle", 1)
+            end
+        elseif name == "happy" then
+            if N.grounded and act.t < act.dur - 0.5 then Jump(17) end
+            N.yaw = N.yaw + dt * 3.2
+            if act.t >= act.dur then Start("idle", 1) end
+        elseif name == "rest" then
+            N.stamina = math.min(100, N.stamina + dt * 14)
+            if act.t >= act.dur then
+                N.mood = "normal"
+                Start("idle", 1)
+            end
+        elseif name == "trip" or name == "angry" then
+            if act.t >= act.dur then
+                if act.next == "angry" then
+                    Start("angry", 2)
+                elseif car.state == "dropped" then
+                    FetchCarrot()
+                else
+                    Start("idle", 1)
+                end
+            end
+        elseif act.t >= act.dur or name == "none" then
+            Choose(now)
+        end
+    end
+
+    local function Animate(dt, now)
+        local name, t = act.name, act.t
+        local walk = math.clamp(N.speed / 7, 0, 1)
+        local run = math.clamp((N.speed - 9) / 8, 0, 1)
+        N.phase = N.phase + dt * (3 + N.speed * 0.85)
+        local s, c = math.sin(N.phase), math.cos(N.phase)
+
+        local bob = math.abs(s) * 0.22 * walk + math.sin(now * 2.2) * 0.04
+        local lean = -0.08 * walk - 0.3 * run
+        local roll = s * 0.16 * walk
+        local sink, head, shake = 0, 0, 0
+        local eye, happy, brow, browY, mw, mh, cheek = 1, 0, 0, 0, 0.36, 0.1, 0
+        local hand = {
+            V3(-1.45, 0.85 + math.sin(now * 2 + 1) * 0.06, -0.2 + s * 0.6 * walk),
+            V3(1.45, 0.85 + math.sin(now * 2) * 0.06, -0.2 - s * 0.6 * walk),
+        }
+        if run > 0.3 then
+            hand = { V3(-1.6, 1.35 + s * 0.25, 0.7), V3(1.6, 1.35 - s * 0.25, 0.7) }
+        end
+        local foot = {
+            V3(-0.55, 0.17 + math.max(0, c) * 0.55 * walk, -s * 0.65 * walk),
+            V3(0.55, 0.17 + math.max(0, -c) * 0.55 * walk, s * 0.65 * walk),
+        }
+
+        if not N.grounded then
+            hand = { V3(-1.6, 2.0, -0.2), V3(1.6, 2.0, -0.2) }
+            foot = { V3(-0.6, 0.4, 0.2), V3(0.6, 0.3, -0.3) }
+            mh = 0.26
+        end
+
+        if name == "idle" then
+            head = math.sin(now * 0.9) * 0.45
+        elseif name == "inspectWorld" then
+            head = math.sin(t * 2.4) * 0.25
+            roll = math.sin(t * 1.6) * 0.3
+            lean = -0.25
+            eye = 1.15
+            hand[2] = V3(0.45, 0.8, -1.25)
+        elseif name == "happy" then
+            happy, cheek, mw, mh = 1, 1, 0.55, 0.3
+            hand = { V3(-1.3, 2.3 + math.sin(t * 14) * 0.25, -0.3), V3(1.3, 2.3 - math.sin(t * 14) * 0.25, -0.3) }
+            roll = math.sin(t * 10) * 0.18
+        elseif name == "rest" then
+            local k = Smooth(t / 1.2) * (1 - Smooth((t - act.dur + 0.8) / 0.8))
+            sink, lean = 0.45 * k, 0.55 * k
+            eye = 1 - 0.92 * k
+            mw, mh = 0.2, 0.1 + math.max(0, math.sin(now * 1.6)) * 0.16 * k
+            bob = math.sin(now * 1.6) * 0.06
+            hand = { V3(-1.4, 0.35, 0.2), V3(1.4, 0.35, 0.2) }
+            foot = { V3(-0.8, 0.17, -0.9 * k), V3(0.8, 0.17, -0.9 * k) }
+        elseif name == "startled" then
+            eye, mw, mh = 1.35, 0.3, 0.42
+            shake = math.sin(now * 55) * 0.08
+            lean = 0.25
+            hand = { V3(-1.35, 2.2, -0.4), V3(1.35, 2.2, -0.4) }
+        elseif name == "angry" then
+            brow, browY, eye = 0.5, -0.1, 0.7
+            mw, mh = 0.5, 0.14
+            cheek = 1
+            shake = math.sin(now * 34) * 0.04
+            local pump = math.sin(t * 17)
+            hand = { V3(-1.25, 1.5 + pump * 0.45, -0.75), V3(1.25, 1.5 - pump * 0.45, -0.75) }
+            foot = { V3(-0.55, 0.17 + math.max(0, pump) * 0.5, -0.1), V3(0.55, 0.17 + math.max(0, -pump) * 0.5, -0.1) }
+            lean = -0.15
+        elseif name == "trip" then
+            local down = Smooth(t / 0.3) * (1 - Smooth((t - act.dur + 0.55) / 0.55))
+            lean = -1.35 * down
+            sink = 0.35 * down
+            eye, mw, mh = 1 - 0.85 * down, 0.22, 0.22
+            hand = { V3(-1.6, 1.1, -0.9), V3(1.6, 1.1, -0.9) }
+            foot = { V3(-0.6, 0.2 + down * 0.9 + math.sin(t * 16) * 0.2 * down, 0.8 * down), V3(0.6, 0.2 + down * 0.9 - math.sin(t * 16) * 0.2 * down, 0.8 * down) }
+        elseif name == "pickup" then
+            local k = math.sin(math.clamp(t / act.dur, 0, 1) * math.pi)
+            lean, sink = -0.85 * k, 0.3 * k
+            hand[2] = V3(0.5, 0.95 - k * 0.55, -1.2 - k * 0.4)
+        elseif name == "eat" then
+            local beat = (math.max(0, t - 0.9) % 1.1) / 1.1
+            local near = t < 0.9 and Smooth(t / 0.9) or (1 - math.sin(beat * math.pi) * 0.45)
+            hand[2] = V3(1.2, 0.9, -0.5):Lerp(V3(0.42, 0.98, -1.55), near)
+            hand[1] = V3(-1.3, 0.9, -0.4):Lerp(V3(-0.2, 0.85, -1.6), near)
+            happy, cheek = beat > 0.25 and 1 or 0, 1
+            mw = 0.34
+            mh = beat < 0.2 and 0.38 or (0.12 + math.abs(math.sin(t * 16)) * 0.16)
+        elseif name == "play" then
+            local k = (t % 1.5) / 1.5
+            local up = k < 0.25 and Smooth(k / 0.25) or 1
+            hand[2] = V3(0.95, 0.7 + up * 0.75, -1.1)
+            eye, mw, mh = 1.15, 0.42, 0.24
+            lean = car.state == "air" and 0.22 or -0.05
+            happy = k > 0.85 and 1 or 0
+        elseif name == "inspect" then
+            hand[2] = V3(0.6, 2.05 + math.sin(t * 2) * 0.12, -1.35)
+            hand[1] = V3(-1.3, 0.9, -0.4)
+            head = 0.18
+            roll = math.sin(t * 2.2) * 0.14
+            eye = 1.2
+        end
+
+        if N.mood == "tired" and name ~= "rest" then
+            eye, lean, sink = eye * 0.5, lean - 0.18, sink + 0.12
+        elseif N.mood == "scared" and name == "walk" then
+            eye, mw, mh = 1.35, 0.26, 0.36
+            shake = math.sin(now * 40) * 0.06
+            hand = { V3(-1.1, 2.3 + s * 0.3, -0.2), V3(1.1, 2.3 - s * 0.3, -0.2) }
+        elseif N.mood == "angry" and name == "fetch" then
+            brow, browY = 0.3, -0.06
+        elseif N.mood == "curious" and name == "walk" then
+            head = math.sin(now * 2) * 0.3
+            eye = 1.15
+        end
+
+        if now >= N.blinkAt then
+            N.blinkAt = now + 2.5 + math.random() * 3.5
+            N.blinkUntil = now + 0.13
+        end
+
+        local k = math.min(1, dt * 12)
+        N.lean = N.lean + (lean - N.lean) * k
+        N.roll = N.roll + (roll - N.roll) * k
+        N.sink = N.sink + (sink - N.sink) * k
+        N.headTurn = N.headTurn + (head - N.headTurn) * math.min(1, dt * 5)
+        N.eye = N.eye + (eye - N.eye) * k
+        N.happy = happy
+        N.brow = N.brow + (brow - N.brow) * k
+        N.browY = N.browY + (browY - N.browY) * k
+        N.mw = N.mw + (mw - N.mw) * math.min(1, dt * 20)
+        N.mh = N.mh + (mh - N.mh) * math.min(1, dt * 20)
+        N.cheek = N.cheek + (cheek - N.cheek) * k
+        N.squashV = N.squashV + (-N.squash * 190 - N.squashV * 11) * dt
+        N.squash = math.clamp(N.squash + N.squashV * dt, -0.45, 0.45)
+        return bob, shake, hand, foot
+    end
+
+    local function DrawCarrot(tip, dir, k)
+        local cut = car.eaten * SEG_LEN
+        local helper = math.abs(dir.Y) > 0.95 and V3(1, 0, 0) or V3(0, 1, 0)
+        local side = helper:Cross(dir).Unit
+        local rot = CFrame.fromMatrix(V3(0, 0, 0), side, dir)
+        local function At(dist) return CF(tip + dir * (dist * k)) * rot end
+        for i = 1, SEGS do
+            local seg = car.seg[i]
+            if i > car.eaten then
+                local dist = (i - 1) * SEG_LEN - cut + SEG_LEN * 0.75
+                Put(seg.o, At(dist), k)
+                if car.ring[i] then Put(car.ring[i], At(dist + 0.03), k) end
+            else
+                Hide(seg.o)
+                if car.ring[i] then Hide(car.ring[i]) end
+            end
+        end
+        if car.eaten > 0 then
+            local d = car.seg[math.min(SEGS, car.eaten + 1)].d
+            Put(car.flesh, At(0.06), k, d * 0.9, 0.14, d * 0.9)
+        else
+            Hide(car.flesh)
+        end
+        local top = SEGS * SEG_LEN - cut
+        for _, l in ipairs(car.leaf) do
+            local a = l.a + math.sin(os.clock() * 4 + l.a * 5) * 0.1
+            local base = At(top) * ANG(a * 0.35, l.a, a)
+            Put(l.stem, base * CF(0, 0.2 * k, 0), k)
+            Put(l.blade, base * CF(0, 0.55 * k, 0), k)
+        end
+    end
+
+    local function HideCarrot()
+        for i = 1, SEGS do
+            Hide(car.seg[i].o)
+            if car.ring[i] then Hide(car.ring[i]) end
+        end
+        Hide(car.flesh)
+        for _, l in ipairs(car.leaf) do Hide(l.stem); Hide(l.blade) end
+    end
+
+    local function HideBody()
+        for _, o in ipairs({ body, belly, gloss, mouth, tongue, tuft[1], tuft[2], tuft[3] }) do Hide(o) end
+        for i = 1, 2 do
+            Hide(eyes[i]); Hide(pupils[i]); Hide(glints[i]); Hide(brows[i]); Hide(blush[i])
+            local a, l = arms[i], legs[i]
+            Hide(a.palm); Hide(l.foot); Hide(l.seg[1]); Hide(l.seg[2])
+            for _, o in ipairs(a.seg) do Hide(o) end
+            for _, o in ipairs(a.toe) do Hide(o) end
+        end
+        HideCarrot()
+    end
+
+    local function Draw(dt, now)
+        local bob, shake, hand, foot = Animate(dt, now)
+        local k, born = 1, 1
+        if act.name == "morph" then
+            DrawMorph(act.t, now)
+            local p = math.clamp((act.t - 3.0) / 0.9, 0, 1)
+            if p <= 0 then HideBody() return end
+            local u = p - 1
+            k = math.max(0.05, 1 + 2.7 * u * u * u + 1.7 * u * u)
+            born = Smooth((act.t - 3.6) / 0.4)
+        end
+        outline.OutlineTransparency = 0.55
+
+        local sq = N.squash
+        local sy, sx = 1 + sq, 1 - sq * 0.6
+        local root = CF(N.pos + V3(shake, 0, 0)) * ANG(0, N.yaw, 0)
+        local function Local(v) return root * CF(v.X * k, v.Y * k, v.Z * k) end
+        local torso = root * CF(0, (1.42 * sy + bob - N.sink) * k, 0) * ANG(N.lean, 0, N.roll)
+        local face = torso * ANG(0, N.headTurn, 0)
+        local function On(cf, x, y, z) return cf * CF(x * sx * k, y * sy * k, z * sx * k) end
+
+        Put(body, face, k, 2.3 * sx, 2.1 * sy, 2.1 * sx)
+        Put(belly, On(torso, 0, -0.52, -0.73), k, 1.55 * sx, 0.9 * sy, 0.45)
+        Put(gloss, On(face, -0.55, 0.77, -0.6) * ANG(0.5, 0, 0.55), k, nil, nil, nil, 0.55)
+        local wag = math.sin(now * 3 + N.phase) * 0.22 - N.roll
+        Put(tuft[1], On(face, 0, 1.12, 0.05) * ANG(0.25, 0, wag), k)
+        Put(tuft[2], On(face, wag * 0.4 + 0.12, 1.42, 0.14) * ANG(0.4, 0, wag * 2 - 0.5), k)
+        Put(tuft[3], On(face, wag * 0.8 + 0.32, 1.62, 0.24), k)
+
+        local open = math.max(0.06, N.eye * born * (now < N.blinkUntil and 0.08 or 1))
+        for i = 1, 2 do
+            local side = i == 1 and -1 or 1
+            if N.happy > 0.5 then
+                Put(eyes[i], On(face, side * 0.43, 0.3, -0.98) * ANG(0, 0, side * -0.42), k, 0.3, 0.11, 0.2)
+                Put(pupils[i], On(face, side * 0.43 + side * -0.19, 0.3, -0.98) * ANG(0, 0, side * 0.42), k, 0.3, 0.11, 0.2, 1)
+                Put(glints[i], On(face, side * 0.6, 0.22, -0.98) * ANG(0, 0, side * -0.9), k, 0.24, 0.1, 0.18)
+                glints[i].p.Color = eyes[i].p.Color
+            else
+                glints[i].p.Color = Color3.fromRGB(255, 255, 255)
+                local h = 0.68 * open
+                Put(eyes[i], On(face, side * 0.43, 0.27, -0.94), k, 0.5 * math.min(1.15, math.max(1, N.eye)), h, 0.26)
+                if open > 0.3 then
+                    Put(pupils[i], On(face, side * 0.41, 0.25, -1.08), k, 0.2, 0.3 * math.min(1, open), 0.08)
+                    Put(glints[i], On(face, side * 0.37, 0.33, -1.13), k)
+                else
+                    Hide(pupils[i]); Hide(glints[i])
+                end
+            end
+            if math.abs(N.brow) > 0.08 then
+                Put(brows[i], On(face, side * 0.43, 0.72 + N.browY, -0.86) * ANG(0, 0, side * N.brow), k)
+            else
+                Hide(brows[i])
+            end
+            if N.cheek > 0.1 then
+                Put(blush[i], On(face, side * 0.72, -0.1, -0.83) * ANG(0, -side * 0.65, 0), k, nil, nil, nil, 1 - N.cheek * 0.6)
+            else
+                Hide(blush[i])
+            end
+        end
+        Put(mouth, On(face, 0, -0.27, -1.02), k, N.mw, N.mh, 0.1)
+        if N.mh > 0.22 then
+            Put(tongue, On(face, 0, -0.27 - N.mh * 0.2, -1.07), k, N.mw * 0.65, N.mh * 0.4, 0.06)
+        else
+            Hide(tongue)
+        end
+
+        local handWorld = {}
+        for i = 1, 2 do
+            local a = arms[i]
+            local side = i == 1 and -1 or 1
+            local stiff = (act.name == "eat" or act.name == "pickup" or act.name == "play") and 320 or 150
+            a.vel = a.vel + ((hand[i] - a.pos) * stiff - a.vel * (stiff > 200 and 30 or 16)) * dt
+            a.pos = a.pos + a.vel * dt
+            local from = On(torso, side * 1.0, -0.15, 0).Position
+            local to = Local(a.pos + V3(0, bob - N.sink, 0)).Position
+            handWorld[i] = to
+            local mid = from:Lerp(to, 0.5) + root:VectorToWorldSpace(V3(side * 0.3, -0.25, 0.1) * k)
+            for n = 1, 5 do
+                local u = n / 6
+                local p = from:Lerp(mid, u):Lerp(mid:Lerp(to, u), u)
+                if showLimbs then Put(a.seg[n], CF(p), k) else Hide(a.seg[n]) end
+            end
+            local dir = Unit(to - mid)
+            local basis = CFrame.lookAt(to, to + dir)
+            Put(a.palm, CF(to), k)
+            for n = 1, 3 do
+                Put(a.toe[n], basis * CF((n - 2) * 0.19 * k, 0, -0.22 * k), k)
+            end
+
+            local leg = legs[i]
+            local foothold = Local(foot[i]).Position
+            local hip = On(torso, side * 0.5, -0.82, 0).Position
+            Put(leg.seg[1], CF(hip:Lerp(foothold, 0.33)), k)
+            Put(leg.seg[2], CF(hip:Lerp(foothold, 0.68)), k)
+            Put(leg.foot, CF(foothold) * ANG(0, N.yaw + side * -0.16, 0), k)
+        end
+
+        if car.state == "dropped" then
+            local dir = car.rest and V3(1, 0.08, 0).Unit or V3(math.cos(car.spin), math.sin(car.spin), 0)
+            DrawCarrot(car.pos - dir * ((SEGS * SEG_LEN - car.eaten * SEG_LEN) * 0.5), dir, 1)
+        elseif car.state == "none" or born < 0.5 then
+            HideCarrot()
+        else
+            local grip = handWorld[2]
+            local forward = root:VectorToWorldSpace(V3(0, 0, -1))
+            local upward = V3(0, 1, 0)
+            local dir, at = Unit(upward + forward * 0.25), 0.55
+            if act.name == "eat" then
+                local lips = On(face, 0, -0.27, -1.12).Position
+                dir = Unit(grip - lips, forward)
+                DrawCarrot(lips:Lerp(grip - dir * 0.35, math.clamp((grip - lips).Magnitude - 0.8, 0, 1)), dir, k)
+                return
+            elseif act.name == "play" then
+                local u = math.clamp(((act.t % 1.5) / 1.5 - 0.25) / 0.6, 0, 1)
+                if car.state == "air" then
+                    grip = grip + V3(0, math.sin(u * math.pi) * 3.4, 0)
+                    dir = root:VectorToWorldSpace((ANG(u * math.pi * 4, 0, 0)):VectorToWorldSpace(V3(0, 1, 0)))
+                end
+            elseif act.name == "inspect" then
+                dir = root:VectorToWorldSpace(ANG(0, 0, act.t * 3.4):VectorToWorldSpace(V3(0, 1, 0)))
+                at = 0.85
+            end
+            DrawCarrot(grip - dir * at, dir, k)
+        end
+    end
+
+    local lastWarp = 0
+    local self = {}
+
+    function self.Cheer()
+        if act.name ~= "morph" then
+            SetMood("happy", 4)
+            StopMove()
+            Start("happy", 2.4)
+        end
+    end
+
+    function self.Step(dt, now)
+        if not alive then return end
+        showLimbs = env.limbs()
+        if not model.Parent then
+            model.Parent = workspace.CurrentCamera or workspace
+        end
+        RefreshFilter(now)
+        if N.mood ~= "normal" and now >= N.moodUntil then N.mood = "normal" end
+        local root = Root()
+        if act.name ~= "morph" then
+            local lost = N.pos.Y < (workspace.FallenPartsDestroyHeight + 20) or (root and (root.Position - N.pos).Magnitude > 130)
+            if lost and root and now - lastWarp > 5 then
+                lastWarp = now
+                BeginMorph(SpawnPoint())
+            else
+                Interact(now)
+                Locomote(dt, now)
+                N.stamina = math.clamp(N.stamina + dt * (N.speed > 10 and -2.2 or (N.speed > 1 and -0.45 or 1.2)), 0, 100)
+            end
+        end
+        UpdateCarrot(dt)
+        Think(dt, now)
+        Draw(dt, now)
+        Flush()
+    end
+
+    function self.Destroy()
+        if not alive then return end
+        alive = false
+        move.token = move.token + 1
+        ClearMorph()
+        model:Destroy()
+        table.clear(parts)
+        table.clear(cframes)
+    end
+
+    RefreshFilter(os.clock())
+    BeginMorph(SpawnPoint())
+    return self
+end
+
 Assistant.CreatePet = function(env)
     local A, gui, pill = env.A, env.gui, env.pill
     local jan = A.jan
@@ -2860,6 +3917,7 @@ Assistant.CreatePet = function(env)
     for _, k in ipairs({ "auto", "limbs", "environment" }) do
         if type(P[k]) ~= "boolean" then P[k] = true end
     end
+    if type(P.nero3d) ~= "boolean" then P.nero3d = false end
     local function T(name) return math.clamp((P[name] or 50) / 100, 0, 1) end
     local function VI() return Settings.Language == "vi" end
 
@@ -4258,6 +5316,10 @@ Assistant.CreatePet = function(env)
 
     local function OnDown(input, fromPill)
         if A.expanded then return end
+        if A.nero3d then
+            if fromPill then env.Begin(input) end
+            return
+        end
         if split then
             local H = FindHalfAt(V2(input.Position.X, input.Position.Y))
             if H then GrabHalf(H, input) end
@@ -4442,6 +5504,74 @@ Assistant.CreatePet = function(env)
             Font = Enum.Font.GothamBold, TextSize = 10, ZIndex = 33,
         }, r)
     end
+    local function Stop3D()
+        if not A.nero3d then return end
+        pcall(A.nero3d.Destroy)
+        A.nero3d = nil
+        if env.eyesHost.Parent then env.eyesHost.Visible = true end
+    end
+
+    local function Fail3D(err)
+        Stop3D()
+        Library:Notify({ Title = "Nero 3D", Content = tostring(err), Type = "error", Duration = 8 })
+    end
+
+    local function Start3D()
+        if A.nero3d then return true end
+        env.ClearAmbient()
+        StopBehavior()
+        HideProps()
+        HideCarrot()
+        ResetFace()
+        armL.Hide()
+        armR.Hide()
+        table.clear(fingers)
+        for _, z in pairs(zones) do z.Visible = false end
+        local ok, result = pcall(Assistant.CreateNero3D, {
+            T = T, VI = VI, Say = env.Say,
+            auto = function() return P.auto end,
+            limbs = function() return P.limbs end,
+        })
+        if not ok then
+            Fail3D(result)
+            return false
+        end
+        A.nero3d = result
+        env.eyesHost.Visible = false
+        return true
+    end
+    jan:Add(Stop3D)
+
+    do
+        local r = Row("Nero 3D", "Nero 3D", 26)
+        r.LayoutOrder = 0
+        local btn = Button(r, "")
+        Corner(btn, UDim.new(1, 0))
+        local function Show()
+            btn.Text = A.nero3d and "ON" or "OFF"
+            btn.BackgroundColor3 = A.nero3d and ACCENT_D or Color3.fromRGB(45, 52, 70)
+        end
+        Show()
+        jan:Connect(btn.MouseButton1Click, function()
+            if A.nero3d then
+                Stop3D()
+                P.nero3d = false
+            else
+                P.nero3d = Start3D()
+            end
+            Show()
+            SaveSettings()
+        end)
+        if P.nero3d then
+            jan:Delay(0.6, function()
+                if pill.Parent then
+                    Start3D()
+                    Show()
+                end
+            end)
+        end
+    end
+
     for _, o in ipairs({
         { "auto", "Tự hành động", "Autonomous actions" },
         { "limbs", "Hiện tay", "Show arms" },
@@ -4466,7 +5596,11 @@ Assistant.CreatePet = function(env)
         jan:Connect(btn.MouseButton1Click, function()
             env.Close()
             jan:Delay(0.45, function()
-                if pill.Parent and not A.expanded then StartBehavior(b) end
+                if A.nero3d then
+                    A.nero3d.Cheer()
+                elseif pill.Parent and not A.expanded then
+                    StartBehavior(b)
+                end
             end)
         end)
     end
@@ -4554,6 +5688,11 @@ Assistant.CreatePet = function(env)
     local function Step(dt, now)
         dt = math.min(dt, 1 / 30)
         frameDt = dt
+        if A.nero3d then
+            local ok, err = pcall(A.nero3d.Step, dt, now)
+            if not ok then Fail3D(err) end
+            return
+        end
         if split then UpdateSplit(dt, now) return end
 
         local origin, size = Origin()
@@ -4677,8 +5816,9 @@ Assistant.CreatePet = function(env)
     return {
         Step = Step,
         OnDown = OnDown,
-        IsBusy = function() return cur ~= nil or split ~= nil or envState == "dark" end,
+        IsBusy = function() return A.nero3d ~= nil or cur ~= nil or split ~= nil or envState == "dark" end,
         OnClick = function()
+            if A.nero3d then A.nero3d.Cheer() return end
             if strainAmt > 0.05 or split then return end
             if cur and cur.custom then return end
             if math.random() < T("shyness") * 0.5 then
