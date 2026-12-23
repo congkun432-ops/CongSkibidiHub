@@ -2841,7 +2841,7 @@ Assistant.CreatePet = function(env)
     local A, gui, pill = env.A, env.gui, env.pill
     local jan = A.jan
     local V2 = Vector2.new
-    local SKIN, SKIN_D = Color3.fromRGB(255, 170, 192), Color3.fromRGB(236, 128, 160)
+    local ACCENT, ACCENT_D = Color3.fromRGB(196, 204, 224), Color3.fromRGB(96, 108, 140)
     local BODY = Color3.fromRGB(7, 8, 12)
 
     -- ───────────────────────── Personality Manager
@@ -2878,46 +2878,79 @@ Assistant.CreatePet = function(env)
         s.p = s.p + s.v * dt
     end
 
+    local ARM_FILL, ARM_LINE = Color3.fromRGB(30, 33, 43), Color3.fromRGB(88, 94, 112)
+    local ARM_TIP = Color3.fromRGB(46, 50, 64)
+
+    -- Tay mềm: viền + lõi là chuỗi chấm tròn chạy theo đường cong Bezier, thuôn dần
     local function MakeLimb(parent, z, isHand)
-        local L = { s = { p = V2(0, 0), v = V2(0, 0) } }
-        L.bone = Box(parent, 10, isHand and 6 or 5, SKIN, z)
-        L.palm = Box(parent, isHand and 11 or 9, isHand and 11 or 6, SKIN, z + 1)
-        L.toes = {}
-        if isHand then
-            for i = 1, 3 do L.toes[i] = Box(parent, 5, 5, SKIN_D, z) end
+        local L = { s = { p = V2(0, 0), v = V2(0, 0) }, ang = math.pi / 2, av = 0, spread = 1, parts = {} }
+        local function Dot(color)
+            local f = Box(parent, 4, 4, color, z)
+            table.insert(L.parts, f)
+            return f
         end
-        function L.Draw(root, tip, visible, front)
+        local bone, toes = {}, {}
+        for i = 1, 11 do bone[i] = { Dot(ARM_LINE), Dot(ARM_FILL) } end
+        local palm = { Dot(ARM_LINE), Dot(ARM_TIP) }
+        if isHand then
+            for i = 1, 3 do toes[i] = { Dot(ARM_LINE), Dot(ARM_TIP) } end
+        end
+        local function Put(pair, p, size, zi)
+            for n = 1, 2 do
+                local f, d = pair[n], (n == 1) and size + 1.6 or size
+                f.Visible = true
+                f.Size = UDim2.new(0, d, 0, d)
+                f.ZIndex = zi + n - 1
+                At(f, p)
+            end
+        end
+        function L.Draw(root, tip, visible, front, bend, dt)
+            if not visible then L.Hide() return end
+            local zi = front or z
             local d = tip - root
-            local len = d.Magnitude
-            local ang = math.atan2(d.Y, d.X)
-            local bz = front or z
-            L.bone.Visible = visible; L.palm.Visible = visible
-            L.bone.ZIndex = bz; L.palm.ZIndex = bz + 1
-            L.bone.Size = UDim2.new(0, len + 3, 0, L.bone.Size.Y.Offset)
-            L.bone.Rotation = math.deg(ang)
-            At(L.bone, root + d * 0.5)
-            At(L.palm, tip)
-            for i, toe in ipairs(L.toes) do
-                local a = ang + (i - 2) * 0.75
-                toe.Visible = visible; toe.ZIndex = bz
-                At(toe, tip + V2(math.cos(a), math.sin(a)) * 6.5)
+            local len = math.max(d.Magnitude, 0.01)
+            local normal = V2(-d.Y, d.X) / len
+            local side = (normal.Y >= 0) and 1 or -1
+            local ctrl = root + d * 0.5 + normal * (side * math.max(0, 16 - len) * 0.25) + (bend or V2(0, 0))
+            for i = 1, 11 do
+                local k = (i - 1) / 10
+                local p = root * (1 - k) ^ 2 + ctrl * (2 * k * (1 - k)) + tip * k ^ 2
+                Put(bone[i], p, 5.4 - 2 * k, zi)
+            end
+            local out = tip - ctrl
+            local want = math.atan2(out.Y, out.X)
+            if dt then -- quán tính góc: bàn tay xoay trễ hơn cánh tay rồi đàn hồi
+                local diff = (want - L.ang + math.pi) % (2 * math.pi) - math.pi
+                L.av = L.av + (diff * 150 - L.av * 13) * dt
+                L.ang = L.ang + L.av * dt
+            else
+                L.ang = want
+            end
+            local dir = V2(math.cos(L.ang), math.sin(L.ang))
+            if isHand then
+                for i, toe in ipairs(toes) do
+                    local a = L.ang + (i - 2) * 0.68 * L.spread
+                    Put(toe, tip + dir * 1.2 + V2(math.cos(a), math.sin(a)) * 3.8, 3, zi)
+                end
+                Put(palm, tip, 6.6, zi)
+            else
+                Put(palm, tip, 5.5, zi)
             end
         end
         function L.Hide()
-            L.bone.Visible = false; L.palm.Visible = false
-            for _, toe in ipairs(L.toes) do toe.Visible = false end
+            for _, f in ipairs(L.parts) do f.Visible = false end
+        end
+        function L.Destroy()
+            for _, f in ipairs(L.parts) do f:Destroy() end
         end
         return L
     end
 
-    local rig = New("Frame", { Name = "PetRig", Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, ZIndex = 4 }, gui)
     local armL, armR = MakeLimb(rig, 3, true), MakeLimb(rig, 3, true)
 
     -- ───────────────────────── Props
     local tissue = Box(rig, 13, 11, Color3.fromRGB(245, 248, 255), 18, false)
     Corner(tissue, UDim.new(0, 3))
-    local carrot = Box(rig, 7, 17, Color3.fromRGB(255, 140, 50), 17)
-    local leaf = Box(rig, 9, 5, Color3.fromRGB(80, 200, 110), 18)
     local torch = Box(rig, 14, 7, Color3.fromRGB(150, 160, 180), 17)
     local beam = Box(rig, 30, 30, Color3.fromRGB(255, 238, 150), 16)
     local shadeL = Box(rig, 15, 11, Color3.fromRGB(25, 25, 35), 16, false)
@@ -2927,13 +2960,195 @@ Assistant.CreatePet = function(env)
         Corner(s, UDim.new(0, 4))
         Stroke(s, Color3.fromRGB(255, 205, 90), 1, 0)
     end
-    local props = { tissue, carrot, leaf, torch, beam }
+    local props = { tissue, torch, beam }
     local function HideProps() for _, p in ipairs(props) do p.Visible = false end end
+
+    -- ───────────────────────── Củ cà rốt (vẽ theo trục: s = 0 là đuôi, s = LEN là đầu lá)
+    local CAR_LEN = 24
+    local CAR_LINE = Color3.fromRGB(150, 66, 18)
+    local carrotSegs, carrotMarks, leaves = {}, {}, {}
+    local function CarBox(color, z, w, h) return Box(rig, w or 4, h or 4, color, z) end
+    for i = 1, 17 do
+        local k = (i - 1) / 16
+        carrotSegs[i] = {
+            s = k * CAR_LEN,
+            d = 2.4 + 8.6 * math.sin(math.min(k / 0.82, 1) * math.pi / 2) - math.max(0, k - 0.82) * 9,
+            line = CarBox(CAR_LINE, 16),
+            body = CarBox(Color3.fromRGB(232, 108, 28):Lerp(Color3.fromRGB(255, 152, 46), k), 17),
+            light = CarBox(Color3.fromRGB(255, 190, 100), 18),
+        }
+    end
+    for i, s in ipairs({ 8, 13, 18 }) do carrotMarks[i] = { s = s, f = CarBox(Color3.fromRGB(196, 82, 22), 19, 5, 1.4) } end
+    local LEAF_SHAPE = { { 1.5, 2.4 }, { 3.4, 4.2 }, { 5.6, 5.2 }, { 7.8, 4 }, { 9.6, 2.2 } } -- {khoảng cách, cỡ}
+    for i, a in ipairs({ -0.62, 0.05, 0.66 }) do
+        local l = { a = a, blade = {}, vein = CarBox(Color3.fromRGB(170, 226, 140), 19, 7, 1) }
+        local col = (i == 2) and Color3.fromRGB(104, 196, 98) or Color3.fromRGB(64, 156, 82)
+        for n = 1, #LEAF_SHAPE do l.blade[n] = CarBox(col, 18) end
+        leaves[i] = l
+    end
+    local flesh = CarBox(Color3.fromRGB(255, 205, 128), 19)
+    local lipA, lipB = CarBox(Color3.fromRGB(255, 146, 44), 20), CarBox(Color3.fromRGB(240, 122, 34), 20)
+    local grip = CarBox(ARM_TIP, 22, 6, 5)
+    Stroke(grip, ARM_LINE, 0.8, 0)
+
+    local function HideCarrot()
+        for _, g in ipairs(carrotSegs) do g.line.Visible = false; g.body.Visible = false; g.light.Visible = false end
+        for _, m in ipairs(carrotMarks) do m.f.Visible = false end
+        for _, l in ipairs(leaves) do
+            for _, f in ipairs(l.blade) do f.Visible = false end
+            l.vein.Visible = false
+        end
+        flesh.Visible = false; lipA.Visible = false; lipB.Visible = false; grip.Visible = false
+    end
+
+    local function Disc(f, p, d)
+        f.Visible = true
+        f.Size = UDim2.new(0, d, 0, d)
+        At(f, p)
+    end
+
+    -- hold: điểm tay nắm; ang: hướng từ đuôi tới lá; cut: chiều dài đã ăn mất
+    local function DrawCarrot(hold, ang, cut, scale)
+        HideCarrot()
+        local dir = V2(math.cos(ang), math.sin(ang))
+        local n = V2(dir.Y, -dir.X)
+        if n.Y > 0 then n = n * -1 end
+        local tail = hold - dir * (19 * scale)
+        local first = nil
+        if cut < CAR_LEN then
+            for _, g in ipairs(carrotSegs) do
+                if g.s >= cut then
+                    first = first or g
+                    local p, d = tail + dir * (g.s * scale), g.d * scale
+                    Disc(g.line, p, d + 1.6)
+                    Disc(g.body, p, d)
+                    if g.d > 4.5 then Disc(g.light, p + n * (d * 0.22), d * 0.28) end
+                end
+            end
+            for _, m in ipairs(carrotMarks) do
+                if m.s > cut + 2 then
+                    m.f.Visible = true
+                    m.f.Rotation = math.deg(ang) + 90
+                    At(m.f, tail + dir * (m.s * scale) - n * (2 * scale))
+                end
+            end
+            if cut > 0 and first then
+                local p, d = tail + dir * (first.s * scale), first.d * scale
+                Disc(flesh, p, d * 0.85)
+                Disc(lipA, p - dir * 1.5 + n * (d * 0.34), d * 0.42)
+                Disc(lipB, p - dir * 1.5 - n * (d * 0.34), d * 0.42)
+            end
+        end
+        local top = tail + dir * (CAR_LEN * scale)
+        for _, l in ipairs(leaves) do
+            local a = ang + l.a + math.sin(os.clock() * 5 + l.a * 4) * 0.08
+            local v = V2(math.cos(a), math.sin(a))
+            for n, shape in ipairs(LEAF_SHAPE) do
+                Disc(l.blade[n], top + v * (shape[1] * scale), shape[2] * scale)
+            end
+            l.vein.Visible = true
+            l.vein.Rotation = math.deg(a)
+            At(l.vein, top + v * (5 * scale))
+        end
+        if cut < CAR_LEN then
+            grip.Visible = true
+            At(grip, hold + V2(0, 1))
+        end
+    end
+
+    -- ───────────────────────── Mặt khi ăn (dùng lại đúng mắt/miệng hiện có)
+    local inner = Box(A.mouth, 1, 1, Color3.fromRGB(34, 16, 20), 9)
+    inner.Position = UDim2.new(0.5, 0, 0.5, 0)
+    local tongue = Box(inner, 4, 2, Color3.fromRGB(188, 104, 108), 10)
+    tongue.Position = UDim2.new(0.5, 0, 1, -1)
+    local cres = {}
+    for i, eye in ipairs({ A.leftEye, A.rightEye }) do
+        cres[i] = Box(eye, 10, 9, BODY, 9)
+    end
+    local faceUsed = false
+    local face = { eyeW = 6, eyeH = 10, mouthW = 8, mouthH = 2, closed = 0, open = 0 }
+
+    -- want: eyeW, eyeH, mouthW, mouthH, closed (mắt cười ^ ^), open, cheek, chew
+    local function Face(want, dt)
+        faceUsed = true
+        local k = math.min(1, dt * 18)
+        for key, v in pairs(face) do face[key] = v + ((want[key] or 0) - v) * k end
+        local shut = face.closed > 0.5
+        for i, eye in ipairs({ A.leftEye, A.rightEye }) do
+            eye.Size = UDim2.new(0, shut and 9 or face.eyeW, 0, shut and 8 or face.eyeH)
+            eye.Position = UDim2.new(0, i == 1 and 14 or 32, 0.5, 0)
+            eye.Rotation = 0
+            eye.BackgroundColor3 = WHITE
+            eye.BackgroundTransparency = 0.05
+            cres[i].Visible = shut
+            cres[i].Position = UDim2.new(0.5, 0, 0.5, 3)
+        end
+        A.leftLid.Size = UDim2.new(1, 2, 0, 0)
+        A.rightLid.Size = UDim2.new(1, 2, 0, 0)
+        local chew = want.chew or 0
+        A.mouth.Size = UDim2.new(0, face.mouthW, 0, face.mouthH)
+        A.mouth.Position = UDim2.new(0, 22 + chew * 1.4, 0.5, 8 + math.abs(chew) * 0.6)
+        A.mouth.Rotation = chew * 9
+        A.mouth.BackgroundTransparency = 0.05
+        A.mouth.BackgroundColor3 = WHITE
+        inner.Visible = face.open > 0.35
+        inner.Size = UDim2.new(1, -3, 1, -3)
+        local cheek = want.cheek or 0
+        for i, b in ipairs({ A.blushL, A.blushR }) do
+            local puff = 1 + math.max(0, (i == 1 and chew or -chew)) * 0.45
+            b.Visible = cheek > 0
+            b.BackgroundTransparency = 1 - cheek * 0.45
+            b.Size = UDim2.new(0, 7 * puff, 0, 4 * puff)
+            b.Position = UDim2.new(0, i == 1 and 5 or 34, 0.5, 3)
+        end
+    end
+
+    local function ResetFace()
+        if not faceUsed then return end
+        faceUsed = false
+        for i = 1, 2 do cres[i].Visible = false end
+        inner.Visible = false
+        A.blushL.Visible = false; A.blushR.Visible = false
+        A.blushL.BackgroundTransparency = 0.35; A.blushR.BackgroundTransparency = 0.35
+        A.blushL.Size = UDim2.new(0, 7, 0, 4); A.blushR.Size = UDim2.new(0, 7, 0, 4)
+        A.blushL.Position = UDim2.new(0, 6, 0.5, 3); A.blushR.Position = UDim2.new(0, 34, 0.5, 3)
+        if not A.expanded then
+            env.Expr((A.mood ~= "normal" and A.mood) or A.ambientMode or "normal")
+        end
+    end
+
+    -- vụn cà rốt và tim nhỏ
+    local crumbs = {}
+    for i = 1, 8 do crumbs[i] = { f = Box(rig, 3, 3, Color3.fromRGB(255, 156, 60), 23), life = 0 } end
+    local heart = New("TextLabel", {
+        Size = UDim2.new(0, 14, 0, 14), AnchorPoint = V2(0.5, 0.5), BackgroundTransparency = 1,
+        Text = "♥", TextColor3 = Color3.fromRGB(215, 220, 232), Font = Enum.Font.GothamBold,
+        TextSize = 12, Visible = false, ZIndex = 23,
+    }, rig)
+    local function Burst(p)
+        for _, c in ipairs(crumbs) do
+            c.life, c.p = 0.45 + math.random() * 0.2, p
+            c.v = V2(math.random(-45, 45), math.random(-55, 5))
+        end
+    end
+    local function StepCrumbs(dt)
+        for _, c in ipairs(crumbs) do
+            if c.life > 0 then
+                c.life = c.life - dt
+                c.v = c.v + V2(0, 220 * dt)
+                c.p = c.p + c.v * dt
+                c.f.Visible = c.life > 0
+                c.f.BackgroundTransparency = math.clamp(1 - c.life * 3, 0, 1)
+                At(c.f, c.p)
+            end
+        end
+    end
 
     local function Origin()
         return pill.AbsolutePosition - gui.AbsolutePosition, pill.AbsoluteSize
     end
 
+    local origin0, frameDt = V2(0, 0), 1 / 60
     local eyeShift, lookAt, lookUntil = V2(0, 0), nil, 0
     local cur, curT, curData = nil, 0, {}
     local nextAt, history = os.clock() + 6, {}
@@ -2946,21 +3161,21 @@ Assistant.CreatePet = function(env)
     -- ───────────────────────── Behavior / AI Manager
     -- run(t, w, h) trả về: đích tay trái, đích tay phải, z tay trái, z tay phải (toạ độ trong pill)
     local function Rest(w, h, t)
-        local b = math.sin(t * 2.2) * 1.5
-        return V2(-9, h * 0.8 + b), V2(w + 9, h * 0.8 - b)
+        local b = math.sin(t * 2.2) * 1.2
+        return V2(8, h + 8 + b), V2(52, h + 8 - b)
     end
     local BEHAVIORS = {
         { id = "wave", vi = "Vẫy tay", en = "Wave", dur = 2.6, expr = "happy",
           weight = function() return 0.3 + T("friendliness") * 2 end,
           run = function(t, w, h)
               local l = Rest(w, h, t)
-              return l, V2(w + 16 + math.sin(t * 11) * 6, h * 0.1), 3, 3
+              return l, V2(66 + math.sin(t * 11) * 5, h - 1 + math.cos(t * 22) * 1.5), 3, 14
           end },
         { id = "scratch", vi = "Gãi mông", en = "Butt scratch", dur = 2.8, expr = "relaxed",
           weight = function() return 0.4 + T("mischief") end,
           run = function(t, w, h)
               local l = Rest(w, h, t)
-              return l, V2(w - 10 + math.sin(t * 24) * 4, h + 3), 3, 3
+              return l, V2(68 + math.sin(t * 24) * 3, h - 3), 3, 3
           end },
         { id = "sneeze", vi = "Hắt xì", en = "Sneeze", dur = 4.2,
           weight = function() return 0.6 end,
@@ -2975,27 +3190,93 @@ Assistant.CreatePet = function(env)
                   env.Scale(1)
                   if t < 3.5 then
                       local wipe = (t > 1.8 and t < 3) and math.sin(t * 13) * 7 or 0
-                      r = (t < 1.6) and V2(w + 8, h) or V2(30 + wipe, h * 0.78)
+                      r = (t < 1.6) and V2(62, h + 4) or V2(36 + wipe * 0.6, h - 4)
                       tissue.Visible = true
                       curData.tissueAt = "r"
                   else
                       tissue.Visible = false
                   end
               end
-              return l, r, 3, (t > 1.6 and t < 3.5) and 17 or 3
+              return l, r, 3, (t > 1.6 and t < 3.5) and 14 or 3
           end },
-        { id = "carrot", vi = "Ăn cà rốt", en = "Eat a carrot", dur = 4.8, expr = "happy",
+        { id = "carrot", vi = "Ăn cà rốt", en = "Eat a carrot", dur = 10, custom = true,
           weight = function() return 0.7 end,
-          run = function(t, w, h)
-              local l = Rest(w, h, t)
-              if t < 1 then return l, V2(w * 0.65, h * 0.55), 3, 17 end
-              local bite = math.clamp(math.floor((t - 1.8) / 0.6), 0, 4)
-              local chew = (t > 1.8) and math.abs(math.sin(t * 10)) * 3 or 0
-              local r = (t < 1.8) and V2(w * 0.7, h + 6) or V2(36 + chew, h * 0.82)
-              carrot.Visible = bite < 4; leaf.Visible = bite < 4
-              carrot.Size = UDim2.new(0, 7, 0, 17 - bite * 3.5)
-              curData.carrot = true
-              return l, r, 3, 17
+          run = function(t, w, h, dt)
+              local l, r = Rest(w, h, t)
+              local rz = 14
+              local want = { eyeW = 6, eyeH = 10, mouthW = 9, mouthH = 2 }
+              local mouth = V2(33, h / 2 + 10)
+              local ang, cutLen, scale, show, hold = 0.62, 0, 1, false, nil
+              local function Ease(k) k = math.clamp(k, 0, 1); return k * k * (3 - 2 * k) end
+              if t < 1.2 then -- ngó quanh rồi hào hứng
+                  if t < 0.8 then
+                      eyeShift = V2(math.sin(t * 8) * 4, 0)
+                  else
+                      want.eyeW, want.eyeH, want.mouthW, want.mouthH = 8, 11, 11, 4
+                      env.Scale(1 + math.sin((t - 0.8) / 0.4 * math.pi) * 0.07)
+                  end
+              elseif t < 2.4 then -- thò tay vào trong người lục tìm
+                  local k = Ease((t - 1.2) / 0.45)
+                  r = r:Lerp(V2(60 + math.sin(t * 17) * 3 * k, h * 0.5 + math.cos(t * 13) * 2), k)
+                  rz = 3
+                  eyeShift = V2(3, 1)
+                  want.mouthW, want.mouthH = 5, 4
+              elseif t < 3.0 then -- rút củ cà rốt ra
+                  local k = Ease((t - 2.4) / 0.6)
+                  r = V2(60, h * 0.5):Lerp(V2(56, h + 8), k)
+                  show, ang, scale = true, -1.35 + 2.75 * (1 - k), 0.35 + 0.65 * k
+                  rz = k < 0.35 and 3 or 14
+                  eyeShift = V2(3, 2)
+                  want.eyeW, want.eyeH, want.mouthH = 8, 11, 3
+              elseif t < 3.8 then -- ngắm nghía, thích mê
+                  r = V2(56, h + 8 + math.sin(t * 9) * 1.5)
+                  show, ang = true, -1.35 + math.sin(t * 7) * 0.08
+                  eyeShift = V2(3, 2)
+                  want = { eyeW = 9, eyeH = 11, mouthW = 12, mouthH = 4, cheek = 0.6 }
+              elseif t < 7.9 then -- ba miếng cắn
+                  local n = math.min(math.floor((t - 3.8) / 1.366) + 1, 3)
+                  local u = ((t - 3.8) % 1.366) / 1.366
+                  local before = ({ 0, 6, 12 })[n]
+                  local after = ({ 6, 12, CAR_LEN })[n]
+                  cutLen = (u < 0.34) and before or after
+                  show = true
+                  local dir = V2(math.cos(ang), math.sin(ang))
+                  local atMouth = mouth + dir * math.max(2, 19 - before)
+                  local back = V2(52, h + 9)
+                  local k = (u < 0.3) and Ease(u / 0.3) or ((u < 0.42) and 1 or 1 - Ease((u - 0.42) / 0.2))
+                  hold = back:Lerp(atMouth, k)
+                  if n == 1 and u < 0.3 then ang = -1.35 + (0.62 + 1.35) * Ease(u / 0.3) end
+                  r = hold
+                  eyeShift = V2(2 * (1 - k), 2)
+                  if u < 0.34 then -- há miệng
+                      local o = Ease(u / 0.22)
+                      want = { eyeW = 8, eyeH = 10, mouthW = 9 + o * 2, mouthH = 2 + o * 8, open = o, cheek = 0.4 }
+                  else -- cắn rồi nhai
+                      if curData.bite ~= n then
+                          curData.bite = n
+                          Burst(origin0 + mouth + V2(3, 2))
+                      end
+                      local chew = (u > 0.46) and math.sin((u - 0.46) * 34) or 0
+                      want = { eyeW = 8, eyeH = 4, mouthW = 8 + math.abs(chew) * 2, mouthH = 2.5 + math.abs(chew) * 2,
+                          chew = chew, cheek = 0.85, closed = (n >= 2 and u > 0.55) and 1 or 0 }
+                      env.Scale(1 + (u < 0.45 and -0.04 or math.abs(chew) * 0.018))
+                  end
+              else -- no nê, mãn nguyện
+                  local k = Ease((t - 7.9) / 0.4)
+                  local pat = math.sin(t * 9) * 2.5
+                  l = l:Lerp(V2(20 - pat, h + 3), k)
+                  r = r:Lerp(V2(42 + pat, h + 3), k)
+                  want = { closed = 1, eyeW = 9, eyeH = 8, mouthW = 11, mouthH = 4, cheek = 1 }
+                  env.Scale(1 + math.sin(math.clamp((t - 7.9) / 1.2, 0, 1) * math.pi) * 0.06)
+                  local rise = math.clamp((t - 8.3) / 1.5, 0, 1)
+                  heart.Visible = t > 8.3
+                  heart.TextTransparency = rise * rise
+                  At(heart, origin0 + V2(56 + math.sin(t * 5) * 3, h + 6 - rise * 12))
+                  if not curData.said then curData.said = true; Say("Ngon quá~", "Yummy~") end
+              end
+              Face(want, dt)
+              curData.carrot = show and { hold = hold, ang = ang, cut = cutLen, scale = scale } or nil
+              return l, r, 3, rz
           end },
         { id = "look", vi = "Ngó quanh", en = "Look around", dur = 3.2,
           weight = function() return 0.2 + T("curiosity") * 3 end,
@@ -3009,22 +3290,22 @@ Assistant.CreatePet = function(env)
           run = function(t, w, h)
               local l = Rest(w, h, t)
               env.Scale(1 + math.sin(math.min(t / 3.4, 1) * math.pi) * 0.05)
-              return l, V2(34 + math.sin(t * 6) * 2, h * 0.85), 3, 17
+              return l, V2(40 + math.sin(t * 6) * 2, h - 2), 3, 14
           end },
         { id = "stretch", vi = "Vươn vai", en = "Stretch", dur = 2.8, expr = "relaxed",
           weight = function() return 0.3 + T("energy") + T("laziness") end,
           run = function(t, w, h)
               local k = math.sin(math.min(t / 2.8, 1) * math.pi)
               env.Scale(1 + k * 0.08)
-              return V2(-10 - k * 14, h * 0.8 - k * 26), V2(w + 10 + k * 14, h * 0.8 - k * 26), 3, 3
+              return V2(8 - k * 18, h + 8 - k * 14), V2(52 + k * 22, h + 8 - k * 6), 3, 3
           end },
         { id = "hands", vi = "Nghịch tay", en = "Play with hands", dur = 3.6,
           weight = function() return 0.3 + T("playfulness") * 2 end,
           run = function(t, w, h)
-              local c = V2(w * 0.5, h + 13)
+              local c = V2(30, h + 10)
               local o = V2(math.cos(t * 7) * 8, math.sin(t * 7) * 5)
               eyeShift = V2(3, 2)
-              return c + o, c - o, 17, 17
+              return c + o, c - o, 14, 14
           end },
         { id = "bored", vi = "Buồn chán", en = "Bored", dur = 3.8, expr = "relaxed",
           weight = function()
@@ -3034,27 +3315,27 @@ Assistant.CreatePet = function(env)
               local l = Rest(w, h, t)
               if not curData.said then curData.said = true; Say("Chán quá à…", "So bored…") end
               eyeShift = V2(math.sin(t) * 3, 2)
-              return l, V2(48, h + 2 + (math.sin(t * 9) > 0.6 and 3 or 0)), 3, 17
+              return l, V2(44, h + (math.sin(t * 9) > 0.6 and 3 or 0)), 3, 14
           end },
         { id = "happy", vi = "Mừng rỡ", en = "Happy clap", dur = 2, expr = "happy",
           weight = function() return T("happiness") * 1.5 end,
           run = function(t, w, h)
               local gap = math.abs(math.sin(t * 12)) * 12
               env.Scale(1 + math.abs(math.sin(t * 8)) * 0.05)
-              return V2(w * 0.5 - 5 - gap, h + 10), V2(w * 0.5 + 5 + gap, h + 10), 17, 17
+              return V2(27 - gap, h + 10), V2(33 + gap, h + 10), 14, 14
           end },
         { id = "hide", vi = "Che mặt mắc cỡ", en = "Hide shyly", dur = 2.8,
           weight = function() return T("shyness") * 2.5 end,
           run = function(t, w, h)
-              local peek = (t > 1.5 and t < 2.3) and 14 or 0
-              return V2(22 - peek, h * 0.5), V2(40 + peek, h * 0.5), 17, 17
+              local peek = (t > 1.5 and t < 2.3) and 7 or 0
+              return V2(20 - peek, h - 2), V2(40 + peek, h - 2), 14, 14
           end },
         { id = "tease", vi = "Trêu chọc", en = "Tease", dur = 2.8, expr = "clumsy",
           weight = function() return T("mischief") * 2.5 end,
           run = function(t, w, h)
               local f = math.sin(t * 14) * 5
               if not curData.said then curData.said = true; Say("Lêu lêu!", "Nyeh nyeh!") end
-              return V2(-12, h * 0.15 + f), V2(w + 12, h * 0.15 - f), 3, 3
+              return V2(-4, h * 0.7 + f), V2(66, h * 0.7 - f), 3, 3
           end },
     }
 
@@ -3063,6 +3344,9 @@ Assistant.CreatePet = function(env)
         local hadExpr = cur.expr
         cur, curData = nil, {}
         HideProps()
+        HideCarrot()
+        ResetFace()
+        heart.Visible = false
         env.Scale(1)
         eyeShift = V2(0, 0)
         if hadExpr and CanExpr() and not A.expanded then env.Expr("normal") end
@@ -3073,6 +3357,10 @@ Assistant.CreatePet = function(env)
     local function StartBehavior(b)
         StopBehavior()
         cur, curT, curData = b, 0, {}
+        if b.custom then
+            env.ClearAmbient()
+            face = { eyeW = 6, eyeH = 10, mouthW = 8, mouthH = 2, closed = 0, open = 0 }
+        end
         table.insert(history, b.id)
         if #history > 3 then table.remove(history, 1) end
         if b.expr and CanExpr() then env.Expr(b.expr) end
@@ -3177,17 +3465,17 @@ Assistant.CreatePet = function(env)
             elseif H.state == "meet" then
                 hand = shoulder + V2(s * 8, -12)
             end
-            H.arms[i].Draw(shoulder, hand, s == H.side or H.grow > 0.05)
+            local arm = H.arms[i]
+            if not arm.ready then arm.ready, arm.s.p = true, hand - c end
+            Spring(arm.s, hand - c, frameDt, 190, 13)
+            arm.Draw(shoulder, c + arm.s.p, s == H.side or H.grow > 0.05, nil, arm.s.v * -0.015, frameDt)
         end
     end
 
     local function DestroyHalf(H)
         H.root:Destroy()
         for _, list in ipairs({ H.arms, H.legs }) do
-            for _, L in ipairs(list) do
-                L.bone:Destroy(); L.palm:Destroy()
-                for _, toe in ipairs(L.toes) do toe:Destroy() end
-            end
+            for _, L in ipairs(list) do L.Destroy() end
         end
     end
 
@@ -3410,7 +3698,7 @@ Assistant.CreatePet = function(env)
     header.Size = UDim2.new(1, -96, 0, 34)
     local petBtn = New("TextButton", {
         Size = UDim2.new(0, 34, 0, 34), Position = UDim2.new(1, -82, 0, 12),
-        BackgroundColor3 = Color3.fromRGB(64, 34, 48), Text = "♥", TextColor3 = SKIN,
+        BackgroundColor3 = Color3.fromRGB(30, 34, 46), Text = "♥", TextColor3 = ACCENT,
         Font = Enum.Font.GothamBold, TextSize = 16, AutoButtonColor = false, ZIndex = 14,
     }, env.expandLayer)
     Corner(petBtn, UDim.new(1, 0))
@@ -3443,7 +3731,7 @@ Assistant.CreatePet = function(env)
         local r = Row(t[2], t[3], 42)
         local value = New("TextLabel", {
             Size = UDim2.new(0, 36, 0, 20), Position = UDim2.new(1, -44, 0, 3), BackgroundTransparency = 1,
-            TextColor3 = SKIN, Font = Enum.Font.GothamBold, TextSize = 11, ZIndex = 32,
+            TextColor3 = ACCENT, Font = Enum.Font.GothamBold, TextSize = 11, ZIndex = 32,
         }, r)
         local bar = New("TextButton", {
             Size = UDim2.new(1, -20, 0, 18), Position = UDim2.new(0, 10, 0, 22),
@@ -3454,7 +3742,7 @@ Assistant.CreatePet = function(env)
             BackgroundColor3 = Color3.fromRGB(45, 52, 70), ZIndex = 32,
         }, bar)
         Corner(track, UDim.new(1, 0))
-        local fill = New("Frame", { BackgroundColor3 = SKIN, ZIndex = 33 }, track)
+        local fill = New("Frame", { BackgroundColor3 = ACCENT, ZIndex = 33 }, track)
         Corner(fill, UDim.new(1, 0))
         local function Show()
             fill.Size = UDim2.new(P[t[1]] / 100, 0, 1, 0)
@@ -3496,7 +3784,7 @@ Assistant.CreatePet = function(env)
         Corner(btn, UDim.new(1, 0))
         local function Show()
             btn.Text = P[o[1]] and "ON" or "OFF"
-            btn.BackgroundColor3 = P[o[1]] and SKIN_D or Color3.fromRGB(45, 52, 70)
+            btn.BackgroundColor3 = P[o[1]] and ACCENT_D or Color3.fromRGB(45, 52, 70)
         end
         Show()
         jan:Connect(btn.MouseButton1Click, function()
@@ -3542,9 +3830,63 @@ Assistant.CreatePet = function(env)
         end
     end)
 
+    -- ───────────────────────── Chuyển động phụ (quán tính từ nhân vật và từ pill)
+    local Players = game:GetService("Players")
+    local motion = { vel = Vector3.new(0, 0, 0), origin = nil, originV = V2(0, 0), phase = 0,
+        idle = { V2(0, 0), V2(0, 0) }, idleAt = 0, spread = { 1, 1 } }
+
+    local function ClampMag(v, m)
+        if v.Magnitude > m then return v.Unit * m end
+        return v
+    end
+
+    local function Inertia(dt, origin, now)
+        local player = Players.LocalPlayer
+        local char = player and player.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local cam = workspace.CurrentCamera
+        local vel = root and root.AssemblyLinearVelocity or Vector3.new(0, 0, 0)
+        local smooth = motion.vel:Lerp(vel, math.min(1, dt * 16))
+        local dv, speed, screenX = smooth - motion.vel, 0, 0
+        motion.vel = smooth
+        local kick = V2(0, 0)
+        if cam then
+            local d = cam.CFrame:VectorToObjectSpace(dv)
+            kick = V2(-d.X - d.Z * 0.35, d.Y * 0.6) * 7
+            local lv = cam.CFrame:VectorToObjectSpace(smooth)
+            screenX = lv.X
+            speed = Vector3.new(smooth.X, 0, smooth.Z).Magnitude
+        end
+        -- pill tự rung, giãn, nảy cũng làm tay vung theo
+        local ov = motion.origin and (origin - motion.origin) / dt or V2(0, 0)
+        motion.origin = origin
+        local ovs = motion.originV:Lerp(ov, math.min(1, dt * 14))
+        kick = ClampMag(kick - (ovs - motion.originV) * 0.6, 70)
+        motion.originV = ovs
+
+        if now >= motion.idleAt then
+            motion.idleAt = now + 1.6 + math.random() * 2.4
+            for i = 1, 2 do
+                motion.idle[i] = V2(math.random(-3, 3), math.random(-2, 3))
+                motion.spread[i] = 0.75 + math.random() * 0.55
+            end
+        end
+        local walk = math.clamp(speed / 16, 0, 1.4)
+        motion.phase = motion.phase + dt * (4 + walk * 6)
+        local offs = {}
+        for i = 1, 2 do
+            local sign = (i == 1) and 1 or -1
+            local sway = V2(math.sin(motion.phase) * sign * 3.5 * walk, -math.abs(math.cos(motion.phase)) * 2 * walk)
+            local breathe = V2(math.sin(now * 1.3 + i * 2) * 0.8, math.sin(now * 2.1 + i) * 1.1)
+            offs[i] = sway + V2(math.clamp(-screenX * 0.22, -5, 5), 0) + (motion.idle[i] + breathe) * (1 - math.min(walk, 1))
+        end
+        return kick, offs
+    end
+
     -- ───────────────────────── Animation Controller
     local function Step(dt, now)
         dt = math.min(dt, 1 / 30)
+        frameDt = dt
         if split then UpdateSplit(dt, now) return end
 
         local origin, size = Origin()
@@ -3562,6 +3904,9 @@ Assistant.CreatePet = function(env)
             return
         end
 
+        origin0 = origin
+        StepCrumbs(dt)
+        if A.mood == "annoyed" or A.mood == "shy" then StopBehavior() end
         UpdateEnvironment(now)
         local busyAmbient = A.ambientMode == "freezing" or A.ambientMode == "sleepy" or A.ambientMode == "clumsy"
         local lt, rt = Rest(w, h, now)
@@ -3574,7 +3919,7 @@ Assistant.CreatePet = function(env)
             eyeShift = V2(behind and 7 or math.sin(envT * 5) * 3, 0)
             pill.Position = UDim2.new(0.5, math.sin(now * 45) * 1.2, 0, 10)
             if envT > 1.4 then
-                rt, rz = V2(behind and w + 20 or w * 0.55, h + 9), 17
+                rt, rz = V2(behind and 74 or 60, h + 7), 14
                 torch.Visible = true
                 beam.Visible = not behind
                 local grow = 26 + math.sin(now * 7) * 3
@@ -3584,13 +3929,13 @@ Assistant.CreatePet = function(env)
         elseif envState == "bright" then
             envT = envT + dt
             torch.Visible = false; beam.Visible = false
-            if envT < 0.9 then rt, rz = V2(34, h * 0.5), 17 end
+            if envT < 0.9 then rt, rz = V2(46, h - 3), 14 end
         elseif cur then
             curT = curT + dt
             if curT >= cur.dur then
                 StopBehavior()
             else
-                lt, rt, lz, rz = cur.run(curT, w, h)
+                lt, rt, lz, rz = cur.run(curT, w, h, dt)
             end
         elseif P.auto and now >= nextAt and A.mood == "normal" and not busyAmbient then
             local b = PickBehavior()
@@ -3598,7 +3943,7 @@ Assistant.CreatePet = function(env)
         end
 
         -- mắt nhìn theo ngón tay (chỉ dịch chuyển, không đổi thiết kế mắt)
-        if lookAt and now < lookUntil and envState ~= "dark" then
+        if lookAt and now < lookUntil and envState ~= "dark" and not (cur and cur.custom) then
             local d = lookAt - (origin + V2(30, h / 2))
             if d.Magnitude > 1 then eyeShift = d.Unit * math.min(3, d.Magnitude / 40) end
         end
@@ -3607,17 +3952,38 @@ Assistant.CreatePet = function(env)
         local k = math.min(1, dt * 10)
         host.Position = UDim2.new(0, cx + (8 + eyeShift.X - cx) * k, 0, cy + (eyeShift.Y - cy) * k)
 
-        local stiff = 140 + T("energy") * 160
-        local shoulderL, shoulderR = V2(7, h * 0.62), V2(w - 7, h * 0.62)
-        Spring(armL.s, lt - shoulderL, dt, stiff, 17)
-        Spring(armR.s, rt - shoulderR, dt, stiff, 17)
-        local handL, handR = origin + shoulderL + armL.s.p, origin + shoulderR + armR.s.p
-        armL.Draw(origin + shoulderL, handL, P.limbs, lz)
-        armR.Draw(origin + shoulderR, handR, P.limbs, rz)
+        local kick, offs = Inertia(dt, origin, now)
+        local shoulderL, shoulderR = V2(14, h - 5), V2(46, h - 5)
+        local active = cur ~= nil or envState ~= "normal"
+        local stiff = (active and 210 or 100) + T("energy") * 60
+        local damp = active and 21 or 9.5
+        if cur and cur.custom then stiff, damp = 420, 36 end
+        local hands = {}
+        for i, arm in ipairs({ armL, armR }) do
+            local shoulder = (i == 1) and shoulderL or shoulderR
+            local target = ((i == 1) and lt or rt) - shoulder
+            if not active then target = target + offs[i] end
+            if not arm.ready then arm.ready, arm.s.p = true, target end
+            arm.s.v = arm.s.v + kick * (active and 0.35 or 1)
+            Spring(arm.s, target, dt, stiff, damp)
+            local rest = arm.s.p - target
+            if rest.Magnitude > 18 and not active then arm.s.p = target + rest.Unit * 18 end
+            arm.spread = arm.spread + (motion.spread[i] - arm.spread) * math.min(1, dt * 4)
+            hands[i] = origin + shoulder + arm.s.p
+        end
+        local handL, handR = hands[1], hands[2]
+        armL.Draw(origin + shoulderL, handL, P.limbs, lz, ClampMag(armL.s.v * -0.025, 6), dt)
+        armR.Draw(origin + shoulderR, handR, P.limbs, rz, ClampMag(armR.s.v * -0.025, 6), dt)
+
+        local car = curData.carrot
+        if car then
+            DrawCarrot(handR + V2(0, -1), car.ang, car.cut, car.scale)
+            if rz == 3 then HideCarrot() end
+        else
+            HideCarrot()
+        end
 
         At(tissue, handR + V2(-3, -4))
-        At(carrot, handR + V2(-4, -8)); carrot.Rotation = -30
-        At(leaf, handR + V2(1, -17))
         At(torch, handR + V2(-5, -2))
         At(beam, handR + V2(-18, -2))
 
@@ -3636,6 +4002,7 @@ Assistant.CreatePet = function(env)
         OnDown = OnDown,
         IsBusy = function() return cur ~= nil or split ~= nil or envState == "dark" end,
         OnClick = function()
+            if cur and cur.custom then return end
             if math.random() < T("shyness") * 0.5 then
                 StartBehavior(FindBehavior("hide"))
             elseif math.random() < 0.3 + T("happiness") * 0.6 then
@@ -4928,6 +5295,14 @@ do
                 Say = ShowChatter,
                 Scale = function(v) if A.pillScale then A.pillScale.Scale = v end end,
                 Close = function() SetExpanded(false) end,
+                ClearAmbient = function()
+                    if A.ambientMode then
+                        A.ambientMode = nil
+                        A.ambientNextAt = os.clock() + 12
+                        HideAllAmbientParticles()
+                        ApplyExpression("normal")
+                    end
+                end,
             })
         end)
 
@@ -4999,7 +5374,7 @@ do
                 -- Idle ambient animations (one at a time)
                 local idleDur = now - A.lastInteract
                 if not A.expanded and A.mood == "normal" and idleDur >= IDLE_DELAY then
-                    if not A.ambientMode and now >= A.ambientNextAt then
+                    if not A.ambientMode and now >= A.ambientNextAt and not (A.petSys and A.petSys.IsBusy()) then
                         A.ambientMode = AMBIENT_LIST[math.random(1, #AMBIENT_LIST)]
                         A.ambientUntil = now + math.random(14, 22)
                         HideAllAmbientParticles()
