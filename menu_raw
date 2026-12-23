@@ -2834,13 +2834,14 @@ Library.Error   = MakeShortcut("error")
 --   • Occasional playful chatter inside the compact pill
 -- ════════════════════════════════════════════════════════════════════
 -- ════════════════════════════════════════════════════════════════════
---  PILL PET: Personality / Behavior / Limbs / Split / Environment / Settings
+--  NERO (PILL PET): Personality / Behavior / Limbs / Split / Environment
 --  Không tạo vòng lặp riêng: chạy chung Heartbeat của Assistant.
 -- ════════════════════════════════════════════════════════════════════
 Assistant.CreatePet = function(env)
     local A, gui, pill = env.A, env.gui, env.pill
     local jan = A.jan
     local V2 = Vector2.new
+    local PET_NAME = "NERO"
     local ACCENT, ACCENT_D = Color3.fromRGB(196, 204, 224), Color3.fromRGB(96, 108, 140)
     local BODY = Color3.fromRGB(7, 8, 12)
 
@@ -2946,7 +2947,7 @@ Assistant.CreatePet = function(env)
         return L
     end
 
-    local rig = New("Frame", { Name = "PetRig", Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, ZIndex = 4 }, gui)
+    local rig = New("Frame", { Name = "NERO_Rig", Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, ZIndex = 4 }, gui)
     local armL, armR = MakeLimb(rig, 3, true), MakeLimb(rig, 3, true)
 
     -- ───────────────────────── Props
@@ -3409,58 +3410,367 @@ Assistant.CreatePet = function(env)
         end
     end
 
-    -- ───────────────────────── Physics + Split
+    -- ───────────────────────── NERO Physics + Pain Split + Rounded Halves
     local function FloorY(h) return gui.AbsoluteSize.Y - h - 16 end
+    local function EaseOutCubic(k) k = math.clamp(k, 0, 1); local inv = 1 - k; return 1 - inv * inv * inv end
+    local function EaseOutBack(k)
+        k = math.clamp(k, 0, 1)
+        local c1 = 1.70158
+        local c3 = c1 + 1
+        return 1 + c3 * ((k - 1) ^ 3) + c1 * ((k - 1) ^ 2)
+    end
+    local function ClampV2(v, maxLen)
+        if v.Magnitude > maxLen then return v.Unit * maxLen end
+        return v
+    end
+
+    local PAIN_COL = Color3.fromRGB(255, 86, 102)
+    local TEAR_COL = Color3.fromRGB(115, 210, 255)
+    local STAR_COL = Color3.fromRGB(255, 232, 128)
+
+    -- Elastic tear bridge & spark burst shown during smooth split snap
+    local bridge = New("Frame", {
+        Name = "NERO_TearBridge", AnchorPoint = V2(0.5, 0.5),
+        Size = UDim2.new(0, 1, 0, 1), BackgroundColor3 = BODY,
+        BorderSizePixel = 0, Visible = false, ZIndex = 19,
+    }, rig)
+    local bridgeCorner = Corner(bridge, UDim.new(0.5, 0))
+    local bridgeStroke = Stroke(bridge, PAIN_COL, 1.2, 0.2)
+
+    local fxDots = {}
+    for i = 1, 14 do
+        fxDots[i] = {
+            f = Box(rig, 4, 4, PAIN_COL, 29),
+            life = 0, maxLife = 0.4, p = V2(0, 0), v = V2(0, 0), grav = 280,
+        }
+    end
+    local function SpawnFx(pos, count, color, speed, grav)
+        local spawned = 0
+        for _, d in ipairs(fxDots) do
+            if d.life <= 0 then
+                spawned = spawned + 1
+                local ang = math.random() * math.pi * 2
+                local spd = speed * (0.45 + math.random() * 0.75)
+                d.life = 0.28 + math.random() * 0.28
+                d.maxLife = d.life
+                d.p = pos
+                d.v = V2(math.cos(ang) * spd, math.sin(ang) * spd - 35)
+                d.grav = grav or 280
+                d.f.BackgroundColor3 = color
+                local sz = 2.5 + math.random() * 2.5
+                d.f.Size = UDim2.new(0, sz, 0, sz)
+                d.f.Visible = true
+                if spawned >= count then break end
+            end
+        end
+    end
+    local function StepFx(dt)
+        for _, d in ipairs(fxDots) do
+            if d.life > 0 then
+                d.life = d.life - dt
+                if d.life <= 0 then
+                    d.f.Visible = false
+                else
+                    d.v = d.v + V2(0, d.grav * dt)
+                    d.p = d.p + d.v * dt
+                    local a = math.clamp(d.life / d.maxLife, 0, 1)
+                    d.f.BackgroundTransparency = 1 - a
+                    At(d.f, d.p)
+                end
+            end
+        end
+    end
+
+    -- Forward declarations for split drag callbacks
+    local GrabHalf, ReleaseHalf, SetPhase, CheckSplit
+    local zones = {}
+    local strainAmt, strainSaid, strainDir = 0, false, 0
 
     local function MakeHalf(side, origin, size)
-        local hw, h = size.X / 2, size.Y
+        local hw = math.max(26, math.floor(size.X * 0.56))
+        local h = size.Y
         local root = New("Frame", {
-            Size = UDim2.new(0, hw, 0, h), BackgroundTransparency = 1, ZIndex = 20,
+            Name = side < 0 and "NERO_Left" or "NERO_Right",
+            Size = UDim2.new(0, hw, 0, h),
+            BackgroundTransparency = 1, ZIndex = 20,
         }, rig)
-        local body = New("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = BODY, ZIndex = 21 }, root)
-        Corner(body, UDim.new(0.5, 0))
-        Stroke(body, WHITE, 1, 0.75)
-        New("Frame", {
-            Size = UDim2.new(0, h / 2, 1, 0), Position = UDim2.new(side < 0 and 1 or 0, side < 0 and -h / 2 or 0, 0, 0),
-            BackgroundColor3 = BODY, BorderSizePixel = 0, ZIndex = 22,
+        -- Clean full-capsule body (NO flat rectangular seam patch!)
+        local body = New("Frame", {
+            Name = "Body", AnchorPoint = V2(0.5, 0.5),
+            Position = UDim2.new(0.5, 0, 0.5, 0),
+            Size = UDim2.new(1, 0, 1, 0),
+            BackgroundColor3 = BODY, BorderSizePixel = 0, ZIndex = 21,
         }, root)
-        local eye = Box(root, 6, 10, WHITE, 24)
-        eye.Visible = true; eye.BackgroundTransparency = 0.05
-        eye.Position = UDim2.new(0.5, -side * 6, 0.5, -1)
-        local mouth = Box(root, 6, 2, WHITE, 24)
-        mouth.Visible = true; mouth.BackgroundTransparency = 0.4
-        mouth.Position = UDim2.new(0.5, -side * (hw / 2 - 5), 0.5, 8)
+        local bodyCorner = Corner(body, UDim.new(0.18, 0))
+        local bodyStroke = Stroke(body, WHITE, 1.15, 0.55)
+
+        -- Subtle highlight blush/bruise inside rounded capsule
+        local blush = Box(body, 7, 4, Color3.fromRGB(255, 110, 130), 22)
+        blush.Visible = false
+        blush.BackgroundTransparency = 0.65
+
+        -- Expressive eye + squeezed pain/cry slashes (> <)
+        local eye = Box(body, 6, 10, WHITE, 24)
+        eye.Visible = true
+        eye.BackgroundTransparency = 0.04
+        local slashA = New("Frame", {
+            AnchorPoint = V2(0.5, 0.5), Size = UDim2.new(0, 7, 0, 2),
+            BackgroundColor3 = WHITE, BorderSizePixel = 0, Visible = false, ZIndex = 25,
+        }, body)
+        Corner(slashA, UDim.new(1, 0))
+        local slashB = New("Frame", {
+            AnchorPoint = V2(0.5, 0.5), Size = UDim2.new(0, 7, 0, 2),
+            BackgroundColor3 = WHITE, BorderSizePixel = 0, Visible = false, ZIndex = 25,
+        }, body)
+        Corner(slashB, UDim.new(1, 0))
+
+        local mouth = Box(body, 7, 2.5, WHITE, 24)
+        mouth.Visible = true
+        mouth.BackgroundTransparency = 0.15
+
+        -- Animated tear pool
+        local tears = {}
+        for i = 1, 4 do
+            tears[i] = {
+                f = Box(rig, 3.5, 4.5, TEAR_COL, 27),
+                life = 0, maxLife = 0.6, p = V2(0, 0), v = V2(0, 0),
+            }
+        end
+        -- Spinning dizzy stars after hitting face on wall
+        local stars = {}
+        for i = 1, 2 do
+            stars[i] = Box(rig, 4, 4, STAR_COL, 28)
+            stars[i].Visible = false
+        end
+
+        -- Generous touch/mouse hitbox so either half can ALWAYS be grabbed
+        local hit = New("TextButton", {
+            Name = "GrabHit", AnchorPoint = V2(0.5, 0.5),
+            Position = UDim2.new(0.5, 0, 0.5, 0),
+            Size = UDim2.new(1, 26, 1, 26),
+            BackgroundTransparency = 1, Text = "", AutoButtonColor = false,
+            Active = true, ZIndex = 28,
+        }, root)
+
         local H = {
-            side = side, root = root, eye = eye, w = hw, h = h,
-            home = origin + V2(side < 0 and 0 or hw, 0),
-            state = "held", t = 0, grow = 0, vel = V2(0, 0),
+            side = side, root = root, body = body, bodyCorner = bodyCorner, bodyStroke = bodyStroke,
+            blush = blush, eye = eye, slashA = slashA, slashB = slashB, mouth = mouth,
+            tears = tears, stars = stars, hit = hit,
+            w = hw, h = h, baseW = hw, baseH = h,
+            home = origin + V2(side < 0 and 0 or (size.X - hw), 0),
+            state = "held", t = 0, grow = 0, morph = 0,
+            vel = V2(0, 0), rot = 0, rotV = 0, scaleX = 1, scaleY = 1,
+            painT = 1.2, flashT = 0.45, stunT = 0, cryDur = 4.0,
+            dir = side, panicFlipAt = 0.35, tearAt = 0, saidCry = false,
             arms = { MakeLimb(rig, 18, true), MakeLimb(rig, 18, true) },
             legs = { MakeLimb(rig, 18, false), MakeLimb(rig, 18, false) },
         }
         H.pos = H.home
+        jan:Connect(hit.InputBegan, function(input)
+            if GrabHalf then GrabHalf(H, input) end
+        end)
         return H
     end
 
-    local function DrawHalf(H, now)
-        H.root.Position = UDim2.new(0, H.pos.X, 0, H.pos.Y)
-        local c = H.pos + V2(H.w / 2, H.h / 2)
-        local moving = H.state == "walk"
+    local function EmitTear(H, sideDir, speed)
+        for _, tr in ipairs(H.tears) do
+            if tr.life <= 0 then
+                tr.life = 0.55 + math.random() * 0.3
+                tr.maxLife = tr.life
+                local c = H.pos + V2(H.w / 2, H.h / 2)
+                tr.p = c + V2(-H.side * 3, -2)
+                tr.v = V2(sideDir * (speed + math.random() * 26), -38 - math.random() * 28)
+                tr.f.Visible = true
+                return
+            end
+        end
+    end
+
+    local function StepTears(H, dt)
+        for _, tr in ipairs(H.tears) do
+            if tr.life > 0 then
+                tr.life = tr.life - dt
+                if tr.life <= 0 then
+                    tr.f.Visible = false
+                else
+                    tr.v = tr.v + V2(0, 260 * dt)
+                    tr.p = tr.p + tr.v * dt
+                    local a = math.clamp(tr.life / tr.maxLife, 0, 1)
+                    tr.f.BackgroundTransparency = 1 - a * 0.95
+                    tr.f.Rotation = math.deg(math.atan2(tr.v.Y, tr.v.X))
+                    At(tr.f, tr.p)
+                end
+            end
+        end
+    end
+
+    local function UpdateHalfVisual(H, now)
+        local dt = frameDt
+        H.painT = math.max(0, H.painT - dt)
+        H.flashT = math.max(0, H.flashT - dt)
+        H.stunT = math.max(0, H.stunT - dt)
+
+        -- Smooth corner rounding morph from cut (0.14) to full capsule (0.5)
+        if H.morph < 1 then
+            H.morph = math.min(1, H.morph + dt * 3.8)
+            local e = EaseOutBack(H.morph)
+            local r = math.clamp(0.14 + 0.36 * e, 0.08, 0.5)
+            H.bodyCorner.CornerRadius = UDim.new(r, 0)
+        else
+            H.bodyCorner.CornerRadius = UDim.new(0.5, 0)
+        end
+
+        -- Stress / pain border flash fades smoothly back to crisp white
+        if H.flashT > 0 or H.state == "wall_hit" or H.painT > 0.35 then
+            local k = math.clamp(math.max(H.flashT / 0.45, H.painT / 1.1), 0, 1)
+            H.bodyStroke.Color = WHITE:Lerp(PAIN_COL, k * 0.85)
+            H.bodyStroke.Transparency = 0.65 - k * 0.45
+        else
+            H.bodyStroke.Color = WHITE
+            H.bodyStroke.Transparency = 0.65
+        end
+
+        -- Smooth squash & stretch recovery
+        local ks = math.min(1, dt * 16)
+        H.scaleX = H.scaleX + (1 - H.scaleX) * ks
+        H.scaleY = H.scaleY + (1 - H.scaleY) * ks
+        H.body.Size = UDim2.new(H.scaleX, 0, H.scaleY, 0)
+
+        -- Position & rotation (with trembling shake during pain / panic / cry)
+        local shakeX, shakeY = 0, 0
+        if H.painT > 0 then
+            local amp = 1.6 * math.clamp(H.painT, 0, 1)
+            shakeX = math.sin(now * 68 + H.side) * amp
+            shakeY = math.cos(now * 57) * amp * 0.7
+        elseif H.state == "panic" then
+            shakeX = math.sin(now * 48) * 1.1
+            shakeY = math.cos(now * 53) * 0.8
+        elseif H.state == "cry" then
+            shakeX = math.sin(now * 26) * 1.2
+            shakeY = math.abs(math.sin(now * 14)) * -1.4
+        end
+
+        local c = H.pos + V2(H.w / 2 + shakeX, H.h / 2 + shakeY)
+        H.root.Position = UDim2.new(0, H.pos.X + shakeX, 0, H.pos.Y + shakeY)
+        H.body.Rotation = H.rot
+
+        -- Facial expression driven by state
+        local eyeX = math.floor((-H.side * 4) * (1 - H.morph * 0.75))
+        local inPain = H.painT > 0.15 or H.state == "wall_hit" or H.state == "cry"
+        local isPanic = H.state == "panic" or H.state == "fall"
+
+        if inPain then
+            H.eye.Visible = false
+            H.slashA.Visible = true
+            H.slashB.Visible = true
+            local sDir = H.side < 0 and 1 or -1
+            H.slashA.Position = UDim2.new(0.5, eyeX, 0.5, -4)
+            H.slashB.Position = UDim2.new(0.5, eyeX, 0.5, 0)
+            H.slashA.Rotation = sDir * 24
+            H.slashB.Rotation = -sDir * 24
+            H.blush.Visible = true
+            H.blush.Position = UDim2.new(0.5, eyeX - H.side * 2, 0.5, 5)
+            H.blush.BackgroundTransparency = H.state == "cry" and 0.4 or 0.55
+            if H.state == "cry" then
+                local sob = math.abs(math.sin(now * 12 + H.side))
+                H.mouth.Size = UDim2.new(0, 7 + sob * 2.5, 0, 4 + sob * 3.5)
+                H.mouth.Position = UDim2.new(0.5, eyeX, 0.5, 8)
+                H.mouth.Rotation = math.sin(now * 20) * 6
+            else
+                H.mouth.Size = UDim2.new(0, 8, 0, 5.5)
+                H.mouth.Position = UDim2.new(0.5, eyeX, 0.5, 8)
+                H.mouth.Rotation = math.sin(now * 38) * 5
+            end
+        elseif isPanic then
+            H.eye.Visible = true
+            H.slashA.Visible = false
+            H.slashB.Visible = false
+            H.blush.Visible = false
+            local wob = math.sin(now * 34 + H.side) * 0.8
+            H.eye.Size = UDim2.new(0, 7.5, 0, 11.5)
+            H.eye.Position = UDim2.new(0.5, eyeX + wob + (H.dir or 0) * 2.5, 0.5, -2)
+            H.eye.Rotation = 0
+            H.mouth.Size = UDim2.new(0, 7.5, 0, 6)
+            H.mouth.Position = UDim2.new(0.5, eyeX + (H.dir or 0) * 1.5, 0.5, 8)
+            H.mouth.Rotation = math.sin(now * 28) * 4
+        elseif H.state == "meet" then
+            H.eye.Visible = true
+            H.slashA.Visible = false
+            H.slashB.Visible = false
+            H.blush.Visible = true
+            H.blush.Position = UDim2.new(0.5, eyeX - H.side * 3, 0.5, 4)
+            H.blush.BackgroundTransparency = 0.5
+            H.eye.Size = UDim2.new(0, 7, 0, 8)
+            H.eye.Position = UDim2.new(0.5, eyeX, 0.5, -1)
+            H.eye.Rotation = 0
+            H.mouth.Size = UDim2.new(0, 8, 0, 3)
+            H.mouth.Position = UDim2.new(0.5, eyeX, 0.5, 7)
+            H.mouth.Rotation = 0
+        else
+            H.eye.Visible = true
+            H.slashA.Visible = false
+            H.slashB.Visible = false
+            H.blush.Visible = false
+            H.eye.Size = UDim2.new(0, 6, 0, 10)
+            H.eye.Position = UDim2.new(0.5, eyeX, 0.5, -1)
+            H.eye.Rotation = 0
+            H.mouth.Size = UDim2.new(0, 6.5, 0, 2)
+            H.mouth.Position = UDim2.new(0.5, eyeX, 0.5, 8)
+            H.mouth.Rotation = 0
+        end
+
+        -- Dizzy stars orbit above head right after faceplant
+        for i, st in ipairs(H.stars) do
+            if H.stunT > 0 then
+                st.Visible = true
+                local a = now * 9 + i * math.pi
+                At(st, c + V2(math.cos(a) * 13, -H.h / 2 - 8 + math.sin(a) * 4))
+                st.BackgroundTransparency = math.clamp(1 - H.stunT * 1.4, 0, 1)
+            else
+                st.Visible = false
+            end
+        end
+
+        -- Tear emission on acute pain or crying
+        if (H.state == "cry" or H.painT > 0.45) and now >= H.tearAt then
+            H.tearAt = now + (H.state == "cry" and 0.14 or 0.22)
+            EmitTear(H, (math.random() < 0.5 and -1 or 1), H.state == "cry" and 28 or 45)
+        end
+        StepTears(H, dt)
+
+        -- Arms & legs
+        local running = H.state == "panic"
+        local walking = H.state == "walk"
+        local moving = running or walking
+        local freq = running and 24 or 11
+        local legLen = (running and 11 or 9) * H.grow
         for i, s in ipairs({ -1, 1 }) do
-            local swing = moving and math.sin(now * 11 + i * math.pi) or 0
-            local hip = c + V2(s * H.w * 0.22, H.h / 2 - 2)
-            local foot = hip + V2(swing * 5, (10 - math.max(0, swing) * 4) * H.grow)
-            H.legs[i].Draw(hip, foot, H.grow > 0.05)
-            local shoulder = c + V2(s * (H.w / 2 - 3), 3)
+            local swing = moving and math.sin(now * freq + i * math.pi) or 0
+            local hip = c + V2(s * H.w * 0.22, H.h / 2 - 3)
+            local foot = hip + V2(swing * (running and 8 or 5), legLen - math.max(0, swing) * (running and 6 or 3.5))
+            if H.state == "cry" then
+                foot = hip + V2(s * 5 + math.sin(now * 16 + i) * 3, 5 * H.grow)
+            end
+            H.legs[i].Draw(hip, foot, H.grow > 0.05 or H.state == "panic" or H.state == "cry")
+
+            local shoulder = c + V2(s * (H.w / 2 - 3), 2)
             local hand = shoulder + V2(s * 9, 7 - swing * 5)
             if H.state == "fall" or H.state == "held" then
-                hand = shoulder + V2(s * 10, -6 + math.sin(now * 13 + i) * 4)
+                hand = shoulder + V2(s * 12, -8 + math.sin(now * 19 + i) * 5)
+            elseif H.state == "panic" then
+                hand = shoulder + V2(s * 12, -10 + math.sin(now * 26 + i * math.pi) * 7)
+            elseif H.state == "wall_hit" then
+                hand = shoulder + V2(s * 14, -4 + math.sin(now * 32 + i) * 3)
+            elseif H.state == "cry" then
+                -- Wiping tears / curling up on floor
+                hand = shoulder + V2(s * (4 + math.sin(now * 12 + i) * 2.5), -3 + math.cos(now * 14) * 2.5)
             elseif H.state == "meet" then
                 hand = shoulder + V2(s * 8, -12)
             end
             local arm = H.arms[i]
             if not arm.ready then arm.ready, arm.s.p = true, hand - c end
-            Spring(arm.s, hand - c, frameDt, 190, 13)
-            arm.Draw(shoulder, c + arm.s.p, s == H.side or H.grow > 0.05, nil, arm.s.v * -0.015, frameDt)
+            Spring(arm.s, hand - c, dt, 220, 14)
+            arm.Draw(shoulder, c + arm.s.p, s == H.side or H.grow > 0.05 or running or H.state == "cry", nil, arm.s.v * -0.015, dt)
         end
     end
 
@@ -3469,13 +3779,29 @@ Assistant.CreatePet = function(env)
         for _, list in ipairs({ H.arms, H.legs }) do
             for _, L in ipairs(list) do L.Destroy() end
         end
+        for _, tr in ipairs(H.tears) do tr.f:Destroy() end
+        for _, st in ipairs(H.stars) do st:Destroy() end
+    end
+
+    local function ResetPillStrainVisual()
+        if pill.Parent then
+            pill.Position = UDim2.new(0.5, 0, 0, 10)
+            if A.pillScale then A.pillScale.Scale = 1 end
+            if A.pillStroke then
+                A.pillStroke.Color = WHITE
+                A.pillStroke.Transparency = 0.8
+            end
+        end
+        strainAmt, strainSaid, strainDir = 0, false, 0
     end
 
     local function EndSplit(celebrate)
         if not split then return end
         DestroyHalf(split[-1]); DestroyHalf(split[1])
         split = nil
+        bridge.Visible = false
         table.clear(fingers)
+        ResetPillStrainVisual()
         if pill.Parent then pill.Visible = true end
         if celebrate then
             env.Scale(0.82)
@@ -3486,50 +3812,169 @@ Assistant.CreatePet = function(env)
             end)
             env.Expr("happy")
             A.mood, A.moodUntil = "happy", os.clock() + 2
-            Say("Liền lại rồi!", "Back together!")
+            Say(PET_NAME .. " liền lại rồi!", PET_NAME .. " is back together!")
             StartBehavior(FindBehavior("happy"))
         end
     end
 
-    local zones = {}
-    local function BeginSplit()
-        local origin, size = Origin()
-        StopBehavior()
-        HideProps()
-        split = { [-1] = MakeHalf(-1, origin, size), [1] = MakeHalf(1, origin, size), phase = "free", t = 0 }
-        pill.Visible = false
-        for _, z in pairs(zones) do z.Visible = false end
-        armL.Hide(); armR.Hide()
-        for _, f in pairs(fingers) do split[f.side].finger = f end
-    end
-
-    local function SetPhase(name)
+    SetPhase = function(name)
+        if not split then return end
         split.phase, split.t = name, 0
         for _, s in ipairs({ -1, 1 }) do split[s].from = split[s].pos end
     end
 
-    local function ReleaseHalf(H)
-        H.finger = nil
-        local other = split[-H.side]
-        if other.state == "pending" and not other.finger then
-            SetPhase("return")
-        else
-            H.state, H.t = "pending", 0
+    local function BeginSplit()
+        local origin, size = Origin()
+        local now = os.clock()
+        StopBehavior()
+        HideProps()
+        ResetFace()
+        ResetPillStrainVisual()
+        split = {
+            [-1] = MakeHalf(-1, origin, size),
+            [1] = MakeHalf(1, origin, size),
+            phase = "free", t = 0,
+            bridgeLife = 0.24,
+            noMergeUntil = now + 5.0,
+        }
+        -- Small juicy separation pop + pain fx
+        local mid = origin + V2(size.X / 2, size.Y / 2)
+        SpawnFx(mid, 10, PAIN_COL, 110, 260)
+        SpawnFx(mid, 4, WHITE, 85, 220)
+        Say("Áaaa! " .. PET_NAME .. " bị tách rồi!", "Aaaah! " .. PET_NAME .. " split apart!")
+
+        pill.Visible = false
+        for _, z in pairs(zones) do z.Visible = false end
+        armL.Hide(); armR.Hide()
+
+        for _, s in ipairs({ -1, 1 }) do
+            local H = split[s]
+            H.scaleX, H.scaleY = 1.24, 0.78
+            H.vel = V2(s * 120, -65)
+            H.morph = 0
+            H.painT = 1.2
+            H.flashT = 0.55
+            EmitTear(H, s, 40)
         end
+
+        for _, f in pairs(fingers) do
+            if f.side and split[f.side] then
+                local H = split[f.side]
+                H.finger = f
+                f.half = H
+                f.grabOffset = H.pos - f.pos
+                H.state = "held"
+            end
+        end
+    end
+
+    GrabHalf = function(H, input)
+        if not split or A.expanded then return end
+        if input.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+        if H.finger and H.finger.input == input then return end
+        local now = os.clock()
+        -- If player grabs a half during meet or return, CANCEL merge immediately!
+        if split.phase ~= "free" then
+            split.phase = "free"
+            split.t = 0
+            local other = split[-H.side]
+            if other and not other.finger and other.state == "meet" then
+                other.state = "fall"
+                other.vel = V2(-H.side * 90, -140)
+                other.rot = 0
+            end
+        end
+        -- Clear stale finger on this half
+        if H.finger then
+            fingers[H.finger.input] = nil
+            H.finger = nil
+        end
+        local p = V2(input.Position.X, input.Position.Y)
+        local f = {
+            input = input, side = H.side, half = H,
+            start = p, pos = p, lastPos = p, vel = V2(0, 0),
+            grabOffset = H.pos - p,
+        }
+        fingers[input] = f
+        H.finger = f
+        H.state = "held"
+        H.t = 0
+        H.rot = 0
+        H.rotV = 0
+        H.stunT = 0
+        H.scaleX, H.scaleY = 1.14, 0.88
+        -- Keep them separated so user can drag half away without merging
+        split.noMergeUntil = math.max(split.noMergeUntil or 0, now + 4.5)
+    end
+
+    ReleaseHalf = function(H, f)
+        local now = os.clock()
+        local throwV = f and ClampV2(f.vel or V2(0, 0), 920) or V2(0, 0)
+        H.finger = nil
+        H.state = "fall"
+        H.t = 0
+        H.vel = throwV
+        H.rotV = math.clamp(throwV.X * 0.28, -220, 220)
+        H.saidCry = false
+        -- Both halves always drop and stay apart (never auto-merge instantly on release)
+        if split then
+            split.noMergeUntil = math.max(split.noMergeUntil or 0, now + 4.5)
+        end
+    end
+
+    local function TriggerWallHit(H, sideDir)
+        H.state = "wall_hit"
+        H.t = 0
+        H.flashT = 0.55
+        H.painT = 1.15
+        H.stunT = 1.55
+        H.scaleX, H.scaleY = 0.62, 1.38 -- comic faceplant squash!
+        H.vel = V2(-sideDir * 135, -185)
+        H.rotV = -sideDir * 240
+        local impactPos = H.pos + V2(sideDir > 0 and H.w or 0, H.h / 2)
+        SpawnFx(impactPos, 8, PAIN_COL, 130, 300)
+        SpawnFx(impactPos, 4, STAR_COL, 95, 180)
+        EmitTear(H, -sideDir, 45)
+        EmitTear(H, -sideDir * 0.5, 35)
     end
 
     local function UpdateSplit(dt, now)
         local maxX = gui.AbsoluteSize.X
         split.t = split.t + dt
+        StepFx(dt)
         local a, b = split[-1], split[1]
+
+        -- Stretchable tear bridge fades out right after separation
+        if split.bridgeLife and split.bridgeLife > 0 then
+            split.bridgeLife = split.bridgeLife - dt
+            local k = math.clamp(split.bridgeLife / 0.24, 0, 1)
+            local ca = a.pos + V2(a.w / 2, a.h / 2)
+            local cb = b.pos + V2(b.w / 2, b.h / 2)
+            local d = cb - ca
+            local dist = d.Magnitude
+            if dist > 4 and k > 0 then
+                bridge.Visible = true
+                bridge.Size = UDim2.new(0, math.max(6, dist - a.w * 0.65), 0, math.max(2, a.h * 0.55 * k))
+                bridge.Rotation = math.deg(math.atan2(d.Y, d.X))
+                bridge.BackgroundTransparency = 1 - k * 0.85
+                bridgeStroke.Transparency = 1 - k * 0.7
+                At(bridge, (ca + cb) * 0.5)
+            else
+                bridge.Visible = false
+            end
+        else
+            bridge.Visible = false
+        end
+
         if split.phase == "return" then
-            local k = math.min(split.t / 0.5, 1)
-            local e = k * k * (3 - 2 * k)
+            local k = math.min(split.t / 0.52, 1)
+            local e = EaseOutCubic(k)
             for _, H in ipairs({ a, b }) do
                 H.state = "meet"
                 H.grow = H.grow * (1 - e)
-                H.pos = H.from:Lerp(H.home, e) - V2(0, math.sin(k * math.pi) * 40)
-                DrawHalf(H, now)
+                H.rot = H.rot * (1 - e)
+                H.pos = H.from:Lerp(H.home, e) - V2(0, math.sin(k * math.pi) * 42)
+                UpdateHalfVisual(H, now)
             end
             if k >= 1 then EndSplit(true) end
             return
@@ -3539,10 +3984,11 @@ Assistant.CreatePet = function(env)
             local k = math.min(split.t / 0.35, 1)
             for _, H in ipairs({ a, b }) do
                 local tx = mid + (H.side < 0 and -H.w / 2 or H.w / 2)
+                H.rot = 0
                 H.pos = V2(H.from.X + (tx - H.from.X) * k, FloorY(H.h) - hop)
-                DrawHalf(H, now)
+                UpdateHalfVisual(H, now)
             end
-            if split.t > 1.1 then SetPhase("return") end
+            if split.t > 1.05 then SetPhase("return") end
             return
         end
 
@@ -3552,54 +3998,146 @@ Assistant.CreatePet = function(env)
             local f = H.finger
             if f and (f.input.UserInputState == Enum.UserInputState.Cancel or f.input.UserInputState == Enum.UserInputState.End) then
                 fingers[f.input] = nil
-                ReleaseHalf(H)
-                if split.phase == "return" then return end
+                ReleaseHalf(H, f)
                 f = nil
             end
+
             if f then
-                local target = H.home + (f.pos - f.start)
-                target = V2(math.clamp(target.X, 0, maxX - H.w), math.clamp(target.Y, 0, floor))
+                local offset = f.grabOffset or V2(-H.w / 2, -H.h / 2)
+                local target = f.pos + offset
+                target = V2(math.clamp(target.X, 0, math.max(0, maxX - H.w)), math.clamp(target.Y, 0, floor))
                 local s = { p = H.pos, v = H.vel }
-                Spring(s, target, dt, 320, 24)
+                Spring(s, target, dt, 380, 25)
                 H.pos, H.vel = s.p, s.v
-                local stretch = math.clamp(H.vel.Magnitude / 2200, 0, 0.18)
-                H.root.Size = UDim2.new(0, H.w * (1 + stretch), 0, H.h * (1 - stretch * 0.6))
-            else
-                H.root.Size = UDim2.new(0, H.w, 0, H.h)
-                if H.state == "pending" and H.t > 0.28 then H.state = "fall" end
-                if H.state == "fall" then
-                    H.vel = V2(H.vel.X * 0.99, H.vel.Y + 1500 * dt)
-                    local p = H.pos + H.vel * dt
+                local stretch = math.clamp(H.vel.Magnitude / 2400, 0, 0.2)
+                H.scaleX = 1 + stretch
+                H.scaleY = 1 - stretch * 0.55
+                H.rot = H.rot + (math.clamp(H.vel.X * 0.02, -16, 16) - H.rot) * math.min(1, dt * 12)
+                split.noMergeUntil = math.max(split.noMergeUntil or 0, now + 4.5)
+            elseif H.state == "fall" then
+                H.vel = V2(H.vel.X * 0.992, H.vel.Y + 1550 * dt)
+                H.rot = H.rot + H.rotV * dt
+                local p = H.pos + H.vel * dt
+
+                -- Thrown hard into left/right wall mid-air -> faceplant + cry!
+                if p.X <= 0 and H.vel.X < -190 then
+                    H.pos = V2(0, math.clamp(p.Y, 0, floor))
+                    TriggerWallHit(H, -1)
+                elseif p.X >= maxX - H.w and H.vel.X > 190 then
+                    H.pos = V2(math.max(0, maxX - H.w), math.clamp(p.Y, 0, floor))
+                    TriggerWallHit(H, 1)
+                else
+                    if p.X < 0 or p.X > maxX - H.w then
+                        H.vel = V2(-H.vel.X * 0.5, H.vel.Y)
+                    end
                     if p.Y >= floor then
                         p = V2(p.X, floor)
-                        if H.vel.Y > 140 then
-                            H.vel = V2(H.vel.X * 0.6, -H.vel.Y * 0.42)
+                        if H.vel.Y > 160 then
+                            H.vel = V2(H.vel.X * 0.72, -H.vel.Y * 0.36)
+                            H.scaleX, H.scaleY = 1.24, 0.78
                         else
-                            H.vel, H.state, H.t = V2(0, 0), "walk", 0
-                            H.dir = -H.side
+                            -- Landed! Immediately panic and run wildly!
+                            H.state = "panic"
+                            H.t = 0
+                            H.rot = 0
+                            H.rotV = 0
+                            H.dir = math.abs(H.vel.X) > 40 and (H.vel.X >= 0 and 1 or -1) or (math.random() < 0.5 and -1 or 1)
+                            H.panicFlipAt = now + 0.55 + math.random() * 0.75
+                            H.vel = V2(H.dir * 190, 0)
+                            H.grow = math.max(H.grow, 0.35)
+                            H.painT = math.max(H.painT, 0.5)
+                            Say("Áaa chạy loạn xạ!!", "Aaah run away!!")
                         end
                     end
-                    if p.X < 0 or p.X > maxX - H.w then H.vel = V2(-H.vel.X * 0.5, H.vel.Y) end
-                    H.pos = V2(math.clamp(p.X, 0, maxX - H.w), p.Y)
-                elseif H.state == "walk" then
-                    H.grow = math.min(1, H.grow + dt * 2.5)
-                    local other = split[-H.side]
-                    local vx = 0
-                    if H.t > 0.7 then
-                        if other.state == "walk" then
-                            vx = (other.pos.X > H.pos.X) and 75 or -75
-                        else
-                            if H.pos.X <= 4 then H.dir = 1 elseif H.pos.X >= maxX - H.w - 4 then H.dir = -1 end
-                            vx = H.dir * 45
-                        end
-                    end
-                    H.pos = V2(math.clamp(H.pos.X + vx * dt, 0, maxX - H.w), floor - math.abs(math.sin(now * 11)) * 2)
+                    H.pos = V2(math.clamp(p.X, 0, math.max(0, maxX - H.w)), p.Y)
                 end
+            elseif H.state == "panic" then
+                H.grow = math.min(1, H.grow + dt * 4.5)
+                -- Wild erratic direction flips mid-run
+                if now >= H.panicFlipAt and H.pos.X > 36 and H.pos.X < maxX - H.w - 36 then
+                    H.dir = -H.dir
+                    H.panicFlipAt = now + 0.5 + math.random() * 0.85
+                    H.scaleX, H.scaleY = 0.86, 1.18
+                end
+                local speed = 175 + math.sin(now * 9 + H.side * 2) * 45
+                local nx = H.pos.X + H.dir * speed * dt
+                local hop = math.abs(math.sin(now * 19 + H.side)) * 6.5
+                H.rot = H.dir * (9 + math.sin(now * 24) * 5)
+
+                -- Slamming face into wall while panicking -> wall_hit & roll out crying!
+                if nx <= 0 then
+                    H.pos = V2(0, floor - hop)
+                    TriggerWallHit(H, -1)
+                elseif nx >= maxX - H.w then
+                    H.pos = V2(math.max(0, maxX - H.w), floor - hop)
+                    TriggerWallHit(H, 1)
+                else
+                    H.pos = V2(nx, floor - hop)
+                end
+            elseif H.state == "wall_hit" then
+                H.vel = V2(H.vel.X * 0.98, H.vel.Y + 1450 * dt)
+                H.rot = H.rot + H.rotV * dt
+                local p = H.pos + H.vel * dt
+                if p.X < 0 or p.X > maxX - H.w then
+                    H.vel = V2(-H.vel.X * 0.45, H.vel.Y)
+                end
+                if p.Y >= floor then
+                    -- Hit the ground and roll over crying!
+                    p = V2(p.X, floor + 4)
+                    H.state = "cry"
+                    H.t = 0
+                    H.vel = V2(0, 0)
+                    H.rotTarget = (H.side < 0 and -84 or 84)
+                    H.cryDur = 3.8 + math.random() * 1.1
+                    H.scaleX, H.scaleY = 1.28, 0.74
+                    if not H.saidCry then
+                        H.saidCry = true
+                        Say("Hu hu… đập mặt đau quá 😭", "Wahhh… my face 😭")
+                    end
+                end
+                H.pos = V2(math.clamp(p.X, 0, math.max(0, maxX - H.w)), p.Y)
+            elseif H.state == "cry" then
+                H.grow = math.min(1, H.grow + dt * 2.5)
+                -- Roll gently back & forth on the floor while sobbing
+                local roll = math.sin(now * 5.2 + H.side) * 10
+                local wantRot = (H.rotTarget or (H.side * 84)) + roll
+                H.rot = H.rot + (wantRot - H.rot) * math.min(1, dt * 8)
+                local sob = math.abs(math.sin(now * 11 + H.side))
+                H.scaleX = 1 + sob * 0.08
+                H.scaleY = 1 - sob * 0.07
+                H.pos = V2(H.pos.X, floor + 4 - sob * 2.5)
+                if H.t >= (H.cryDur or 4.0) then
+                    H.state = "walk"
+                    H.t = 0
+                    H.dir = -H.side
+                    H.saidCry = false
+                end
+            elseif H.state == "walk" then
+                H.grow = math.min(1, H.grow + dt * 2.5)
+                H.rot = H.rot + (0 - H.rot) * math.min(1, dt * 10)
+                local other = split[-H.side]
+                local vx = 0
+                local canApproach = (not other.finger) and other.state == "walk" and (now >= (split.noMergeUntil or 0))
+                if canApproach then
+                    vx = (other.pos.X > H.pos.X) and 72 or -72
+                else
+                    -- Wander gently without merging while separated/cooldown active
+                    if H.pos.X <= 12 then H.dir = 1 elseif H.pos.X >= maxX - H.w - 12 then H.dir = -1 end
+                    vx = H.dir * 38
+                end
+                H.pos = V2(math.clamp(H.pos.X + vx * dt, 0, math.max(0, maxX - H.w)), floor - math.abs(math.sin(now * 11)) * 2)
             end
-            DrawHalf(H, now)
+
+            UpdateHalfVisual(H, now)
         end
-        if a.state == "walk" and b.state == "walk" and a.grow >= 1 and b.grow >= 1
-            and math.abs((b.pos.X) - (a.pos.X)) <= a.w + 8 then
+
+        -- ONLY merge when neither half is grabbed, both calmed down to walk, AND noMerge cooldown expired
+        if split.phase == "free"
+            and not a.finger and not b.finger
+            and a.state == "walk" and b.state == "walk"
+            and a.grow >= 1 and b.grow >= 1
+            and now >= (split.noMergeUntil or 0)
+            and math.abs(b.pos.X - a.pos.X) <= a.w + 8 then
             SetPhase("meet")
         end
     end
@@ -3610,8 +4148,27 @@ Assistant.CreatePet = function(env)
         return input.Position.X < center and -1 or 1
     end
 
+    local function FindHalfAt(p)
+        if not split then return nil end
+        local best, bestDist = nil, 46
+        for _, s in ipairs({ -1, 1 }) do
+            local H = split[s]
+            local c = H.pos + V2(H.w / 2, H.h / 2)
+            local d = (p - c).Magnitude
+            if d < bestDist then
+                best, bestDist = H, d
+            end
+        end
+        return best
+    end
+
     local function OnDown(input, fromPill)
-        if A.expanded or split then return end
+        if A.expanded then return end
+        if split then
+            local H = FindHalfAt(V2(input.Position.X, input.Position.Y))
+            if H then GrabHalf(H, input) end
+            return
+        end
         if input.UserInputType ~= Enum.UserInputType.Touch then
             if fromPill then env.Begin(input) end
             return
@@ -3628,7 +4185,7 @@ Assistant.CreatePet = function(env)
         end
         if count >= 2 or (count == 1 and not opposite) then return end
         local p = V2(input.Position.X, input.Position.Y)
-        fingers[input] = { input = input, side = side, start = p, pos = p }
+        fingers[input] = { input = input, side = side, start = p, pos = p, lastPos = p, vel = V2(0, 0) }
         if count == 0 then
             if fromPill then env.Begin(input) end
         else
@@ -3636,14 +4193,31 @@ Assistant.CreatePet = function(env)
         end
     end
 
-    local function CheckSplit()
+    CheckSplit = function()
         local l, r
         for _, f in pairs(fingers) do
             if f.side < 0 then l = f else r = f end
         end
         if l and r then
             local dl, dr = l.pos.X - l.start.X, r.pos.X - r.start.X
-            if dl < -8 and dr > 8 and dr - dl > 30 then BeginSplit() end
+            local pull = math.max(0, dr - dl)
+            if dl < -2 and dr > 2 and pull > 4 then
+                strainAmt = math.clamp(pull / 46, 0, 1)
+                strainDir = (dr + dl) * 0.25
+                if strainAmt > 0.35 and not strainSaid then
+                    strainSaid = true
+                    Say("Á! Đau… đừng kéo " .. PET_NAME .. "!!", "Ow! Stop pulling " .. PET_NAME .. "!!")
+                end
+                if dl < -10 and dr > 10 and pull >= 44 then
+                    BeginSplit()
+                end
+            else
+                strainAmt = 0
+                strainSaid = false
+            end
+        else
+            strainAmt = 0
+            strainSaid = false
         end
     end
 
@@ -3658,7 +4232,12 @@ Assistant.CreatePet = function(env)
         end
         local f = fingers[input]
         if f then
-            f.pos = V2(input.Position.X, input.Position.Y)
+            local np = V2(input.Position.X, input.Position.Y)
+            local dt = math.max(frameDt, 1 / 120)
+            local rawV = (np - (f.lastPos or np)) / dt
+            f.vel = (f.vel or V2(0, 0)):Lerp(rawV, 0.45)
+            f.lastPos = np
+            f.pos = np
             if not split then CheckSplit() end
         end
     end)
@@ -3670,8 +4249,11 @@ Assistant.CreatePet = function(env)
         local f = fingers[input]
         if not f then return end
         fingers[input] = nil
-        if split and split.phase == "free" and split[f.side].finger == f then
-            ReleaseHalf(split[f.side])
+        if split and f.half and f.half.finger == f then
+            ReleaseHalf(f.half, f)
+        elseif not split then
+            strainAmt = 0
+            strainSaid = false
         end
     end)
 
@@ -3896,6 +4478,29 @@ Assistant.CreatePet = function(env)
 
         origin0 = origin
         StepCrumbs(dt)
+        StepFx(dt)
+
+        -- Pre-split two-finger pain strain animation on pill before it snaps!
+        if strainAmt > 0.01 then
+            local jit = math.sin(now * 68) * (1 + strainAmt * 3.8)
+            pill.Position = UDim2.new(0.5, strainDir + jit, 0, 10 + math.cos(now * 55) * strainAmt * 1.4)
+            if A.pillScale then
+                A.pillScale.Scale = 1 + strainAmt * 0.16
+            end
+            if A.pillStroke then
+                A.pillStroke.Color = WHITE:Lerp(PAIN_COL, strainAmt * 0.92)
+                A.pillStroke.Transparency = 0.72 - strainAmt * 0.5
+            end
+            Face({
+                eyeW = 4.5, eyeH = 2.5,
+                mouthW = 8 + strainAmt * 5, mouthH = 3 + strainAmt * 5,
+                open = strainAmt, cheek = strainAmt * 0.8,
+                chew = math.sin(now * 44) * strainAmt * 0.6,
+            }, dt)
+        elseif faceUsed and not (cur and cur.custom) then
+            ResetFace()
+            ResetPillStrainVisual()
+        end
         if A.mood == "annoyed" or A.mood == "shy" then StopBehavior() end
         UpdateEnvironment(now)
         local busyAmbient = A.ambientMode == "freezing" or A.ambientMode == "sleepy" or A.ambientMode == "clumsy"
@@ -3980,6 +4585,7 @@ Assistant.CreatePet = function(env)
         OnDown = OnDown,
         IsBusy = function() return cur ~= nil or split ~= nil or envState == "dark" end,
         OnClick = function()
+            if strainAmt > 0.05 or split then return end
             if cur and cur.custom then return end
             if math.random() < T("shyness") * 0.5 then
                 StartBehavior(FindBehavior("hide"))
