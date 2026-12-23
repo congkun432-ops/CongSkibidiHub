@@ -2946,6 +2946,7 @@ Assistant.CreatePet = function(env)
         return L
     end
 
+    local rig = New("Frame", { Name = "PetRig", Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, ZIndex = 4 }, gui)
     local armL, armR = MakeLimb(rig, 3, true), MakeLimb(rig, 3, true)
 
     -- ───────────────────────── Props
@@ -2953,13 +2954,6 @@ Assistant.CreatePet = function(env)
     Corner(tissue, UDim.new(0, 3))
     local torch = Box(rig, 14, 7, Color3.fromRGB(150, 160, 180), 17)
     local beam = Box(rig, 30, 30, Color3.fromRGB(255, 238, 150), 16)
-    local shadeL = Box(rig, 15, 11, Color3.fromRGB(25, 25, 35), 16, false)
-    local shadeR = Box(rig, 15, 11, Color3.fromRGB(25, 25, 35), 16, false)
-    local bridge = Box(rig, 6, 2, Color3.fromRGB(255, 205, 90), 16)
-    for _, s in ipairs({ shadeL, shadeR }) do
-        Corner(s, UDim.new(0, 4))
-        Stroke(s, Color3.fromRGB(255, 205, 90), 1, 0)
-    end
     local props = { tissue, torch, beam }
     local function HideProps() for _, p in ipairs(props) do p.Visible = false end end
 
@@ -3403,8 +3397,7 @@ Assistant.CreatePet = function(env)
         if P.environment then
             local s = LightScore()
             -- ngưỡng vào/ra khác nhau để không nhấp nháy
-            if s < 0.3 or (envState == "dark" and s < 0.36) then want = "dark"
-            elseif s > 0.66 or (envState == "bright" and s > 0.6) then want = "bright" end
+            if s < 0.3 or (envState == "dark" and s < 0.36) then want = "dark" end
         end
         if want ~= envPending then envPending, envSince = want, now end
         if envPending ~= envState and now - envSince >= 1.5 then
@@ -3412,8 +3405,7 @@ Assistant.CreatePet = function(env)
             pill.Position = UDim2.new(0.5, 0, 0, 10)
             StopBehavior()
             HideProps()
-            if envState == "dark" then Say("Tối quá… sợ!", "So dark… eek!")
-            elseif envState == "bright" then Say("Chói quá đi!", "Too bright!") end
+            if envState == "dark" then Say("Tối quá… sợ!", "So dark… eek!") end
         end
     end
 
@@ -3508,7 +3500,6 @@ Assistant.CreatePet = function(env)
         pill.Visible = false
         for _, z in pairs(zones) do z.Visible = false end
         armL.Hide(); armR.Hide()
-        shadeL.Visible = false; shadeR.Visible = false; bridge.Visible = false
         for _, f in pairs(fingers) do split[f.side].finger = f end
     end
 
@@ -3899,8 +3890,7 @@ Assistant.CreatePet = function(env)
             StopBehavior()
             HideProps()
             armL.Hide(); armR.Hide()
-            shadeL.Visible = false; shadeR.Visible = false; bridge.Visible = false
-            table.clear(fingers)
+                table.clear(fingers)
             return
         end
 
@@ -3926,10 +3916,6 @@ Assistant.CreatePet = function(env)
                 beam.Size = UDim2.new(0, grow, 0, grow)
                 beam.BackgroundTransparency = 0.6
             end
-        elseif envState == "bright" then
-            envT = envT + dt
-            torch.Visible = false; beam.Visible = false
-            if envT < 0.9 then rt, rz = V2(46, h - 3), 14 end
         elseif cur then
             curT = curT + dt
             if curT >= cur.dur then
@@ -3987,14 +3973,6 @@ Assistant.CreatePet = function(env)
         At(torch, handR + V2(-5, -2))
         At(beam, handR + V2(-18, -2))
 
-        local shades = envState == "bright" and envT > 0.5
-        shadeL.Visible, shadeR.Visible, bridge.Visible = shades, shades, shades
-        if shades then
-            local drop = math.max(0, 0.9 - envT) * 30
-            At(shadeL, origin + V2(22, h / 2 - drop))
-            At(shadeR, origin + V2(40, h / 2 - drop))
-            At(bridge, origin + V2(31, h / 2 - 2 - drop))
-        end
     end
 
     return {
