@@ -1,45 +1,114 @@
 local function RiftIntro(ctx)
+    ctx = ctx or {}
     local New, Corner, Tween = ctx.New, ctx.Corner, ctx.Tween
     local ACCENT, WHITE = ctx.Colors.ACCENT, ctx.Colors.WHITE
-
     local RunService   = game:GetService("RunService")
     local TweenService = game:GetService("TweenService")
-    local TextService  = game:GetService("TextService")
     local Lighting     = game:GetService("Lighting")
 
-    local PURPLE = Color3.fromRGB(150, 90, 255)
-    local PINK   = Color3.fromRGB(255, 120, 215)
-    local VOID   = Color3.fromRGB(9, 6, 24)
-    local BLACK  = Color3.new(0, 0, 0)
-    local TITLE    = ctx.Title or "COURIER CAT"
-    local SUBTITLE = ctx.Subtitle or ""
-    local STEPS    = ctx.Steps or { "Loading...", "Ready!" }
-    local MAX_TIME = ctx.MaxTime or 25
+    local PURPLE    = Color3.fromRGB(150, 90, 255)
+    local CYAN_GLOW = ACCENT:Lerp(Color3.fromRGB(110, 225, 255), 0.35)
+    local VOID      = Color3.fromRGB(8, 4, 22)
+    local DEEP      = Color3.fromRGB(38, 16, 82)
 
-    local ANGLE  = math.rad(-22)
-    local CA, SA = math.cos(ANGLE), math.sin(ANGLE)
-    local SLICES, EDGES = 100, 64
-    local CUT_AT, OPEN_AT, LOAD_END, GROW_TIME = 0.5, 0.7, 3.8, 0.85
-    local E = Enum.EasingStyle
+    local TITLE     = ctx.Title or "COURIER CAT"
+    local SUBTITLE  = ctx.Subtitle or ""
+    local MAX_TIME  = ctx.MaxTime or 25
+    local SKIPPABLE = ctx.Skippable ~= false
+    local STEPS     = ctx.Steps or {
+        "Setting up...",
+        "Connecting to server...",
+        "Downloading data...",
+        "Verifying...",
+        "Building interface...",
+        "Ready!",
+    }
+
+    -- Giữ nguyên thông số không gian cắt chéo vuông vức hiện tại
+    local ANGLE   = math.rad(-22)
+    local CA, SA  = math.cos(ANGLE), math.sin(ANGLE)
+    local N       = 80
+
+    -- Timeline mượt mà (giây)
+    local SLASH_START = 0.25
+    local CUT_AT      = 0.50
+    local OPEN_AT     = 0.90
+    local HOLD_AT     = 1.80
+    local GROW_AT     = 4.55
+    local FULL_AT     = 5.45
+
     local rng = Random.new()
-
     local gui, blur, conn
+    local conns = {}
+    local activeTweens = {}
+    local cleaned = false
+
+    local function TrackTween(inst, info, props)
+        if not inst or not inst.Parent then return nil end
+        local ok, tw = pcall(function()
+            return TweenService:Create(inst, info, props)
+        end)
+        if ok and tw then
+            activeTweens[#activeTweens + 1] = tw
+            tw:Play()
+            return tw
+        end
+        return nil
+    end
+
     local function Cleanup()
-        if conn then conn:Disconnect() conn = nil end
-        if blur then blur:Destroy() blur = nil end
-        if gui then gui:Destroy() gui = nil end
+        if cleaned then return end
+        cleaned = true
+        if conn then
+            pcall(function() conn:Disconnect() end)
+            conn = nil
+        end
+        for _, c in ipairs(conns) do
+            pcall(function() c:Disconnect() end)
+        end
+        table.clear(conns)
+        for _, tw in ipairs(activeTweens) do
+            pcall(function() tw:Cancel() end)
+        end
+        table.clear(activeTweens)
+        if blur then
+            pcall(function() blur:Destroy() end)
+            blur = nil
+        end
+        if gui then
+            pcall(function() gui:Destroy() end)
+            gui = nil
+        end
+    end
+
+    local function Utf8Chars(str)
+        local list = {}
+        local ok = pcall(function()
+            for _, cp in utf8.codes(str) do
+                list[#list + 1] = utf8.char(cp)
+            end
+        end)
+        if not ok then
+            for i = 1, #str do
+                list[#list + 1] = str:sub(i, i)
+            end
+        end
+        return list
     end
 
     local function Run()
         gui = New("ScreenGui", {
             Name = "CyberVibe_Rift_" .. rng:NextInteger(1000, 9999),
-            ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 1000,
+            ResetOnSpawn = false,
+            IgnoreGuiInset = true,
+            DisplayOrder = 1000,
             ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
         })
         ctx.ParentGui(gui)
+
         pcall(function()
             blur = Instance.new("BlurEffect")
-            blur.Name = "CyberVibe_IntroBlur"
+            blur.Name = "CyberVibe_RiftBlur"
             blur.Size = 0
             blur.Parent = Lighting
         end)
@@ -56,458 +125,765 @@ local function RiftIntro(ctx)
             if round then Corner(f, UDim.new(1, 0)) end
             return f
         end
-        local function Full(z, color, transp)
-            local f = Box(z, color, transp)
-            f.AnchorPoint = Vector2.zero
-            f.Size = UDim2.fromScale(1, 1)
-            return f
+
+        local function RingStroke(z, color, thickness, transp, parent)
+            local f = Box(z, WHITE, 1, true, parent)
+            local st = New("UIStroke", {
+                Color = color,
+                Thickness = thickness,
+                Transparency = transp or 1,
+                ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+            }, f)
+            return f, st
         end
+
         local function Place(f, x, y, w, h)
             f.Position = UDim2.fromOffset(x, y)
             f.Size = UDim2.fromOffset(w, h)
         end
-        
-        local function Line(f, x1, y1, x2, y2, thick, extra)
-            local dx, dy = x2 - x1, y2 - y1
-            Place(f, (x1 + x2) / 2, (y1 + y2) / 2, math.sqrt(dx * dx + dy * dy) + (extra or 0), thick)
-            f.Rotation = math.deg(math.atan2(dy, dx))
-        end
+
         local function Ease(a, b, t, style, dir)
             local x = math.clamp((t - a) / (b - a), 0, 1)
-            return TweenService:GetValue(x, style or E.Quint, dir or Enum.EasingDirection.Out)
+            return TweenService:GetValue(x, style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out)
         end
 
-        local dim = Full(1, BLACK, 1)
+        local function Lerp(a, b, alpha)
+            return a + (b - a) * alpha
+        end
+
+        local spaceColors = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, VOID),
+            ColorSequenceKeypoint.new(0.5, DEEP),
+            ColorSequenceKeypoint.new(1, VOID),
+        })
+
+        -- Nền tối & làm mờ mượt mà
+        local dim = Box(1, Color3.new(0, 0, 0), 1)
+        dim.AnchorPoint = Vector2.zero
+        dim.Size = UDim2.fromScale(1, 1)
         dim.Active = true
-        Tween(dim, TweenInfo.new(0.5, E.Sine), { BackgroundTransparency = 0.3 })
-        if blur then Tween(blur, TweenInfo.new(0.9, E.Sine), { Size = 18 }) end
+        TrackTween(dim, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { BackgroundTransparency = 0.42 })
+        if blur then
+            TrackTween(blur, TweenInfo.new(0.85, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { Size = 15 })
+        end
 
-        
+        -- === GIỮ NGUYÊN KHÔNG GIAN CẮT CHÉO VUÔNG VỨC (N = 80 SLICES) ===
         local slices = {}
-        for i = 1, SLICES do
-            slices[i] = Box(2, VOID, 0)
-            slices[i].Rotation = math.deg(ANGLE)
-        end
-
-        local edges = {}
-        for _, side in ipairs({ -1, 1 }) do
-            for i = 1, EDGES do
-                local k = (i - 0.5) / EDGES
-                local base = (side < 0) and ACCENT:Lerp(PURPLE, k) or PURPLE:Lerp(PINK, k)
-                edges[#edges + 1] = {
-                    i = i, side = side,
-                    wide = Box(3, base, 0.88),
-                    glow = Box(4, base, 0.65),
-                    core = Box(5, base:Lerp(WHITE, 0.65), 0),
-                }
+        for i = 1, N do
+            local s = {
+                glow = Box(2, PURPLE, 0.65),
+                edge = Box(3, ACCENT:Lerp(WHITE, 0.55), 0),
+                void = Box(4, WHITE, 0),
+                jitter = rng:NextNumber(0.75, 1.25),
+            }
+            New("UIGradient", { Color = spaceColors, Rotation = 90 }, s.void)
+            for _, f in ipairs({ s.glow, s.edge, s.void }) do
+                f.Rotation = math.deg(ANGLE)
+                f.Visible = false
             end
+            slices[i] = s
         end
 
-        
+        -- Tinh vân dịu nhẹ trôi chậm trong vết cắt
         local nebulae = {}
-        local clouds = {
-            { -0.22,  0.07, 0.36, PURPLE },
-            {  0.24, -0.09, 0.32, ACCENT },
-            {  0.03,  0.02, 0.52, PURPLE:Lerp(PINK, 0.4) },
-        }
-        for _, c in ipairs(clouds) do
-            for k = 1, 6 do
+        for i = 1, 5 do
+            local color = (i % 2 == 0) and ACCENT or PURPLE
+            local ox, oy = rng:NextNumber(-0.24, 0.24), rng:NextNumber(-0.14, 0.14)
+            local speed = rng:NextNumber(0.35, 0.75)
+            local phase = rng:NextNumber(0, math.pi * 2)
+            for k = 1, 3 do
                 nebulae[#nebulae + 1] = {
-                    f = Box(6, c[4], 1, true),
-                    ox = c[1], oy = c[2], size = c[3] * k / 6,
+                    f = Box(5, color, 1, true),
+                    ox = ox, oy = oy,
+                    size = 0.11 * k,
+                    speed = speed,
+                    phase = phase,
                 }
             end
         end
 
+        -- Hệ thống sao nhiều tầng chiều sâu + sao băng lướt qua vết cắt
         local stars = {}
-        for i = 1, 120 do
+        for i = 1, 160 do
+            local layer = (i % 3) + 1
             stars[i] = {
-                f = Box(7, (i % 7 == 0) and ACCENT:Lerp(WHITE, 0.4) or WHITE, 0, true),
+                f = Box(6, (i % 7 == 0) and CYAN_GLOW or ((i % 11 == 0) and PURPLE:Lerp(WHITE, 0.5) or WHITE), 1, true),
                 a = rng:NextNumber(0, math.pi * 2),
                 d = rng:NextNumber(0.03, 1),
-                s = rng:NextNumber(1, 2.6),
-                p = rng:NextNumber(0, math.pi * 2),
+                s = (layer == 1) and rng:NextNumber(1.2, 2.0) or ((layer == 2) and rng:NextNumber(1.8, 2.8) or rng:NextNumber(2.2, 3.4)),
+                spd = 0.018 + layer * 0.012,
+                p = rng:NextNumber(0, 6.28),
             }
         end
 
-       
-        local halos = {}
-        for i = 1, 6 do
-            halos[i] = Box(8, PURPLE:Lerp(ACCENT, i / 6), 0.91 + i * 0.008, true)
+        -- Vài tia sao băng mảnh lướt nhẹ trong không gian
+        local meteors = {}
+        for i = 1, 3 do
+            local mf = Box(6, WHITE, 1, true)
+            New("UIGradient", {
+                Color = ColorSequence.new({
+                    ColorSequenceKeypoint.new(0, CYAN_GLOW),
+                    ColorSequenceKeypoint.new(0.7, WHITE),
+                    ColorSequenceKeypoint.new(1, WHITE),
+                }),
+                Transparency = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0, 1),
+                    NumberSequenceKeypoint.new(0.65, 0.25),
+                    NumberSequenceKeypoint.new(1, 0),
+                }),
+            }, mf)
+            meteors[i] = {
+                f = mf,
+                timer = rng:NextNumber(1.4, 3.6) + (i - 1) * 0.9,
+                active = false,
+                age = 0,
+                dur = 0.65,
+                u0 = 0, v0 = 0,
+                vu = 0, vv = 0,
+                len = 65,
+            }
         end
 
-        local planet = Box(11, WHITE, 0, true)
-        local bands = {
-            { 0.00, ACCENT:Lerp(WHITE, 0.65) },
-            { 0.18, ACCENT },
-            { 0.30, PURPLE:Lerp(WHITE, 0.25) },
-            { 0.40, PURPLE },
-            { 0.50, PINK:Lerp(PURPLE, 0.35) },
-            { 0.58, PURPLE:Lerp(VOID, 0.2) },
-            { 0.70, PINK:Lerp(PURPLE, 0.6) },
-            { 0.82, PURPLE:Lerp(VOID, 0.45) },
-            { 1.00, PURPLE:Lerp(VOID, 0.75) },
-        }
-        local keys = {}
-        for i, b in ipairs(bands) do keys[i] = ColorSequenceKeypoint.new(b[1], b[2]) end
-        New("UIGradient", { Color = ColorSequence.new(keys), Rotation = 78 }, planet)
+        -- === HỆ THỐNG HÀNH TINH TRUNG TÂM HIỆN ĐẠI & MƯỢT MÀ ===
+        local halos = {}
+        for i = 1, 4 do
+            local hCol = (i % 2 == 1) and ACCENT:Lerp(PURPLE, i * 0.2) or PURPLE:Lerp(WHITE, 0.15)
+            halos[i] = Box(7, hCol, 1, true)
+        end
 
-        
-        local shade = Box(12, WHITE, 0, true)
+        -- Sóng năng lượng lan tỏa từ hành tinh khi xuất hiện & khi hoàn tất
+        local pulseRing1, pulseStroke1 = RingStroke(7, ACCENT, 2.2, 1)
+        local pulseRing2, pulseStroke2 = RingStroke(7, PURPLE, 1.8, 1)
+
+        -- Hành tinh chính
+        local planet = Box(9, WHITE, 0, true)
+        planet.ClipsDescendants = true
         New("UIGradient", {
-            Color = ColorSequence.new(VOID),
-            Rotation = 35,
+            Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, ACCENT:Lerp(WHITE, 0.58)),
+                ColorSequenceKeypoint.new(0.32, CYAN_GLOW:Lerp(PURPLE, 0.35)),
+                ColorSequenceKeypoint.new(0.68, PURPLE),
+                ColorSequenceKeypoint.new(1, VOID),
+            }),
+            Rotation = 42,
+        }, planet)
+
+        -- Lớp dải khí quyển mờ nghiêng bên trong hành tinh tạo chiều sâu
+        local bandContainer = New("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromScale(1.35, 1.35),
+            BackgroundTransparency = 1,
+            Rotation = -22,
+            ZIndex = 9,
+        }, planet)
+        local bands = {}
+        for i = 1, 3 do
+            local b = New("Frame", {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.fromScale(0.5, 0.28 + i * 0.18),
+                Size = UDim2.fromScale(1.4, 0.08 + (i % 2) * 0.04),
+                BackgroundColor3 = (i % 2 == 0) and WHITE or VOID,
+                BackgroundTransparency = (i % 2 == 0) and 0.86 or 0.72,
+                BorderSizePixel = 0,
+                ZIndex = 9,
+            }, bandContainer)
+            Corner(b, UDim.new(1, 0))
+            bands[i] = b
+        end
+
+        -- Bóng bán cầu tối (terminator) tạo khối cầu 3D mượt
+        local shadowOverlay = New("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromScale(1, 1),
+            BackgroundColor3 = VOID,
+            BackgroundTransparency = 0,
+            BorderSizePixel = 0,
+            ZIndex = 9,
+        }, planet)
+        Corner(shadowOverlay, UDim.new(1, 0))
+        New("UIGradient", {
             Transparency = NumberSequence.new({
                 NumberSequenceKeypoint.new(0, 1),
-                NumberSequenceKeypoint.new(0.38, 0.95),
-                NumberSequenceKeypoint.new(0.68, 0.35),
-                NumberSequenceKeypoint.new(1, 0.02),
+                NumberSequenceKeypoint.new(0.45, 0.88),
+                NumberSequenceKeypoint.new(0.75, 0.42),
+                NumberSequenceKeypoint.new(1, 0.08),
             }),
-        }, shade)
+            Rotation = 42,
+        }, shadowOverlay)
 
-        
-        local rim = Box(13, WHITE, 1, true)
-        local rimStroke = New("UIStroke", { Color = WHITE, Thickness = 1.5 }, rim)
-        New("UIGradient", {
-            Color = ColorSequence.new(ACCENT:Lerp(WHITE, 0.6), PURPLE),
-            Rotation = 45,
+        -- Viền sáng khí quyển xoay nhẹ quanh hành tinh (rim light hiện đại)
+        local planetStroke = New("UIStroke", {
+            Color = WHITE,
+            Thickness = 1.6,
+            Transparency = 0.35,
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+        }, planet)
+        local rimGrad = New("UIGradient", {
+            Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, WHITE),
+                ColorSequenceKeypoint.new(0.35, CYAN_GLOW),
+                ColorSequenceKeypoint.new(0.7, PURPLE),
+                ColorSequenceKeypoint.new(1, VOID),
+            }),
             Transparency = NumberSequence.new({
-                NumberSequenceKeypoint.new(0, 0),
-                NumberSequenceKeypoint.new(0.55, 0.85),
-                NumberSequenceKeypoint.new(1, 1),
+                NumberSequenceKeypoint.new(0, 0.05),
+                NumberSequenceKeypoint.new(0.4, 0.55),
+                NumberSequenceKeypoint.new(1, 0.92),
             }),
-        }, rimStroke)
+        }, planetStroke)
 
-        local rings = {}
-        for _, cfg in ipairs({
-            { r = 1.62, thick = 0.11,  color = PURPLE:Lerp(WHITE, 0.25), transp = 0.45 },
-            { r = 1.88, thick = 0.025, color = ACCENT:Lerp(WHITE, 0.45), transp = 0.1 },
-        }) do
-            cfg.parts = {}
-            for i = 1, 56 do cfg.parts[i] = Box(10, cfg.color, cfg.transp) end
-            rings[#rings + 1] = cfg
+        -- Vành đai đôi 3D (có phân tầng kích thước & độ sáng theo chiều sâu trước/sau)
+        local ring = {}
+        local RING_COUNT = 104
+        for i = 1, RING_COUNT do
+            local isOuter = (i > 68)
+            local col = isOuter
+                and PURPLE:Lerp(WHITE, rng:NextNumber(0.2, 0.7))
+                or ACCENT:Lerp(WHITE, rng:NextNumber(0.15, 0.9))
+            local r = isOuter and rng:NextNumber(2.05, 2.28) or rng:NextNumber(1.48, 1.88)
+            ring[i] = {
+                f = Box(8, col, 0.2, true),
+                a = (i / (isOuter and 36 or 68)) * math.pi * 2 + rng:NextNumber(-0.04, 0.04),
+                r = r,
+                sz = isOuter and rng:NextNumber(2.0, 3.0) or rng:NextNumber(2.4, 3.8),
+                isOuter = isOuter,
+            }
         end
 
-        local moon = Box(10, Color3.fromRGB(230, 224, 255), 0, true)
-        New("UIGradient", { Color = ColorSequence.new(WHITE, Color3.fromRGB(105, 90, 160)), Rotation = 45 }, moon)
-        local slashGlow = Box(15, ACCENT, 0.6, true)
-        local slash = Box(16, WHITE, 0, true)
-        slashGlow.Rotation, slash.Rotation = math.deg(ANGLE), math.deg(ANGLE)
+        -- Mặt trăng + vệt quỹ đạo (trail) mượt mà
+        local moonTrail = {}
+        local TRAIL_COUNT = 6
+        for i = 1, TRAIL_COUNT do
+            moonTrail[i] = Box(8, CYAN_GLOW:Lerp(WHITE, 0.4), 1, true)
+        end
+        local moon = Box(8, Color3.fromRGB(235, 232, 255), 0, true)
+        New("UIGradient", {
+            Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, WHITE),
+                ColorSequenceKeypoint.new(0.6, Color3.fromRGB(185, 175, 230)),
+                ColorSequenceKeypoint.new(1, DEEP),
+            }),
+            Rotation = 45,
+        }, moon)
+
+        -- === TIA CẮT CHÉO & TIA LỬA ===
+        local slashGlow = Box(10, CYAN_GLOW, 0.45, true)
+        local slash = Box(11, WHITE, 0, true)
 
         local sparks = {}
-        for i = 1, 40 do
+        for i = 1, 44 do
+            local dir = (i % 2 == 0) and 1 or -1
             sparks[i] = {
-                f = Box(16, (i % 2 == 0) and WHITE or ACCENT, 1, true),
-                u = rng:NextNumber(-0.42, 0.42),
-                vu = rng:NextNumber(-150, 150),
-                vv = rng:NextNumber(80, 380) * (i % 2 == 0 and 1 or -1),
-                life = rng:NextNumber(0.5, 1.1),
+                f = Box(11, (i % 3 == 0) and WHITE or ((i % 2 == 0) and CYAN_GLOW or PURPLE:Lerp(WHITE, 0.4)), 1, true),
+                u = rng:NextNumber(-0.48, 0.48),
+                vu = rng:NextNumber(-210, 210),
+                vv = rng:NextNumber(110, 460) * dir,
+                len = rng:NextNumber(8, 18),
+                thick = rng:NextNumber(1.6, 2.8),
             }
         end
 
-        local motes = {}
-        for i = 1, 22 do
-            motes[i] = {
-                f = Box(14, ACCENT:Lerp(PINK, rng:NextNumber()), 1, true),
-                u = rng:NextNumber(-0.34, 0.34),
-                side = (i % 2 == 0) and 1 or -1,
-                phase = rng:NextNumber(),
-                speed = rng:NextNumber(0.25, 0.6),
-                s = rng:NextNumber(2, 4),
-            }
-        end
-        local view = ctx.GetViewport()
-        local k = math.clamp(math.min(view.X, view.Y) / 430, 0.75, 1.3)
-
-        local titleRow = Box(17, WHITE, 1)
-        local chars, total = {}, 0
-        local size, gap = math.floor(30 * k), 4 * k
-        for _, cp in utf8.codes(TITLE) do
-            local ch = utf8.char(cp)
-            local w = TextService:GetTextSize(ch, size, Enum.Font.GothamBlack, Vector2.new(200, 100)).X
-            if ch == " " then w = size * 0.35 end
-            chars[#chars + 1] = { ch = ch, x = total, w = w }
-            total += w + gap
-        end
-        total = math.max(0, total - gap)
-        titleRow.Size = UDim2.fromOffset(total, size + 10)
-        New("UIScale", { Scale = math.min(1, (view.X - 32) / math.max(total, 1)) }, titleRow)
-        for _, c in ipairs(chars) do
-            c.label = New("TextLabel", {
-                AnchorPoint = Vector2.new(0.5, 0.5),
-                Size = UDim2.fromOffset(c.w + 6, size + 10),
-                BackgroundTransparency = 1,
-                Font = Enum.Font.GothamBlack, Text = c.ch, TextSize = size,
-                TextColor3 = WHITE, TextTransparency = 1,
-                TextStrokeColor3 = VOID, TextStrokeTransparency = 1,
-                ZIndex = 17,
-            }, titleRow)
-        end
-
-        local function Text(text, textSize, font, color)
+        -- === PHẦN CHỮ & THANH TIẾN TRÌNH HIỆN ĐẠI ===
+        local function MakeText(text, size, font, color, z)
             return New("TextLabel", {
                 AnchorPoint = Vector2.new(0.5, 0.5),
-                Size = UDim2.new(1, -32, 0, textSize + 8),
+                Size = UDim2.new(1, -24, 0, size + 10),
                 BackgroundTransparency = 1,
-                Font = font, Text = text, TextSize = textSize,
-                TextColor3 = color, TextTransparency = 1,
-                TextStrokeColor3 = VOID, TextStrokeTransparency = 1,
-                ZIndex = 17,
+                Font = font,
+                Text = text,
+                TextSize = size,
+                TextColor3 = color,
+                TextTransparency = 1,
+                TextStrokeColor3 = VOID,
+                TextStrokeTransparency = 1,
+                ZIndex = z or 12,
             }, gui)
         end
-        local sub    = Text(SUBTITLE, math.floor(13 * k), Enum.Font.GothamMedium, ACCENT:Lerp(WHITE, 0.45))
-        local status = Text("", math.floor(11 * k), Enum.Font.GothamMedium, WHITE:Lerp(PURPLE, 0.25))
 
-        local track = Box(17, WHITE, 1, true)
-        local fill = New("Frame", {
-            Size = UDim2.fromScale(0, 1), BorderSizePixel = 0,
-            BackgroundColor3 = WHITE, BackgroundTransparency = 1, ZIndex = 18,
-        }, track)
-        Corner(fill, UDim.new(1, 0))
-        New("UIGradient", { Color = ColorSequence.new(ACCENT, PINK) }, fill)
-        local tip = Box(19, WHITE, 1, true, fill)
-        tip.Position = UDim2.fromScale(1, 0.5)
-        tip.Size = UDim2.fromOffset(7, 7)
+        local title = MakeText("", 30, Enum.Font.GothamBlack, WHITE, 12)
+        New("UIGradient", {
+            Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, WHITE),
+                ColorSequenceKeypoint.new(0.65, WHITE),
+                ColorSequenceKeypoint.new(1, CYAN_GLOW:Lerp(WHITE, 0.45)),
+            }),
+            Rotation = 90,
+        }, title)
+
+        local sub = MakeText(SUBTITLE, 12, Enum.Font.GothamMedium, ACCENT:Lerp(WHITE, 0.52), 12)
+        local status = MakeText("", 11, Enum.Font.Code, WHITE:Lerp(CYAN_GLOW, 0.25), 12)
+
+        -- Thanh tiến trình mảnh hiện đại có ánh sáng chạy (shimmer)
+        local barTrack = Box(12, Color3.fromRGB(28, 22, 54), 1, true)
+        barTrack.Size = UDim2.fromOffset(180, 3)
+        local barStroke = New("UIStroke", {
+            Color = PURPLE,
+            Thickness = 1,
+            Transparency = 1,
+        }, barTrack)
+
+        local barFill = New("Frame", {
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.fromScale(0, 0.5),
+            Size = UDim2.fromScale(0, 1),
+            BackgroundColor3 = ACCENT,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ZIndex = 13,
+        }, barTrack)
+        Corner(barFill, UDim.new(1, 0))
+        New("UIGradient", {
+            Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, PURPLE),
+                ColorSequenceKeypoint.new(0.65, ACCENT),
+                ColorSequenceKeypoint.new(1, WHITE),
+            }),
+        }, barFill)
+
+        local barTip = New("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(1, 0.5),
+            Size = UDim2.fromOffset(7, 7),
+            BackgroundColor3 = WHITE,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ZIndex = 14,
+        }, barFill)
+        Corner(barTip, UDim.new(1, 0))
+
+        local flash = Box(13, WHITE, 1)
+        flash.AnchorPoint = Vector2.zero
+        flash.Size = UDim2.fromScale(1, 1)
 
         local skipped = false
-        if ctx.Skippable ~= false then
-            local skip = New("TextButton", {
-                AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -16, 1, -20),
-                Size = UDim2.fromOffset(88, 36),
-                BackgroundColor3 = WHITE, BackgroundTransparency = 0.9,
-                AutoButtonColor = true, BorderSizePixel = 0,
-                Font = Enum.Font.GothamMedium, Text = "SKIP  ›", TextSize = 12,
-                TextColor3 = WHITE, TextTransparency = 0.2, ZIndex = 20,
+        local skipBtn
+        if SKIPPABLE then
+            skipBtn = New("TextButton", {
+                AnchorPoint = Vector2.new(1, 1),
+                Position = UDim2.new(1, -14, 1, -10),
+                Size = UDim2.fromOffset(84, 30),
+                BackgroundTransparency = 1,
+                AutoButtonColor = false,
+                Font = Enum.Font.GothamMedium,
+                Text = "SKIP  >",
+                TextSize = 11,
+                TextColor3 = WHITE,
+                TextTransparency = 1,
+                ZIndex = 14,
             }, gui)
-            Corner(skip, UDim.new(1, 0))
-            skip.Activated:Connect(function() skipped = true end)
+            conns[#conns + 1] = skipBtn.Activated:Connect(function()
+                skipped = true
+            end)
+            conns[#conns + 1] = skipBtn.MouseEnter:Connect(function()
+                if skipBtn.Parent and not skipped then
+                    TrackTween(skipBtn, TweenInfo.new(0.18), { TextTransparency = 0.05 })
+                end
+            end)
+            conns[#conns + 1] = skipBtn.MouseLeave:Connect(function()
+                if skipBtn.Parent and not skipped then
+                    TrackTween(skipBtn, TweenInfo.new(0.18), { TextTransparency = 0.45 })
+                end
+            end)
+            task.delay(1.0, function()
+                if not cleaned and not skipped and skipBtn.Parent then
+                    TrackTween(skipBtn, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { TextTransparency = 0.45 })
+                end
+            end)
         end
 
-        local flash = Full(19, WHITE, 1)
-        local t, realT, progress = 0, 0, 0
-        local growStart, cut, done = nil, false, false
+        local titleChars = Utf8Chars(TITLE)
+        local lastStepIdx = 0
+        local statusAlphaMul = 1
+        local t, realT = 0, 0
+        local cut, pulsedIn, pulsedOut, done = false, false, false, false
+        local planetPulseAge1, planetPulseAge2 = -1, -1
+        local smoothPct = 0
 
         local function Step(dt)
             realT += dt
             t += dt
-
-            local screen = gui.AbsoluteSize
-            local W, H = screen.X, screen.Y
-            if W < 2 then local v = ctx.GetViewport() W, H = v.X, v.Y end
-            local m, diag = math.min(W, H), math.sqrt(W * W + H * H)
-            local ready = not ctx.IsReady or ctx.IsReady() or realT >= MAX_TIME
-            local goal = Ease(1.1, LOAD_END, t, E.Sine, Enum.EasingDirection.InOut)
-            if not ready then goal = math.min(goal, 0.92) end
-            progress += (goal - progress) * (1 - math.exp(-dt * 9))
-            if not growStart and (skipped or (ready and progress > 0.995)) then
-                growStart = t + (skipped and 0 or 0.25)
+            if skipped and t < GROW_AT then
+                t = GROW_AT
+            end
+            if t >= GROW_AT and not skipped and ctx.IsReady and not ctx.IsReady() and realT < MAX_TIME then
+                t = GROW_AT
             end
 
-            local grow = growStart and Ease(growStart, growStart + GROW_TIME, t, E.Quart, Enum.EasingDirection.In) or 0
+            local size = gui.AbsoluteSize
+            local W, H = size.X, size.Y
+            if W < 2 then
+                local v = ctx.GetViewport()
+                W, H = v.X, v.Y
+            end
+            local m = math.min(W, H)
+            local diag = math.sqrt(W * W + H * H)
 
+            -- Flash & sóng rung êm dịu (damped sine thay vì giật ngẫu nhiên thô)
             if not cut and t >= CUT_AT then
                 cut = true
-                flash.BackgroundTransparency = 0.55
-                Tween(flash, TweenInfo.new(0.5, E.Quad), { BackgroundTransparency = 1 })
+                flash.BackgroundColor3 = WHITE:Lerp(CYAN_GLOW, 0.25)
+                flash.BackgroundTransparency = 0.22
+                TrackTween(flash, TweenInfo.new(0.38, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { BackgroundTransparency = 1 })
             end
 
-            local shake = (t > CUT_AT and t < CUT_AT + 0.35) and (CUT_AT + 0.35 - t) * 16 or 0
-            local cx = W / 2 + math.sin(t * 71) * shake
-            local cy = H / 2 + math.cos(t * 57) * shake
-            local function At(u, v) return cx + CA * u - SA * v, cy + SA * u + CA * v end
+            local shakeX, shakeY = 0, 0
+            if t > CUT_AT and t < CUT_AT + 0.55 then
+                local k = (1 - (t - CUT_AT) / 0.55)
+                local amp = k * k * 14
+                shakeX = math.sin(t * 78) * amp
+                shakeY = math.cos(t * 63) * amp * 0.75
+            end
+            local cx, cy = W / 2 + shakeX, H / 2 + shakeY
+            local function At(u, v)
+                return cx + CA * u - SA * v, cy + SA * u + CA * v
+            end
 
-            local open = Ease(OPEN_AT, OPEN_AT + 1.1, t, E.Quint)
-            local L = diag * 0.9 + diag * 2.1 * grow
-            local breathe = 1 + 0.02 * math.sin(t * 2.4)
-            local half = m * 0.25 * open * breathe + diag * 1.2 * grow
-            local crack = (t > CUT_AT) and 1.5 or 0
+            -- === KHÔNG GIAN CẮT CHÉO VUÔNG VỨC (GIỮ NGUYÊN PHONG CÁCH) ===
+            local open = Ease(OPEN_AT, HOLD_AT, t, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+            local grow = Ease(GROW_AT, FULL_AT, t, Enum.EasingStyle.Quart, Enum.EasingDirection.In)
+            local L = diag * 0.9 + (diag * 2.1) * grow
+            local half = m * 0.25 * open * (1 + 0.022 * math.sin(t * 5.2)) + diag * 1.2 * grow
+            local crack = (t > CUT_AT + 0.05) and 2 or 0
 
             local function HalfAt(u)
                 local x = 2 * u / L
                 if math.abs(x) >= 1 then return 0 end
-                return half * (1 - x * x) ^ 0.95 + crack * (1 - x * x)
-            end
-            local function Point(i, n) 
-                return -L / 2 * math.cos(math.pi * i / n)
+                return half * (1 - x * x) ^ 0.85
             end
 
-            local visible = t > CUT_AT
+            -- Tia cắt chéo đôi (lõi trắng + viền sáng glow)
+            local draw = Ease(SLASH_START, CUT_AT, t, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
+            local len = diag * 0.98 * draw
+            local sx, sy = At(-diag * 0.49 + len / 2, 0)
+            local slashFade = Ease(CUT_AT, OPEN_AT + 0.28, t, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+            local thick = (t < CUT_AT) and 4.5 or math.max(0, 7 * (1 - slashFade))
+            local glowThick = (t < CUT_AT) and 14 or math.max(0, 24 * (1 - slashFade))
+
+            slash.Visible = thick > 0.2
+            slashGlow.Visible = glowThick > 0.2
+            Place(slash, sx, sy, len, thick)
+            Place(slashGlow, sx, sy, len + 18, glowThick)
+            slash.Rotation = math.deg(ANGLE)
+            slashGlow.Rotation = math.deg(ANGLE)
+            slashGlow.BackgroundTransparency = math.clamp(0.45 + slashFade * 0.55, 0, 1)
+
+            -- Render 80 lát cắt vuông vức
+            local w = L / N
             for i, s in ipairs(slices) do
-                local a, b = Point(i - 1, SLICES), Point(i, SLICES)
-                local u = (a + b) / 2
-                s.Visible = visible
-                local x, y = At(u, 0)
-                Place(s, x, y, b - a + 1.5, HalfAt(u) * 2)
-            end
-
-            for _, e in ipairs(edges) do
-                local a, b = Point(e.i - 1, EDGES), Point(e.i, EDGES)
-                local x1, y1 = At(a, e.side * HalfAt(a))
-                local x2, y2 = At(b, e.side * HalfAt(b))
-                local pulse = 0.5 + 0.5 * math.sin(t * 4 - e.i * 0.18 * e.side)
-                e.core.Visible, e.glow.Visible, e.wide.Visible = visible, visible, visible
-                Line(e.core, x1, y1, x2, y2, 2.2, 1.2)
-                Line(e.glow, x1, y1, x2, y2, 7 + 2 * pulse)
-                Line(e.wide, x1, y1, x2, y2, 17 + 5 * pulse)
+                local u = -L / 2 + (i - 0.5) * w
+                local h = HalfAt(u)
+                h = h * (1 + (s.jitter - 1) * (1 - grow)) + crack * (1 - math.abs(2 * u / L))
+                local show = h > 0.5
+                s.glow.Visible, s.edge.Visible, s.void.Visible = show, show, show
+                if show then
+                    local x, y = At(u, 0)
+                    Place(s.glow, x, y, w + 2, h * 2 + 22 + 5 * math.sin(t * 7 + i * 0.6))
+                    Place(s.edge, x, y, w + 2, h * 2 + 5)
+                    Place(s.void, x, y, w + 2, h * 2)
+                end
             end
 
             local function Inside(x, y, pad)
                 local dx, dy = x - cx, y - cy
-                local u, v = dx * CA + dy * SA, -dx * SA + dy * CA
+                local u = dx * CA + dy * SA
+                local v = -dx * SA + dy * CA
                 return math.abs(v) < HalfAt(u) - pad
             end
 
-            for i, n in ipairs(nebulae) do
-                local x = cx + n.ox * m + math.sin(t * 0.6 + n.ox * 9) * 6
-                local y = cy + n.oy * m
-                local d = m * n.size * open * (1 + grow * 3)
-                Place(n.f, x, y, d, d)
-                n.f.BackgroundTransparency = Inside(x, y, d * 0.32) and 0.965 or 1
+            -- Tinh vân trôi dịu nhẹ
+            for _, n in ipairs(nebulae) do
+                local nx = cx + (n.ox + math.sin(t * n.speed + n.phase) * 0.02) * m
+                local ny = cy + (n.oy + math.cos(t * n.speed * 0.8 + n.phase) * 0.015) * m
+                local d = m * n.size * (1 + grow * 3)
+                Place(n.f, nx, ny, d, d)
+                n.f.BackgroundTransparency = Inside(nx, ny, d * 0.35) and 0.935 or 1
             end
 
+            -- Sao nhiều lớp + hiệu ứng warp mượt khi chuyển cảnh
+            local warp = grow * grow * 3.1
             for _, s in ipairs(stars) do
-                s.d += dt * (0.018 + grow * 2.4) * (0.3 + s.d)
+                s.d += dt * (s.spd + warp) * (0.35 + s.d)
                 if s.d > 1 then s.d = 0.03 end
-                local r = s.d * diag * 0.55
-                local x, y = cx + math.cos(s.a) * r, cy + math.sin(s.a) * r
-                s.f.Visible = Inside(x, y, 4)
-                Place(s.f, x, y, s.s + grow * 70 * s.d, s.s)
-                s.f.Rotation = math.deg(s.a)
-                s.f.BackgroundTransparency = 0.35 + 0.35 * math.sin(t * 3 + s.p)
-            end
-
-            
-            local R = m * 0.13 * Ease(OPEN_AT + 0.25, OPEN_AT + 1.45, t, E.Back) * (1 + grow * 4.5)
-            local py = cy + math.sin(t * 1.3) * m * 0.008
-            local alive = R > 1 and grow < 0.85
-            planet.Visible, shade.Visible, rim.Visible, moon.Visible = alive, alive, alive, alive
-            Place(planet, cx, py, R * 2, R * 2)
-            Place(shade, cx, py, R * 2, R * 2)
-            Place(rim, cx, py, R * 2, R * 2)
-            for i, halo in ipairs(halos) do
-                halo.Visible = alive
-                local d = R * (2 + i * 0.17 + 0.03 * math.sin(t * 2 + i * 0.5))
-                Place(halo, cx, py, d, d)
-            end
-
-            local tilt = math.rad(-14)
-            local ct, st = math.cos(tilt), math.sin(tilt)
-            for _, ring in ipairs(rings) do
-                local count = #ring.parts
-                local function RingPoint(j)
-                    local a = j / count * math.pi * 2
-                    local ex, ey = math.cos(a) * R * ring.r, math.sin(a) * R * ring.r * 0.27
-                    return cx + ex * ct - ey * st, py + ex * st + ey * ct
-                end
-                for i, part in ipairs(ring.parts) do
-                    local x1, y1 = RingPoint(i - 1)
-                    local x2, y2 = RingPoint(i)
-                    local a = (i - 0.5) / count * math.pi * 2
-                    part.Visible = alive
-                    part.ZIndex = math.sin(a) > 0 and 14 or 10
-                    part.BackgroundTransparency = math.clamp(ring.transp + 0.18 * math.sin(a - t * 2.2), 0, 0.9)
-                    Line(part, x1, y1, x2, y2, math.max(1, R * ring.thick))
+                local r = s.d * diag * 0.56
+                local x = cx + math.cos(s.a) * r
+                local y = cy + math.sin(s.a) * r
+                local show = Inside(x, y, 2)
+                s.f.Visible = show
+                if show then
+                    local streak = s.s + grow * 72 * s.d
+                    Place(s.f, x, y, streak, s.s)
+                    s.f.Rotation = math.deg(s.a)
+                    s.f.BackgroundTransparency = math.clamp(0.28 + 0.32 * math.sin(t * 4.2 + s.p) - grow * 0.25, 0.05, 0.9)
                 end
             end
 
-            local ma = t * 1.2
-            local depth = math.sin(ma)
-            moon.ZIndex = depth > 0 and 14 or 9
-            local md = R * (0.22 + 0.04 * depth)
-            Place(moon, cx + math.cos(ma) * R * 2.25, py + depth * R * 0.85, md, md)
+            -- Sao băng lướt ngang trong vết cắt
+            for _, mt in ipairs(meteors) do
+                if not mt.active then
+                    mt.timer -= dt
+                    if mt.timer <= 0 and t > HOLD_AT - 0.3 and grow < 0.2 then
+                        mt.active = true
+                        mt.age = 0
+                        mt.dur = rng:NextNumber(0.55, 0.85)
+                        mt.u0 = rng:NextNumber(-diag * 0.32, -diag * 0.08)
+                        mt.v0 = rng:NextNumber(-m * 0.14, m * 0.14)
+                        mt.vu = rng:NextNumber(380, 560)
+                        mt.vv = rng:NextNumber(-55, 55)
+                        mt.len = rng:NextNumber(55, 95)
+                    end
+                else
+                    mt.age += dt
+                    local p = mt.age / mt.dur
+                    if p >= 1 then
+                        mt.active = false
+                        mt.timer = rng:NextNumber(2.0, 4.2)
+                        mt.f.Visible = false
+                    else
+                        local mx, my = At(mt.u0 + mt.vu * mt.age, mt.v0 + mt.vv * mt.age)
+                        local show = Inside(mx, my, 4) and grow < 0.25
+                        mt.f.Visible = show
+                        if show then
+                            Place(mt.f, mx, my, mt.len * (1 - p * 0.3), 1.8)
+                            mt.f.Rotation = math.deg(ANGLE + math.atan2(mt.vv, mt.vu))
+                            mt.f.BackgroundTransparency = math.clamp(math.abs(p * 2 - 1) ^ 1.6, 0.1, 1)
+                        end
+                    end
+                end
+            end
 
-            
-            local draw = Ease(0.15, CUT_AT, t, E.Exponential)
-            local len = diag * 0.95 * draw
-            local fade = Ease(CUT_AT, OPEN_AT + 0.35, t, E.Quad)
-            local sx, sy = At(-diag * 0.475 + len / 2, 0)
-            local showSlash = t > 0.15 and fade < 1
-            slash.Visible, slashGlow.Visible = showSlash, showSlash
-            Place(slash, sx, sy, len, 4 * (1 - fade))
-            Place(slashGlow, sx, sy, len, 16 * (1 - fade))
+            -- === HÀNH TINH & HIỆU ỨNG QUỸ ĐẠO MƯỢT MÀ ===
+            local planetPop = Ease(OPEN_AT + 0.16, HOLD_AT + 0.42, t, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+            local R = m * 0.14 * planetPop * (1 + grow * 4.8)
+            local floatY = math.sin(t * 1.45) * 4.5 * (1 - grow)
+            local py = cy + floatY
+            local alive = R > 1 and grow < 0.92
 
-            local age = t - CUT_AT
+            planet.Visible = alive
+            moon.Visible = alive
+            if alive then
+                Place(planet, cx, py, R * 2, R * 2)
+                rimGrad.Rotation = (t * 28) % 360
+
+                -- Trôi nhẹ dải khí quyển
+                for i, b in ipairs(bands) do
+                    b.Position = UDim2.fromScale(0.5 + math.sin(t * 0.6 + i * 1.7) * 0.08, 0.28 + i * 0.18)
+                end
+
+                -- Halos tỏa sáng nhịp thở mượt
+                for i, halo in ipairs(halos) do
+                    halo.Visible = true
+                    local breathe = 1 + math.sin(t * 2.1 + i * 0.9) * 0.035
+                    local hs = R * (2 + i * 0.26) * breathe
+                    Place(halo, cx, py, hs, hs)
+                    halo.BackgroundTransparency = math.clamp(0.76 + i * 0.055 + grow * 0.22, 0, 1)
+                end
+
+                -- Kích hoạt sóng năng lượng khi hành tinh hiện ra
+                if not pulsedIn and t >= OPEN_AT + 0.35 then
+                    pulsedIn = true
+                    planetPulseAge1 = 0
+                end
+                -- Kích hoạt sóng năng lượng thứ 2 khi bắt đầu phóng ra chuyển cảnh
+                if not pulsedOut and t >= GROW_AT - 0.02 then
+                    pulsedOut = true
+                    planetPulseAge2 = 0
+                end
+
+                if planetPulseAge1 >= 0 then
+                    planetPulseAge1 += dt
+                    local p = planetPulseAge1 / 0.95
+                    if p >= 1 then
+                        pulseRing1.Visible = false
+                        planetPulseAge1 = -1
+                    else
+                        local ep = 1 - (1 - p) ^ 3
+                        pulseRing1.Visible = true
+                        Place(pulseRing1, cx, py, R * (2 + ep * 3.6), R * (2 + ep * 3.6))
+                        pulseStroke1.Transparency = math.clamp(0.15 + p * 0.85, 0, 1)
+                    end
+                else
+                    pulseRing1.Visible = false
+                end
+
+                if planetPulseAge2 >= 0 then
+                    planetPulseAge2 += dt
+                    local p = planetPulseAge2 / 0.72
+                    if p >= 1 then
+                        pulseRing2.Visible = false
+                        planetPulseAge2 = -1
+                    else
+                        local ep = 1 - (1 - p) ^ 3
+                        pulseRing2.Visible = true
+                        Place(pulseRing2, cx, py, R * (1.8 + ep * 4.5), R * (1.8 + ep * 4.5))
+                        pulseStroke2.Transparency = math.clamp(0.1 + p * 0.9, 0, 1)
+                    end
+                else
+                    pulseRing2.Visible = false
+                end
+
+                -- Vành đai đôi 3D phân tầng kích thước và độ trong suốt theo chiều sâu
+                local tilt = math.rad(-13 + math.sin(t * 0.65) * 1.4)
+                local ct, st = math.cos(tilt), math.sin(tilt)
+                for _, d in ipairs(ring) do
+                    local speed = d.isOuter and (0.55 / d.r) or (0.95 / d.r)
+                    local a = d.a + t * speed
+                    local sa = math.sin(a)
+                    local ex = math.cos(a) * R * d.r
+                    local ey = sa * R * d.r * 0.27
+                    local depth = (sa + 1) * 0.5 -- 0 = phía sau, 1 = phía trước
+                    d.f.Visible = true
+                    d.f.ZIndex = sa > 0 and 10 or 8
+                    local ds = d.sz * (0.72 + depth * 0.45) * (1 + grow * 0.5)
+                    Place(d.f, cx + ex * ct - ey * st, py + ex * st + ey * ct, ds, ds)
+                    d.f.BackgroundTransparency = math.clamp(Lerp(0.68, 0.08, depth) + grow * 0.6, 0, 1)
+                end
+
+                -- Mặt trăng + vệt quỹ đạo 3D
+                local moonOrbitSpeed = 1.42
+                local ma = t * moonOrbitSpeed
+                local moonTilt = math.rad(-10)
+                local mct, mst = math.cos(moonTilt), math.sin(moonTilt)
+
+                local function MoonPos(ang)
+                    local ex = math.cos(ang) * R * 2.15
+                    local ey = math.sin(ang) * R * 0.82
+                    return cx + ex * mct - ey * mst, py + ex * mst + ey * mct, math.sin(ang)
+                end
+
+                local mx, my, mDepthSin = MoonPos(ma)
+                local mDepth = (mDepthSin + 1) * 0.5
+                moon.ZIndex = mDepthSin > 0 and 10 or 8
+                local moonSz = R * (0.18 + mDepth * 0.08)
+                Place(moon, mx, my, moonSz, moonSz)
+                moon.BackgroundTransparency = math.clamp(Lerp(0.28, 0, mDepth) + grow * 0.7, 0, 1)
+
+                for i, tr in ipairs(moonTrail) do
+                    local tx, ty, tSin = MoonPos(ma - i * 0.085)
+                    local tFade = 1 - i / (TRAIL_COUNT + 1)
+                    tr.Visible = true
+                    tr.ZIndex = tSin > 0 and 10 or 8
+                    local ts = moonSz * (0.75 * tFade)
+                    Place(tr, tx, ty, ts, ts)
+                    tr.BackgroundTransparency = math.clamp(1 - tFade * 0.45 * (1 - grow), 0, 1)
+                end
+            else
+                for _, halo in ipairs(halos) do halo.Visible = false end
+                for _, d in ipairs(ring) do d.f.Visible = false end
+                for _, tr in ipairs(moonTrail) do tr.Visible = false end
+                pulseRing1.Visible = false
+                pulseRing2.Visible = false
+            end
+
+            -- Tia lửa văng dài sắc nét khi cắt
+            local sparkAge = t - CUT_AT
             for _, p in ipairs(sparks) do
-                local show = age > 0 and age < p.life
+                local show = sparkAge > 0 and sparkAge < 0.78
                 p.f.Visible = show
                 if show then
-                    local drag = (1 - math.exp(-age * 3)) / 3
-                    local x, y = At(p.u * diag * 0.9 + p.vu * drag, p.vv * drag)
-                    local d = 5 * (1 - age / p.life)
-                    Place(p.f, x, y, d, d)
-                    p.f.BackgroundTransparency = age / p.life
+                    local ep = sparkAge / 0.78
+                    local easeOut = 1 - (1 - ep) ^ 2.6
+                    local x, y = At(
+                        p.u * diag * 0.9 + p.vu * easeOut * 0.65,
+                        p.vv * easeOut * 0.65
+                    )
+                    local ang = math.atan2(p.vv, p.vu)
+                    Place(p.f, x, y, p.len * (1 - ep * 0.65), p.thick * (1 - ep * 0.5))
+                    p.f.Rotation = math.deg(ANGLE + ang)
+                    p.f.BackgroundTransparency = math.clamp(ep ^ 1.35, 0, 1)
                 end
             end
 
-            for _, p in ipairs(motes) do
-                local life = (t * p.speed + p.phase) % 1
-                local u = p.u * diag * 0.9
-                local x, y = At(u, p.side * (HalfAt(u) + 6 + life * m * 0.09))
-                p.f.Visible = open > 0.3 and grow == 0
-                Place(p.f, x, y, p.s * (1 - life * 0.5), p.s * (1 - life * 0.5))
-                p.f.BackgroundTransparency = 1 - math.sin(life * math.pi) * 0.85
+            -- === CHỮ & THANH LOADING HIỆN ĐẠI ===
+            local alphaIn = Ease(HOLD_AT - 0.25, HOLD_AT + 0.35, t, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+            local alphaOut = 1 - Ease(GROW_AT - 0.05, GROW_AT + 0.32, t, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+            local alpha = alphaIn * alphaOut
+
+            local shownCount = math.floor(#titleChars * Ease(HOLD_AT - 0.22, HOLD_AT + 0.68, t, Enum.EasingStyle.Linear))
+            local cursorOn = (math.floor(t * 5.2) % 2) == 0
+            local cursor = (shownCount < #titleChars and cursorOn) and "▌" or ""
+            title.Text = table.concat(titleChars, "", 1, math.max(0, shownCount)) .. cursor
+
+            local slideY = (1 - alphaIn) * 14
+            local ty = H / 2 + m * 0.30 + slideY
+            title.Position = UDim2.fromOffset(W / 2, ty)
+            sub.Position = UDim2.fromOffset(W / 2, ty + 24)
+            barTrack.Position = UDim2.fromOffset(W / 2, ty + 44)
+            status.Position = UDim2.fromOffset(W / 2, ty + 62)
+
+            -- Thanh tiến trình mượt mà
+            local targetPct = math.clamp((t - HOLD_AT + 0.15) / (GROW_AT - HOLD_AT - 0.05), 0, 1)
+            smoothPct = Lerp(smoothPct, targetPct, math.min(1, dt * 8))
+            local clampedPct = math.clamp(smoothPct, 0, 1)
+            barFill.Size = UDim2.fromScale(clampedPct, 1)
+
+            local stepIdx = math.clamp(1 + math.floor(clampedPct * (#STEPS - 1) + 0.001), 1, #STEPS)
+            if stepIdx ~= lastStepIdx then
+                lastStepIdx = stepIdx
+                statusAlphaMul = 0.2
             end
+            statusAlphaMul = Lerp(statusAlphaMul, 1, math.min(1, dt * 10))
+            status.Text = string.format("%s  •  %d%%", STEPS[stepIdx] or "Loading...", math.floor(clampedPct * 100 + 0.5))
 
-            
-            local out = growStart and Ease(growStart, growStart + 0.3, t, E.Quad) or 0
-            local ty = math.min(H / 2 + m * 0.44, H - 105 * k)
-            titleRow.Position = UDim2.fromOffset(W / 2, ty)
+            title.TextTransparency = 1 - alpha
+            title.TextStrokeTransparency = 1 - alpha * 0.55
+            sub.TextTransparency = 1 - alpha * 0.88
+            sub.TextStrokeTransparency = 1 - alpha * 0.45
+            status.TextTransparency = 1 - alpha * 0.9 * statusAlphaMul
+            status.TextStrokeTransparency = 1 - alpha * 0.45
 
-            for i, c in ipairs(chars) do
-                local start = 1.0 + i * 0.045
-                local a = Ease(start, start + 0.5, t)
-                local shine = math.max(0, 1 - math.abs(((t * 9) % (#chars + 14)) - i) / 3)
-                c.label.Position = UDim2.fromOffset(c.x + c.w / 2, (size + 10) / 2 + (1 - a) * 16)
-                c.label.TextColor3 = WHITE:Lerp(ACCENT, 0.12):Lerp(PINK, shine * 0.55)
-                c.label.TextTransparency = 1 - a * (1 - out)
-                c.label.TextStrokeTransparency = 1 - a * (1 - out) * 0.5
+            local barW = math.clamp(m * 0.34, 150, 220)
+            barTrack.Size = UDim2.fromOffset(barW, 3)
+            barTrack.BackgroundTransparency = 1 - alpha * 0.72
+            barStroke.Transparency = 1 - alpha * 0.28
+            barFill.BackgroundTransparency = 1 - alpha
+            barTip.BackgroundTransparency = 1 - alpha
+
+            if t >= FULL_AT then
+                done = true
             end
-
-            local ui = Ease(1.3, 1.9, t) * (1 - out)
-            sub.Position = UDim2.fromOffset(W / 2, ty + 30 * k + (1 - ui) * 8)
-            sub.TextTransparency = 1 - ui
-            sub.TextStrokeTransparency = 1 - ui * 0.5
-
-            local barY = ty + (SUBTITLE ~= "" and 55 or 34) * k
-            Place(track, W / 2, barY, math.min(220 * k, W - 80), 3)
-            track.BackgroundTransparency = 1 - ui * 0.18
-            fill.Size = UDim2.fromScale(progress, 1)
-            fill.BackgroundTransparency = 1 - ui
-            tip.BackgroundTransparency = 1 - ui
-
-            local shown = progress > 0.995 and 1 or progress
-            local step = STEPS[math.clamp(1 + math.floor(shown * (#STEPS - 1)), 1, #STEPS)]
-            status.Text = string.format("%s   %d%%", step, math.floor(shown * 100))
-            status.Position = UDim2.fromOffset(W / 2, barY + 18 * k)
-            status.TextTransparency = 1 - ui * 0.85
-            status.TextStrokeTransparency = 1 - ui * 0.4
-
-            if growStart and t >= growStart + GROW_TIME then done = true end
         end
 
         local failure
         conn = RunService.RenderStepped:Connect(function(dt)
             if done then return end
             local ok, err = pcall(Step, math.min(dt, 1 / 20))
-            if not ok then failure, done = err, true end
+            if not ok then
+                failure, done = err, true
+            end
         end)
+
         local started = os.clock()
-        while not done and gui.Parent and os.clock() - started < MAX_TIME + 8 do
+        while not done and gui and gui.Parent and os.clock() - started < MAX_TIME + 8 do
             task.wait()
         end
-        conn:Disconnect()
-        conn = nil
-        if failure then error(failure) end
-        if not done then Cleanup() return end
-        for _, child in ipairs(gui:GetChildren()) do
-            child:Destroy()
+        if conn then
+            pcall(function() conn:Disconnect() end)
+            conn = nil
         end
-        local cover = Full(1, VOID, 0)
-        local glow = Full(2, ACCENT:Lerp(PURPLE, 0.5), 0.55)
-        Tween(glow, TweenInfo.new(0.6, E.Quad), { BackgroundTransparency = 1 })
-        Tween(cover, TweenInfo.new(0.8, E.Sine, Enum.EasingDirection.InOut), { BackgroundTransparency = 1 })
-        if blur then Tween(blur, TweenInfo.new(0.8, E.Sine), { Size = 0 }) end
-        task.delay(0.85, Cleanup)
+        if failure then error(failure) end
+
+        -- Chuyển cảnh thoát mượt mà
+        for _, child in ipairs(gui:GetChildren()) do
+            if child ~= flash then
+                child:Destroy()
+            end
+        end
+
+        local cover = Box(1, WHITE, 0)
+        cover.AnchorPoint = Vector2.zero
+        cover.Size = UDim2.fromScale(1, 1)
+        New("UIGradient", { Color = spaceColors, Rotation = 68 }, cover)
+
+        flash.BackgroundColor3 = ACCENT:Lerp(WHITE, 0.65)
+        flash.BackgroundTransparency = 0.08
+        TrackTween(flash, TweenInfo.new(0.55, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { BackgroundTransparency = 1 })
+        TrackTween(cover, TweenInfo.new(0.78, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { BackgroundTransparency = 1 })
+        if blur then
+            TrackTween(blur, TweenInfo.new(0.78, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { Size = 0 })
+        end
+        task.delay(0.84, Cleanup)
     end
 
     local ok, err = pcall(Run)
