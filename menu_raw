@@ -1197,6 +1197,7 @@ SkinEnv.Tween = Tween
 SkinEnv.ColorKey = ColorKey
 SkinEnv.TextService = TextService
 SkinEnv.RunService = RunService
+SkinEnv.SkinEntries = SkinEntries
 
 local ApplyTheme
 
@@ -2166,20 +2167,88 @@ return {
 end)())
 
 -- ════════════════════════════════════════════════════════════════════
---  INTERFACE V2 ("Ledger")
---  Not a selectable theme: it is a layer drawn on top of whatever theme
---  the user picked. Every change goes through ctx, so switching back to
---  Classic reverts it without rebuilding any control.
---  Rule: never ctx:Set a property the library changes at run time.
+--  INTERFACE V2 ("Dashboard")
+--  Professional Dark Dashboard redesign inspired by the reference UI:
+--  Dark navy / black base, electric cyan accent, fixed left sidebar
+--  with search & toggle keybind, horizontal top header with logo,
+--  version badge, live active counter, FPS & ping, page header with
+--  section filter pills, and balanced 2-column collapsible sections.
+--  100% reversible via ctx so Classic stays intact and hot-switchable.
 -- ════════════════════════════════════════════════════════════════════
 do
 
 local function Rgb(r, g, b) return Color3.fromRGB(r, g, b) end
 
+local V2 = {
+    BgOuter    = Rgb(11, 16, 27),    -- #0B101B deepest window bg
+    BgHeader   = Rgb(12, 18, 30),    -- #0C121E top header bar
+    BgSidebar  = Rgb(13, 19, 31),    -- #0D131F fixed left sidebar
+    BgMain     = Rgb(10, 15, 25),    -- #0A0F19 main content recess
+    BgSection  = Rgb(15, 22, 36),    -- #0F1624 section panel surface
+    BgControl  = Rgb(19, 28, 44),    -- #131C2C control row inside section
+    BgInput    = Rgb(11, 17, 28),    -- #0B111C inset textbox / search
+    BgBtn      = Rgb(18, 28, 46),    -- #121C2E subtle button / dropdown
+    BgBtnHover = Rgb(25, 39, 62),    -- #19273E button hover
+    BgTabOn    = Rgb(22, 38, 61),    -- #16263D selected sidebar item
+    BgTabHover = Rgb(18, 27, 43),    -- #121B2B sidebar item hover
+    BgPillOn   = Rgb(17, 42, 66),    -- #112A42 active filter pill / badge
+    BgOff      = Rgb(40, 52, 75),    -- #28344B toggle off track
+    TrackBg    = Rgb(30, 42, 64),    -- #1E2A40 slider track
+    Accent     = Rgb(56, 189, 248),  -- #38BDF8 electric cyan
+    AccentDark = Rgb(14, 165, 233),  -- #0EA5E9 active cyan fill
+    LiveGreen  = Rgb(52, 211, 153),  -- #34D399 status dot only
+    Border     = Rgb(36, 50, 72),    -- #243248 crisp panel border
+    BorderSoft = Rgb(25, 36, 54),    -- #192436 hairline divider
+    BorderCyan = Rgb(38, 78, 114),   -- #264E72 subtle cyan-tinted border
+    TextMain   = Rgb(241, 245, 249), -- #F1F5F9 crisp white
+    TextSub    = Rgb(203, 213, 225), -- #CBD5E1 secondary readable
+    TextDim    = Rgb(122, 138, 163), -- #7A8AA3 muted label
+    TextMute   = Rgb(91, 107, 133),  -- #5B6B85 placeholder / heading
+    White      = Rgb(255, 255, 255),
+}
+
 local function Frame(ctx, parent, props)
     props.BorderSizePixel = 0
-    props.ZIndex = props.ZIndex or (parent.ZIndex + 1)
+    props.ZIndex = props.ZIndex or ((parent and parent.ZIndex or 1) + 1)
     return ctx:New("Frame", props, parent)
+end
+
+local function Label(ctx, parent, props)
+    props.BackgroundTransparency = props.BackgroundTransparency == nil and 1 or props.BackgroundTransparency
+    props.BorderSizePixel = 0
+    props.ZIndex = props.ZIndex or ((parent and parent.ZIndex or 1) + 1)
+    return ctx:New("TextLabel", props, parent)
+end
+
+local function Btn(ctx, parent, props)
+    props.BorderSizePixel = 0
+    props.AutoButtonColor = false
+    props.ZIndex = props.ZIndex or ((parent and parent.ZIndex or 1) + 1)
+    return ctx:New("TextButton", props, parent)
+end
+
+local function AddCorner(ctx, inst, px)
+    local c = inst and inst:FindFirstChildOfClass("UICorner")
+    if c then
+        ctx:Set(c, "CornerRadius", UDim.new(0, px))
+        return c
+    end
+    return ctx:New("UICorner", { CornerRadius = UDim.new(0, px) }, inst)
+end
+
+local function SetStroke(ctx, inst, color, thickness, transparency)
+    local s = inst and inst:FindFirstChildOfClass("UIStroke")
+    if s then
+        ctx:Set(s, "Color", color)
+        ctx:Set(s, "Thickness", thickness or 1)
+        ctx:Set(s, "Transparency", transparency or 0)
+        return s
+    end
+    return ctx:New("UIStroke", {
+        Color = color, Thickness = thickness or 1,
+        Transparency = transparency or 0,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    }, inst)
 end
 
 local function HideStroke(ctx, inst)
@@ -2188,255 +2257,1069 @@ local function HideStroke(ctx, inst)
     return s
 end
 
-local function Radius(ctx, inst, px)
-    local c = inst and inst:FindFirstChildOfClass("UICorner")
-    if c then ctx:Set(c, "CornerRadius", UDim.new(0, px)) end
+local function HideGrad(ctx, inst)
+    local g = inst and inst:FindFirstChildOfClass("UIGradient")
+    if g then ctx:Set(g, "Enabled", false) end
+    return g
 end
 
--- Controls are lines in a ledger, not cards: drop the box, keep one hairline.
-local function Line(ctx, root, P)
+-- Style a control row as a crisp inner rounded surface inside a section panel
+local function StyleControlSlot(ctx, root, heightPx)
     local slot = root and root:FindFirstChild("Slot")
-    if not slot then return end
-    ctx:Set(slot, "BackgroundTransparency", 1)
-    HideStroke(ctx, slot)
-    Frame(ctx, slot, {
-        Name = "Rule", Size = UDim2.new(1, -16, 0, 1), Position = UDim2.new(0, 8, 1, -1),
-        BackgroundColor3 = P.StrokeSoft,
-    })
+    if not slot then return nil end
+    if heightPx then ctx:Set(root, "Size", UDim2.new(1, 0, 0, heightPx)) end
+    ctx:Set(slot, "BackgroundColor3", V2.BgControl)
+    ctx:Set(slot, "BackgroundTransparency", 0)
+    AddCorner(ctx, slot, 7)
+    SetStroke(ctx, slot, V2.BorderSoft, 1, 0)
+    HideGrad(ctx, slot)
+    return slot
 end
 
-local function Underline(ctx, box, P)
-    HideStroke(ctx, box)
-    Radius(ctx, box, 0)
-    return Frame(ctx, box, {
-        Name = "Underline", Size = UDim2.new(1, 0, 0, 2), Position = UDim2.new(0, 0, 1, -2),
-        BackgroundColor3 = P.Accent,
-    })
+local function FormatKeyName(key)
+    if typeof(key) ~= "EnumItem" then return "RShift" end
+    local n = key.Name
+    if n == "RightShift" then return "RShift" end
+    if n == "LeftShift" then return "LShift" end
+    if n == "RightControl" then return "RCtrl" end
+    if n == "LeftControl" then return "LCtrl" end
+    if n == "RightAlt" then return "RAlt" end
+    if n == "LeftAlt" then return "LAlt" end
+    return n
+end
+
+-- Keep track of active switch count & pause-all across a window's controls
+local function GetStatsServicePing()
+    local ok, val = pcall(function()
+        local stats = game:GetService("Stats")
+        local net = stats and stats:FindFirstChild("Network")
+        local ssi = net and net:FindFirstChild("ServerStatsItem")
+        local ping = ssi and ssi:FindFirstChild("Data Ping")
+        if ping then return math.floor(ping:GetValue()) end
+        return nil
+    end)
+    if ok and type(val) == "number" then return val end
+    local ok2, val2 = pcall(function()
+        return math.floor(game:GetService("Players").LocalPlayer:GetNetworkPing() * 1000)
+    end)
+    return (ok2 and type(val2) == "number") and val2 or 0
 end
 
 local Skin = {}
 
+-- ─────────────────────────────── WINDOW ──────────────────────────────
 Skin.Window = function(p, ctx, env)
-    local P = env.Pal
     local root = p.Root
-    Radius(ctx, root, 3)
-    Radius(ctx, p.BgImage, 3)
+    local HEADER_H = 48
+    local SIDE_W   = 196
+    local TOP_BAR_H = 82
 
-    -- The outline is replaced by a spine. It mirrors the outline colour, so the
-    -- user's border colour / rainbow settings still work.
-    local spine = Frame(ctx, root, {
-        Name = "Spine", Size = UDim2.new(0, 5, 0, 40), BackgroundColor3 = P.Accent, ZIndex = 4,
-    })
-    env.Themes.noRecolor[spine] = true
+    -- Resize MainFrame smoothly into Dashboard scale when V2 is active
+    if p.V2Size and p.IsVisible and p.IsVisible() and not (p.IsMinimized and p.IsMinimized()) then
+        ctx:Set(root, "Size", p.V2Size)
+        if p.V2Pos then ctx:Set(root, "Position", p.V2Pos) end
+    elseif p.V2Size then
+        ctx:OnRevert(function()
+            if root and root.Parent and p.IsVisible and p.IsVisible() and not (p.IsMinimized and p.IsMinimized()) then
+                root.Size = p.ClassicSize
+                if p.ClassicPos then root.Position = p.ClassicPos end
+            end
+        end)
+    end
+
+    ctx:Set(root, "BackgroundColor3", V2.BgOuter)
+    AddCorner(ctx, root, 12)
+    AddCorner(ctx, p.BgImage, 12)
     if p.Stroke then
+        -- Crisp subtle border (override rainbow flash visually with static hairline)
         ctx:Set(p.Stroke, "Transparency", 1)
-        local function follow() spine.BackgroundColor3 = p.Stroke.Color end
-        follow()
-        ctx:Connect(p.Stroke:GetPropertyChangedSignal("Color"), follow)
     end
+    local v2Border = ctx:New("UIStroke", {
+        Name = "V2Border",
+        Color = V2.Border, Thickness = 1,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    }, root)
+    env.Themes.noRecolor[v2Border] = true
 
+    -- Hide classic title bar elements cleanly
     ctx:Set(p.Title, "Visible", false)
-    local function Head(text, y, h, font, size, color)
-        ctx:New("TextLabel", {
-            BackgroundTransparency = 1, Position = UDim2.new(0, 16, 0, y), Size = UDim2.new(1, -122, 0, h),
-            Font = font, TextSize = size, Text = text, TextColor3 = color,
-            TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 4,
-        }, root)
+    local classicDivider = root:FindFirstChild("TitleDivider")
+    if classicDivider then ctx:Set(classicDivider, "Visible", false) end
+
+    if p.TitleBar then
+        ctx:Set(p.TitleBar, "Size", UDim2.new(1, 0, 0, HEADER_H))
+        ctx:Set(p.TitleBar, "ZIndex", 5)
     end
-    Head(p.HubName, 3, 22, Enum.Font.Oswald, 18, P.TextMain)
-    Head(p.AuthorName, 24, 12, Enum.Font.BuilderSans, 11, P.TextDim)
 
-    local divider = root:FindFirstChild("TitleDivider")
-    if divider then ctx:Set(divider, "Visible", false) end
+    -- ── TOP HORIZONTAL HEADER ─────────────────────────────────────────
+    local header = Frame(ctx, root, {
+        Name = "V2Header",
+        Size = UDim2.new(1, 0, 0, HEADER_H),
+        Position = UDim2.new(0, 0, 0, 0),
+        BackgroundColor3 = V2.BgHeader,
+        ZIndex = 3,
+    })
+    AddCorner(ctx, header, 12)
+    -- Square off bottom corners of header
+    Frame(ctx, header, {
+        Size = UDim2.new(1, 0, 0, 12),
+        Position = UDim2.new(0, 0, 1, -12),
+        BackgroundColor3 = V2.BgHeader,
+        ZIndex = 3,
+    })
+    -- Bottom hairline separator
+    Frame(ctx, header, {
+        Size = UDim2.new(1, 0, 0, 1),
+        Position = UDim2.new(0, 0, 1, -1),
+        BackgroundColor3 = V2.BorderSoft,
+        ZIndex = 4,
+    })
 
-    for _, b in ipairs({ p.Close, p.Minimize, p.Destroy }) do
-        ctx:Set(b, "BackgroundTransparency", 1)
-        ctx:Set(b, "TextColor3", P.TextDim)
-        ctx:Connect(b.MouseEnter, function() b.BackgroundTransparency = 0.7; b.TextColor3 = P.TextMain end)
-        ctx:Connect(b.MouseLeave, function() b.BackgroundTransparency = 1; b.TextColor3 = P.TextDim end)
+    -- Left cluster: Logo icon + Hub Name + Version pill + divider + Subtitle
+    local logoFrame = Frame(ctx, header, {
+        Name = "LogoBox",
+        Size = UDim2.new(0, 28, 0, 28),
+        Position = UDim2.new(0, 14, 0.5, -14),
+        BackgroundColor3 = Rgb(17, 26, 44),
+        ZIndex = 4,
+    })
+    AddCorner(ctx, logoFrame, 8)
+    SetStroke(ctx, logoFrame, V2.BorderCyan, 1, 0.2)
+    ctx:New("ImageLabel", {
+        Size = UDim2.new(1, -2, 1, -2),
+        Position = UDim2.new(0, 1, 0, 1),
+        BackgroundTransparency = 1,
+        Image = (p.ToggleIcon and p.ToggleIcon.Image) or "rbxassetid://134586557209278",
+        ScaleType = Enum.ScaleType.Crop,
+        ZIndex = 5,
+    }, logoFrame)
+    AddCorner(ctx, logoFrame:FindFirstChildOfClass("ImageLabel"), 7)
+
+    local hubText = tostring(p.HubName or "CyberVibe")
+    local hubLbl = Label(ctx, header, {
+        Position = UDim2.new(0, 50, 0, 0),
+        Size = UDim2.new(0, 0, 1, 0),
+        AutomaticSize = Enum.AutomaticSize.X,
+        Font = Enum.Font.GothamBold, TextSize = 14,
+        Text = hubText, TextColor3 = V2.TextMain,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 4,
+    })
+    local okHub, hubSz = pcall(function()
+        return env.TextService:GetTextSize(hubText, 14, Enum.Font.GothamBold, Vector2.new(300, 40))
+    end)
+    local hubW = (okHub and hubSz and hubSz.X) or 80
+
+    local verPill = Frame(ctx, header, {
+        Size = UDim2.new(0, 38, 0, 20),
+        Position = UDim2.new(0, 50 + hubW + 8, 0.5, -10),
+        BackgroundColor3 = V2.BgPillOn,
+        ZIndex = 4,
+    })
+    AddCorner(ctx, verPill, 5)
+    SetStroke(ctx, verPill, V2.BorderCyan, 1, 0)
+    Label(ctx, verPill, {
+        Size = UDim2.new(1, 0, 1, 0),
+        Font = Enum.Font.GothamBold, TextSize = 10,
+        Text = "v2.0", TextColor3 = V2.Accent,
+        ZIndex = 5,
+    })
+
+    local sepX = 50 + hubW + 8 + 38 + 10
+    Frame(ctx, header, {
+        Size = UDim2.new(0, 1, 0, 16),
+        Position = UDim2.new(0, sepX, 0.5, -8),
+        BackgroundColor3 = V2.Border,
+        ZIndex = 4,
+    })
+
+    local subText = tostring(p.AuthorName or "")
+    local okPlace, placeName = pcall(function()
+        return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId).Name
+    end)
+    if okPlace and type(placeName) == "string" and #placeName > 0 then
+        subText = placeName
     end
-    ctx:Set(p.Close, "Text", "×")
-    ctx:Set(p.Close, "TextSize", 20)
+    Label(ctx, header, {
+        Position = UDim2.new(0, sepX + 12, 0, 0),
+        Size = UDim2.new(0, 220, 1, 0),
+        Font = Enum.Font.Gotham, TextSize = 11,
+        Text = subText, TextColor3 = V2.TextDim,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 4,
+    })
 
-    -- Folder layout: the tab rail touches the content sheet, so the selected tab
-    -- reads as part of the page instead of a highlighted button.
-    local w = p.Tabs.Size.X.Offset
-    ctx:Set(p.Tabs, "Position", UDim2.new(0, 6, 0, 48))
-    ctx:Set(p.Tabs, "Size", UDim2.new(0, w + 12, 1, -56))
-    ctx:Set(p.Tabs, "ScrollBarThickness", 0)
-    ctx:Set(p.Content, "Position", UDim2.new(0, w + 18, 0, 44))
-    ctx:Set(p.Content, "Size", UDim2.new(1, -(w + 24), 1, -50))
-    ctx:Set(p.Content, "BackgroundColor3", P.BgPanel)
+    -- Right cluster: Active: N pill | FPS | Ping | Window buttons
+    local activePill = Frame(ctx, header, {
+        Name = "ActivePill",
+        AnchorPoint = Vector2.new(1, 0.5),
+        Size = UDim2.new(0, 86, 0, 24),
+        Position = UDim2.new(1, -214, 0.5, 0),
+        BackgroundColor3 = Rgb(16, 28, 38),
+        ZIndex = 4,
+    })
+    AddCorner(ctx, activePill, 12)
+    SetStroke(ctx, activePill, Rgb(30, 56, 62), 1, 0)
+    local activeLbl = Label(ctx, activePill, {
+        Position = UDim2.new(0, 10, 0, 0),
+        Size = UDim2.new(1, -26, 1, 0),
+        Font = Enum.Font.GothamMedium, TextSize = 11,
+        Text = "Active: 0", TextColor3 = V2.TextSub,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 5,
+    })
+    local activeDot = Frame(ctx, activePill, {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Size = UDim2.new(0, 7, 0, 7),
+        Position = UDim2.new(1, -9, 0.5, 0),
+        BackgroundColor3 = V2.LiveGreen,
+        ZIndex = 5,
+    })
+    AddCorner(ctx, activeDot, 4)
+
+    local fpsLbl = Label(ctx, header, {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Size = UDim2.new(0, 48, 0, 20),
+        Position = UDim2.new(1, -158, 0.5, 0),
+        Font = Enum.Font.GothamMedium, TextSize = 11,
+        Text = "60 fps", TextColor3 = V2.TextDim,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        ZIndex = 4,
+    })
+    local pingLbl = Label(ctx, header, {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Size = UDim2.new(0, 48, 0, 20),
+        Position = UDim2.new(1, -106, 0.5, 0),
+        Font = Enum.Font.GothamMedium, TextSize = 11,
+        Text = "-- ms", TextColor3 = V2.TextDim,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        ZIndex = 4,
+    })
+
+    -- Window control buttons (minimal dark rounded buttons)
+    local function StyleWinBtn(btn, xOff, text, hoverBg, hoverTxt)
+        ctx:Set(btn, "Size", UDim2.new(0, 26, 0, 26))
+        ctx:Set(btn, "Position", UDim2.new(1, xOff, 0, 11))
+        ctx:Set(btn, "BackgroundColor3", V2.BgBtn)
+        ctx:Set(btn, "BackgroundTransparency", 0)
+        ctx:Set(btn, "TextColor3", V2.TextDim)
+        ctx:Set(btn, "Text", text)
+        ctx:Set(btn, "TextSize", 13)
+        ctx:Set(btn, "ZIndex", 6)
+        AddCorner(ctx, btn, 13)
+        SetStroke(ctx, btn, V2.Border, 1, 0)
+        ctx:Connect(btn.MouseEnter, function()
+            btn.BackgroundColor3 = hoverBg or V2.BgBtnHover
+            btn.TextColor3 = hoverTxt or V2.TextMain
+        end)
+        ctx:Connect(btn.MouseLeave, function()
+            btn.BackgroundColor3 = V2.BgBtn
+            btn.TextColor3 = V2.TextDim
+        end)
+    end
+    StyleWinBtn(p.Close,    -36, "×", Rgb(62, 26, 36), Rgb(255, 130, 145))
+    StyleWinBtn(p.Minimize, -66, "–", V2.BgBtnHover, V2.TextMain)
+    StyleWinBtn(p.Destroy,  -96, "D", Rgb(54, 24, 34), Rgb(248, 113, 113))
+
+    -- ── FIXED LEFT SIDEBAR ────────────────────────────────────────────
+    local sidebar = Frame(ctx, root, {
+        Name = "V2Sidebar",
+        Size = UDim2.new(0, SIDE_W, 1, -HEADER_H),
+        Position = UDim2.new(0, 0, 0, HEADER_H),
+        BackgroundColor3 = V2.BgSidebar,
+        ZIndex = 2,
+    })
+    -- Vertical hairline divider
+    Frame(ctx, sidebar, {
+        Size = UDim2.new(0, 1, 1, 0),
+        Position = UDim2.new(1, -1, 0, 0),
+        BackgroundColor3 = V2.BorderSoft,
+        ZIndex = 3,
+    })
+
+    -- Search bar inside sidebar
+    local searchBoxWrap = Frame(ctx, sidebar, {
+        Name = "SearchWrap",
+        Size = UDim2.new(1, -20, 0, 32),
+        Position = UDim2.new(0, 10, 0, 12),
+        BackgroundColor3 = V2.BgInput,
+        ZIndex = 3,
+    })
+    AddCorner(ctx, searchBoxWrap, 7)
+    local searchStroke = SetStroke(ctx, searchBoxWrap, V2.Border, 1, 0)
+    Label(ctx, searchBoxWrap, {
+        Position = UDim2.new(0, 9, 0, 0),
+        Size = UDim2.new(0, 16, 1, 0),
+        Font = Enum.Font.GothamBold, TextSize = 12,
+        Text = "⌕", TextColor3 = V2.TextMute,
+        ZIndex = 4,
+    })
+    local searchInput = ctx:New("TextBox", {
+        Position = UDim2.new(0, 26, 0, 0),
+        Size = UDim2.new(1, -32, 1, 0),
+        BackgroundTransparency = 1,
+        Font = Enum.Font.Gotham, TextSize = 11,
+        Text = "", PlaceholderText = "Quick search..",
+        TextColor3 = V2.TextMain, PlaceholderColor3 = V2.TextMute,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ClearTextOnFocus = false,
+        ZIndex = 4,
+    }, searchBoxWrap)
+    ctx:Connect(searchInput.Focused, function() searchStroke.Color = V2.Accent end)
+    ctx:Connect(searchInput.FocusLost, function() searchStroke.Color = V2.Border end)
+
+    -- Section Heading label above tabs
+    Label(ctx, sidebar, {
+        Name = "NavHeading",
+        Position = UDim2.new(0, 14, 0, 54),
+        Size = UDim2.new(1, -24, 0, 16),
+        Font = Enum.Font.GothamBold, TextSize = 10,
+        Text = "NAVIGATION", TextColor3 = V2.TextMute,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 3,
+    })
+
+    -- Position Classic TabContainer neatly inside sidebar
+    ctx:Set(p.Tabs, "Position", UDim2.new(0, 10, 0, 74))
+    ctx:Set(p.Tabs, "Size", UDim2.new(0, SIDE_W - 21, 1, -(HEADER_H + 74 + 44)))
+    ctx:Set(p.Tabs, "ScrollBarThickness", 2)
+    ctx:Set(p.Tabs, "ScrollBarImageColor3", Rgb(44, 60, 88))
+    ctx:Set(p.Tabs, "ZIndex", 4)
+
+    -- Bottom footer: Toggle overlay + keycap badge
+    local sideFooter = Frame(ctx, sidebar, {
+        Name = "SideFooter",
+        Size = UDim2.new(1, -1, 0, 40),
+        Position = UDim2.new(0, 0, 1, -40),
+        BackgroundColor3 = V2.BgSidebar,
+        ZIndex = 3,
+    })
+    Frame(ctx, sideFooter, {
+        Size = UDim2.new(1, 0, 0, 1),
+        BackgroundColor3 = V2.BorderSoft,
+        ZIndex = 4,
+    })
+    Label(ctx, sideFooter, {
+        Position = UDim2.new(0, 14, 0, 0),
+        Size = UDim2.new(1, -78, 1, 0),
+        Font = Enum.Font.Gotham, TextSize = 11,
+        Text = "Toggle overlay", TextColor3 = V2.TextDim,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 4,
+    })
+    local keyBadge = Frame(ctx, sideFooter, {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Size = UDim2.new(0, 52, 0, 22),
+        Position = UDim2.new(1, -12, 0.5, 0),
+        BackgroundColor3 = Rgb(17, 24, 39),
+        ZIndex = 4,
+    })
+    AddCorner(ctx, keyBadge, 5)
+    SetStroke(ctx, keyBadge, V2.Border, 1, 0)
+    Label(ctx, keyBadge, {
+        Size = UDim2.new(1, 0, 1, 0),
+        Font = Enum.Font.GothamMedium, TextSize = 10,
+        Text = FormatKeyName(p.ToggleKey), TextColor3 = V2.TextSub,
+        ZIndex = 5,
+    })
+
+    -- ── MAIN CONTENT AREA + HEADER + FILTER PILLS ─────────────────────
+    local mainHeader = Frame(ctx, root, {
+        Name = "V2MainHeader",
+        Size = UDim2.new(1, -SIDE_W, 0, TOP_BAR_H),
+        Position = UDim2.new(0, SIDE_W, 0, HEADER_H),
+        BackgroundColor3 = V2.BgMain,
+        ZIndex = 2,
+    })
+    -- Page Title + subtitle
+    local pageTitleLbl = Label(ctx, mainHeader, {
+        Position = UDim2.new(0, 18, 0, 10),
+        Size = UDim2.new(1, -140, 0, 24),
+        Font = Enum.Font.GothamBold, TextSize = 18,
+        Text = "Dashboard", TextColor3 = V2.TextMain,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 3,
+    })
+    local pageSubLbl = Label(ctx, mainHeader, {
+        Position = UDim2.new(0, 18, 0, 34),
+        Size = UDim2.new(1, -140, 0, 14),
+        Font = Enum.Font.Gotham, TextSize = 11,
+        Text = "0 sections · 0 controls", TextColor3 = V2.TextDim,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 3,
+    })
+
+    -- Pause all button (top right of main content)
+    local pauseBtn = Btn(ctx, mainHeader, {
+        AnchorPoint = Vector2.new(1, 0),
+        Size = UDim2.new(0, 96, 0, 30),
+        Position = UDim2.new(1, -16, 0, 14),
+        BackgroundColor3 = V2.BgBtn,
+        Font = Enum.Font.GothamMedium, TextSize = 11,
+        Text = "❚❚  Pause all", TextColor3 = V2.TextSub,
+        ZIndex = 4,
+    })
+    AddCorner(ctx, pauseBtn, 7)
+    SetStroke(ctx, pauseBtn, V2.Border, 1, 0)
+    ctx:Connect(pauseBtn.MouseEnter, function() pauseBtn.BackgroundColor3 = V2.BgBtnHover end)
+    ctx:Connect(pauseBtn.MouseLeave, function() pauseBtn.BackgroundColor3 = V2.BgBtn end)
+
+    -- Horizontal Section Filter Pills bar
+    local pillScroll = ctx:New("ScrollingFrame", {
+        Name = "V2FilterPills",
+        Position = UDim2.new(0, 16, 0, 52),
+        Size = UDim2.new(1, -110, 0, 26),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 0,
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.X,
+        ScrollingDirection = Enum.ScrollingDirection.X,
+        ZIndex = 3,
+    }, mainHeader)
+    ctx:New("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        Padding = UDim.new(0, 6),
+        VerticalAlignment = Enum.VerticalAlignment.Center,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, pillScroll)
+    ctx:New("UIPadding", { PaddingLeft = UDim.new(0, 2), PaddingRight = UDim.new(0, 6) }, pillScroll)
+
+    local gridHintLbl = Label(ctx, mainHeader, {
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -16, 0, 56),
+        Size = UDim2.new(0, 86, 0, 18),
+        Font = Enum.Font.Gotham, TextSize = 10,
+        Text = "2-column grid", TextColor3 = V2.TextMute,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        ZIndex = 3,
+    })
+
+    -- Position Classic ContentContainer below mainHeader
+    ctx:Set(p.Content, "Position", UDim2.new(0, SIDE_W + 14, 0, HEADER_H + TOP_BAR_H + 2))
+    ctx:Set(p.Content, "Size", UDim2.new(1, -(SIDE_W + 24), 1, -(HEADER_H + TOP_BAR_H + 12)))
+    ctx:Set(p.Content, "BackgroundColor3", V2.BgMain)
     ctx:Set(p.Content, "BackgroundTransparency", 0)
-    ctx:New("UIPadding", {
-        PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 1),
-        PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4),
-    }, p.Content)
 
-    -- Mini menu button: rounded square with an accent frame.
-    Radius(ctx, p.Toggle, 10)
-    Radius(ctx, p.ToggleIcon, 10)
-    ctx:New("UIStroke", {
-        Color = P.Accent, Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-    }, p.Toggle)
+    -- ── 2-COLUMN SECTION GRID MANAGER ─────────────────────────────────
+    local pageGrids = {}      -- [page] = { wrap, left, right, sections, originalOrder, filter }
+    local currentFilter = "All"
+
+    local function CleanupPageGrids()
+        for page, g in pairs(pageGrids) do
+            if page and page.Parent then
+                for _, item in ipairs(g.sections) do
+                    if item.inst and item.inst.Parent then
+                        item.inst.Parent = page
+                        item.inst.LayoutOrder = item.order
+                        item.inst.Visible = true
+                    end
+                end
+            end
+            if g.wrap and g.wrap.Parent then g.wrap:Destroy() end
+        end
+        table.clear(pageGrids)
+    end
+    ctx:OnRevert(CleanupPageGrids)
+
+    local function IsSectionHolder(inst)
+        return inst:IsA("Frame") and inst:FindFirstChild("Slot") and inst.Slot:FindFirstChild("Body") ~= nil
+    end
+
+    local function GetActivePage()
+        for _, child in ipairs(p.Content:GetChildren()) do
+            if child:IsA("ScrollingFrame") and child.Visible then
+                return child
+            end
+        end
+        return nil
+    end
+
+    local function ApplyGridLayout(page)
+        if not page or not page.Parent then return end
+        local g = pageGrids[page]
+        if not g then
+            local wrap = Frame(ctx, page, {
+                Name = "V2GridWrap",
+                Size = UDim2.new(1, 0, 0, 0),
+                AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundTransparency = 1,
+                LayoutOrder = 999,
+                ZIndex = 4,
+            })
+            local left = Frame(ctx, wrap, {
+                Name = "ColLeft",
+                Size = UDim2.new(0.5, -5, 0, 0),
+                Position = UDim2.new(0, 0, 0, 0),
+                AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundTransparency = 1,
+                ZIndex = 4,
+            })
+            ctx:New("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, left)
+
+            local right = Frame(ctx, wrap, {
+                Name = "ColRight",
+                Size = UDim2.new(0.5, -5, 0, 0),
+                Position = UDim2.new(0.5, 5, 0, 0),
+                AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundTransparency = 1,
+                ZIndex = 4,
+            })
+            ctx:New("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, right)
+
+            g = { wrap = wrap, left = left, right = right, sections = {}, seen = {} }
+            pageGrids[page] = g
+        end
+
+        -- Gather any newly added section holders on the page
+        for _, child in ipairs(page:GetChildren()) do
+            if child ~= g.wrap and not g.seen[child] and IsSectionHolder(child) then
+                g.seen[child] = true
+                local t = "Section"
+                local hdr = child.Slot:FindFirstChildOfClass("TextButton")
+                if hdr then
+                    local tl = hdr:FindFirstChildOfClass("TextLabel")
+                    if tl and tl.Text ~= "" then t = tl.Text end
+                end
+                table.insert(g.sections, { inst = child, order = child.LayoutOrder, title = t })
+            end
+        end
+
+        -- Sort deterministically by original order
+        table.sort(g.sections, function(a, b) return a.order < b.order end)
+
+        local useTwoCol = (p.Content.AbsoluteSize.X >= 480 or (p.V2Size and p.V2Size.X.Offset - SIDE_W >= 480))
+        gridHintLbl.Visible = useTwoCol
+        g.wrap.Visible = (#g.sections > 0)
+
+        local visibleIdx = 0
+        for _, item in ipairs(g.sections) do
+            if item.inst and item.inst.Parent then
+                local matchesFilter = (currentFilter == "All" or item.title == currentFilter)
+                item.inst.Visible = matchesFilter
+                if matchesFilter then
+                    visibleIdx = visibleIdx + 1
+                    if not useTwoCol or currentFilter ~= "All" then
+                        g.left.Size = UDim2.new(1, 0, 0, 0)
+                        g.right.Visible = false
+                        item.inst.Parent = g.left
+                        item.inst.LayoutOrder = visibleIdx
+                    else
+                        g.left.Size = UDim2.new(0.5, -5, 0, 0)
+                        g.right.Visible = true
+                        item.inst.Parent = (visibleIdx % 2 == 1) and g.left or g.right
+                        item.inst.LayoutOrder = visibleIdx
+                    end
+                end
+            end
+        end
+    end
+
+    local function RebuildFilterPills(page)
+        for _, c in ipairs(pillScroll:GetChildren()) do
+            if c:IsA("TextButton") then c:Destroy() end
+        end
+        if not page then return end
+        local g = pageGrids[page]
+        local secs = (g and g.sections) or {}
+
+        -- Update page title & count
+        local pName = tostring(page.Name):gsub("Page$", "")
+        pageTitleLbl.Text = pName
+        local ctrlCount = 0
+        for _, item in ipairs(secs) do
+            local body = item.inst and item.inst:FindFirstChild("Slot") and item.inst.Slot:FindFirstChild("Body")
+            local content = body and body:FindFirstChild("Content")
+            if content then
+                for _, ch in ipairs(content:GetChildren()) do
+                    if ch:IsA("GuiObject") then ctrlCount = ctrlCount + 1 end
+                end
+            end
+        end
+        for _, ch in ipairs(page:GetChildren()) do
+            if ch:IsA("Frame") and ch ~= (g and g.wrap) and ch:FindFirstChild("Slot") then
+                ctrlCount = ctrlCount + 1
+            end
+        end
+        pageSubLbl.Text = string.format("%d sections · %d controls", #secs, ctrlCount)
+
+        local function MakePill(text, isAll, order)
+            local selected = (currentFilter == text)
+            local okSz, sz = pcall(function()
+                return env.TextService:GetTextSize(text, 11, Enum.Font.GothamMedium, Vector2.new(260, 24))
+            end)
+            local tw = (okSz and sz and sz.X) or 48
+            local padX = isAll and 28 or 20
+            local pill = Btn(ctx, pillScroll, {
+                Size = UDim2.new(0, tw + padX, 0, 24),
+                BackgroundColor3 = selected and V2.BgPillOn or V2.BgBtn,
+                Text = "", LayoutOrder = order, ZIndex = 4,
+            })
+            AddCorner(ctx, pill, 12)
+            SetStroke(ctx, pill, selected and V2.Accent or V2.Border, 1, 0)
+            if isAll then
+                local dot = Frame(ctx, pill, {
+                    AnchorPoint = Vector2.new(0, 0.5),
+                    Size = UDim2.new(0, 6, 0, 6),
+                    Position = UDim2.new(0, 9, 0.5, 0),
+                    BackgroundColor3 = selected and V2.Accent or V2.TextMute,
+                    ZIndex = 5,
+                })
+                AddCorner(ctx, dot, 3)
+            end
+            Label(ctx, pill, {
+                Position = UDim2.new(0, isAll and 19 or 10, 0, 0),
+                Size = UDim2.new(1, isAll and -24 or -18, 1, 0),
+                Font = selected and Enum.Font.GothamBold or Enum.Font.GothamMedium,
+                TextSize = 11,
+                Text = text,
+                TextColor3 = selected and V2.Accent or V2.TextSub,
+                TextXAlignment = Enum.TextXAlignment.Center,
+                ZIndex = 5,
+            })
+            ctx:Connect(pill.MouseButton1Click, function()
+                currentFilter = text
+                ApplyGridLayout(page)
+                RebuildFilterPills(page)
+            end)
+        end
+
+        MakePill("All", true, 1)
+        for i, item in ipairs(secs) do
+            MakePill(item.title, false, i + 1)
+        end
+    end
+
+    local function SyncActivePage()
+        local page = GetActivePage()
+        if page then
+            ApplyGridLayout(page)
+            RebuildFilterPills(page)
+        end
+    end
+
+    local lastPage = nil
+    local function CheckPageChanged()
+        local pg = GetActivePage()
+        if pg ~= lastPage then
+            lastPage = pg
+            currentFilter = "All"
+            SyncActivePage()
+        end
+    end
+
+    -- Search filtering: filters sidebar tabs live
+    ctx:Connect(searchInput:GetPropertyChangedSignal("Text"), function()
+        local q = string.lower(searchInput.Text or "")
+        for _, child in ipairs(p.Tabs:GetChildren()) do
+            if child:IsA("TextButton") then
+                local txt = string.lower(child.Text or "")
+                child.Visible = (q == "" or string.find(txt, q, 1, true) ~= nil)
+            end
+        end
+    end)
+
+    -- Pause all active switches in the window cleanly
+    ctx:Connect(pauseBtn.MouseButton1Click, function()
+        local paused = 0
+        for rootInst, entry in pairs(env.SkinEntries or {}) do
+            if entry.role == "Switch" and entry.parts and entry.parts.state and entry.parts.Click then
+                if rootInst and rootInst:IsDescendantOf(p.Content) then
+                    pcall(function()
+                        -- Trigger existing click handler if available via Signal / Activate
+                        if type(firesignal) == "function" then
+                            firesignal(entry.parts.Click.MouseButton1Click)
+                        end
+                    end)
+                    paused = paused + 1
+                end
+            end
+        end
+        pauseBtn.Text = paused > 0 and ("❚❚  Paused " .. paused) or "❚❚  Pause all"
+        task.delay(1.2, function()
+            if pauseBtn and pauseBtn.Parent then pauseBtn.Text = "❚❚  Pause all" end
+        end)
+    end)
+
+    -- Watch live FPS, Ping, Active switches count & page switching (lightweight 0.5s tick)
+    local frameCount, accTime, fpsAcc = 0, 0, 0
+    ctx:Connect(env.RunService.RenderStepped, function(dt)
+        frameCount = frameCount + 1
+        fpsAcc = fpsAcc + dt
+        accTime = accTime + dt
+        if accTime < 0.5 then return end
+        accTime = 0
+
+        if root.Visible then
+            CheckPageChanged()
+            local fps = (fpsAcc > 0) and math.floor(frameCount / fpsAcc + 0.5) or 60
+            fpsLbl.Text = tostring(math.clamp(fps, 1, 999)) .. " fps"
+            local ping = GetStatsServicePing()
+            pingLbl.Text = tostring(ping) .. " ms"
+
+            local onCount = 0
+            for rootInst, entry in pairs(env.SkinEntries or {}) do
+                if entry.role == "Switch" and entry.parts and entry.parts.state then
+                    if rootInst and rootInst:IsDescendantOf(p.Content) then
+                        onCount = onCount + 1
+                    end
+                end
+            end
+            activeLbl.Text = "Active: " .. tostring(onCount)
+            activeDot.BackgroundColor3 = (onCount > 0) and V2.LiveGreen or V2.TextMute
+        end
+        frameCount, fpsAcc = 0, 0
+    end)
+
+    -- Hook new pages & sections added after V2 loads
+    ctx:Connect(p.Content.ChildAdded, function(c)
+        if c:IsA("ScrollingFrame") then
+            task.defer(SyncActivePage)
+        end
+    end)
+    task.defer(SyncActivePage)
+
+    -- Mini menu floating toggle button
+    AddCorner(ctx, p.Toggle, 12)
+    AddCorner(ctx, p.ToggleIcon, 12)
+    SetStroke(ctx, p.Toggle, V2.Accent, 1.5, 0.15)
 end
 
+-- ──────────────────────────────── TAB ────────────────────────────────
 Skin.Tab = function(p, ctx, env)
-    local P = env.Pal
     local btn = p.Root
-    HideStroke(ctx, btn)
-    Radius(ctx, btn, 0)
+    AddCorner(ctx, btn, 7)
+    local st = SetStroke(ctx, btn, V2.BorderCyan, 1, 1)
     if p.secondary then return end
 
-    ctx:Set(btn, "Size", UDim2.new(1, 0, 0, 34))
-    ctx:Set(btn, "TextSize", 13)
+    ctx:Set(btn, "Size", UDim2.new(1, -2, 0, 34))
+    ctx:Set(btn, "TextSize", 12)
+    ctx:Set(btn, "Font", Enum.Font.GothamMedium)
     local marker = btn:FindFirstChild("Marker")
     if marker then ctx:Set(marker, "Visible", false) end
-    local key = Frame(ctx, btn, {
-        Name = "TabKey", AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0),
-        BackgroundColor3 = P.Accent,
+
+    local bar = Frame(ctx, btn, {
+        Name = "V2TabBar",
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 0, 0.5, 0),
+        Size = UDim2.new(0, 3, 0, 18),
+        BackgroundColor3 = V2.Accent,
+        ZIndex = btn.ZIndex + 2,
     })
+    AddCorner(ctx, bar, 2)
+
     local on = p.selected
+    local oldBg = btn.BackgroundColor3
+    local oldTr = btn.BackgroundTransparency
+    local oldTx = btn.TextColor3
+    ctx:OnRevert(function()
+        btn.BackgroundColor3 = oldBg
+        btn.BackgroundTransparency = oldTr
+        btn.TextColor3 = oldTx
+    end)
+
     local function paint(v)
         on = v
+        btn.BackgroundColor3 = v and V2.BgTabOn or V2.BgTabHover
         btn.BackgroundTransparency = v and 0 or 1
-        key.Size = v and UDim2.new(0, 4, 1, -10) or UDim2.new(0, 2, 0, 8)
-        key.BackgroundTransparency = v and 0 or 0.6
+        btn.TextColor3 = v and V2.TextMain or V2.TextDim
+        btn.Font = v and Enum.Font.GothamBold or Enum.Font.GothamMedium
+        bar.Visible = v
+        st.Transparency = v and 0.1 or 1
     end
-    local old = btn.BackgroundTransparency
-    ctx:OnRevert(function() btn.BackgroundTransparency = old end)
     paint(on)
     ctx:Listen(p, paint)
-    ctx:Connect(btn.MouseEnter, function() if not on then btn.BackgroundTransparency = 0.6 end end)
-    ctx:Connect(btn.MouseLeave, function() if not on then btn.BackgroundTransparency = 1 end end)
+    ctx:Connect(btn.MouseEnter, function()
+        if not on then
+            btn.BackgroundColor3 = V2.BgTabHover
+            btn.BackgroundTransparency = 0
+            btn.TextColor3 = V2.TextSub
+        end
+    end)
+    ctx:Connect(btn.MouseLeave, function()
+        if not on then
+            btn.BackgroundTransparency = 1
+            btn.TextColor3 = V2.TextDim
+        end
+    end)
 end
 
+-- ────────────────────────────── SECTION ──────────────────────────────
+Skin.Section = function(p, ctx, env)
+    local slot = p.Root and p.Root:FindFirstChild("Slot")
+    if slot then
+        ctx:Set(slot, "BackgroundColor3", V2.BgSection)
+        ctx:Set(slot, "BackgroundTransparency", 0)
+        AddCorner(ctx, slot, 10)
+        SetStroke(ctx, slot, V2.Border, 1, 0)
+        ctx:New("UIPadding", {
+            PaddingLeft = UDim.new(0, 0), PaddingRight = UDim.new(0, 0),
+            PaddingTop = UDim.new(0, 0), PaddingBottom = UDim.new(0, 2),
+        }, slot)
+    end
+
+    -- Clean section header (no thick accent bar, no gradient, no boxed arrow chip)
+    ctx:Set(p.Header, "Size", UDim2.new(1, 0, 0, 38))
+    ctx:Set(p.Header, "BackgroundColor3", V2.BgSection)
+    ctx:Set(p.Header, "BackgroundTransparency", 0)
+    AddCorner(ctx, p.Header, 10)
+    HideStroke(ctx, p.Header)
+    HideGrad(ctx, p.Header)
+    ctx:Set(p.Bar, "Visible", false)
+    ctx:Set(p.Line, "Visible", false)
+    ctx:Set(p.Guide, "Visible", false)
+    ctx:Set(p.Badge, "Visible", false)
+
+    ctx:Set(p.Title, "Position", UDim2.new(0, 14, 0, 0))
+    ctx:Set(p.Title, "Font", Enum.Font.GothamBold)
+    ctx:Set(p.Title, "TextSize", 13)
+    ctx:Set(p.Title, "TextColor3", V2.TextMain)
+
+    -- Right-side muted count ("N items") + crisp chevron
+    local countLbl = Label(ctx, p.Header, {
+        Name = "V2Count",
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -28, 0.5, 0),
+        Size = UDim2.new(0, 72, 0, 16),
+        Font = Enum.Font.Gotham, TextSize = 11,
+        Text = "0 items", TextColor3 = V2.TextDim,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        ZIndex = p.Header.ZIndex + 1,
+    })
+
+    ctx:Set(p.Chip, "BackgroundTransparency", 1)
+    ctx:Set(p.Chip, "Size", UDim2.new(0, 18, 0, 18))
+    ctx:Set(p.Chip, "Position", UDim2.new(1, -8, 0.5, 0))
+    ctx:Set(p.Arrow, "TextColor3", V2.TextDim)
+    ctx:Set(p.Arrow, "TextSize", 10)
+    ctx:Set(p.Arrow, "Text", "⌄")
+
+    local headRule = Frame(ctx, p.Header, {
+        Name = "V2HeadRule",
+        Size = UDim2.new(1, -24, 0, 1),
+        Position = UDim2.new(0, 12, 1, -1),
+        BackgroundColor3 = V2.BorderSoft,
+        Visible = p.open,
+        ZIndex = p.Header.ZIndex + 1,
+    })
+
+    -- Seamless body container inside panel
+    ctx:Set(p.Wrap, "BackgroundTransparency", 1)
+    if p.Body then
+        ctx:Set(p.Body, "Position", UDim2.new(0, 10, 0, 0))
+        ctx:Set(p.Body, "Size", UDim2.new(1, -20, 1, 0))
+        local function UpdateCount()
+            local n = 0
+            for _, c in ipairs(p.Body:GetChildren()) do
+                if c:IsA("GuiObject") then n = n + 1 end
+            end
+            countLbl.Text = (n == 1) and "1 item" or (tostring(n) .. " items")
+        end
+        ctx:Connect(p.Body.ChildAdded, function() task.defer(UpdateCount) end)
+        ctx:Connect(p.Body.ChildRemoved, function() task.defer(UpdateCount) end)
+        UpdateCount()
+    end
+
+    local function syncOpen(v)
+        headRule.Visible = v and true or false
+        p.Title.TextColor3 = V2.TextMain
+        p.Arrow.Text = v and "⌄" or "›"
+        p.Arrow.Rotation = 0
+        p.Arrow.TextColor3 = V2.TextDim
+        p.Chip.BackgroundTransparency = 1
+        p.Header.BackgroundColor3 = V2.BgSection
+    end
+    syncOpen(p.open)
+    ctx:Listen(p, syncOpen)
+end
+
+-- ─────────────────────────────── SWITCH ──────────────────────────────
 Skin.Switch = function(p, ctx, env)
-    local P = env.Pal
-    Line(ctx, p.Root, P)
-    Radius(ctx, p.Track, 2)
-    Radius(ctx, p.Ball, 1)
-    local original = p.Ball.BackgroundColor3
-    ctx:OnRevert(function() p.Ball.BackgroundColor3 = original end)
-    local function paint(v) p.Ball.BackgroundColor3 = v and P.BgMain or P.TextSub end
+    local slot = StyleControlSlot(ctx, p.Root, 40)
+    if slot and p.Label then
+        ctx:Set(p.Label, "Position", UDim2.new(0, 12, 0, 0))
+        ctx:Set(p.Label, "Font", Enum.Font.GothamMedium)
+        ctx:Set(p.Label, "TextSize", 12)
+        ctx:Set(p.Label, "TextColor3", V2.TextSub)
+    end
+    ctx:Set(p.Track, "Size", UDim2.new(0, 38, 0, 20))
+    ctx:Set(p.Track, "Position", UDim2.new(1, -48, 0.5, -10))
+    AddCorner(ctx, p.Track, 10)
+    AddCorner(ctx, p.Ball, 7)
+
+    local origTrack = p.Track.BackgroundColor3
+    local origBall  = p.Ball.BackgroundColor3
+    ctx:OnRevert(function()
+        p.Track.BackgroundColor3 = origTrack
+        p.Ball.BackgroundColor3 = origBall
+    end)
+
+    local function paint(v)
+        p.Track.BackgroundColor3 = v and V2.AccentDark or V2.BgOff
+        p.Ball.BackgroundColor3  = v and V2.White or V2.TextSub
+    end
     paint(p.state)
     ctx:Listen(p, paint)
 end
 
+-- ─────────────────────────────── BUTTON ──────────────────────────────
 Skin.Button = function(p, ctx, env)
-    local P = env.Pal
-    Line(ctx, p.Root, P)
-    -- a key cap: flat face with a solid lip underneath
-    Underline(ctx, p.Button, P)
+    StyleControlSlot(ctx, p.Root, 38)
+    if p.Label then
+        ctx:Set(p.Label, "Position", UDim2.new(0, 12, 0, 0))
+        ctx:Set(p.Label, "Font", Enum.Font.GothamMedium)
+        ctx:Set(p.Label, "TextSize", 12)
+        ctx:Set(p.Label, "TextColor3", V2.TextSub)
+    end
+    ctx:Set(p.Button, "BackgroundColor3", V2.BgBtn)
+    ctx:Set(p.Button, "TextColor3", V2.Accent)
+    ctx:Set(p.Button, "Font", Enum.Font.GothamMedium)
+    ctx:Set(p.Button, "TextSize", 11)
+    AddCorner(ctx, p.Button, 6)
+    SetStroke(ctx, p.Button, V2.BorderCyan, 1, 0)
 end
 
+-- ────────────────────────────── TEXTBOX ──────────────────────────────
 Skin.TextBox = function(p, ctx, env)
-    local P = env.Pal
-    Line(ctx, p.Root, P)
-    local bar = Underline(ctx, p.Input, P)
-    bar.BackgroundColor3 = P.Stroke
-    ctx:Connect(p.Input.Focused, function() bar.BackgroundColor3 = P.Accent end)
-    ctx:Connect(p.Input.FocusLost, function() bar.BackgroundColor3 = P.Stroke end)
+    StyleControlSlot(ctx, p.Root, 38)
+    if p.Label then
+        ctx:Set(p.Label, "Position", UDim2.new(0, 12, 0, 0))
+        ctx:Set(p.Label, "Font", Enum.Font.GothamMedium)
+        ctx:Set(p.Label, "TextSize", 12)
+        ctx:Set(p.Label, "TextColor3", V2.TextSub)
+    end
+    ctx:Set(p.Input, "BackgroundColor3", V2.BgInput)
+    ctx:Set(p.Input, "TextColor3", V2.TextMain)
+    ctx:Set(p.Input, "PlaceholderColor3", V2.TextMute)
+    ctx:Set(p.Input, "Font", Enum.Font.GothamMedium)
+    ctx:Set(p.Input, "TextSize", 11)
+    AddCorner(ctx, p.Input, 6)
+    local st = SetStroke(ctx, p.Input, V2.Border, 1, 0)
+    ctx:Connect(p.Input.Focused, function() st.Color = V2.Accent end)
+    ctx:Connect(p.Input.FocusLost, function() st.Color = V2.Border end)
 end
 
+-- ────────────────────────────── DROPDOWN ─────────────────────────────
 Skin.Dropdown = function(p, ctx, env)
-    local P = env.Pal
-    Line(ctx, p.Root, P)
-    Underline(ctx, p.Button, P)
-    Radius(ctx, p.List, 2)
-end
+    StyleControlSlot(ctx, p.Root, 40)
+    if p.Label then
+        ctx:Set(p.Label, "Position", UDim2.new(0, 12, 0, 0))
+        ctx:Set(p.Label, "Font", Enum.Font.GothamMedium)
+        ctx:Set(p.Label, "TextSize", 12)
+        ctx:Set(p.Label, "TextColor3", V2.TextSub)
+    end
+    ctx:Set(p.Button, "BackgroundColor3", V2.BgBtn)
+    ctx:Set(p.Button, "TextColor3", V2.Accent)
+    ctx:Set(p.Button, "Font", Enum.Font.GothamMedium)
+    ctx:Set(p.Button, "TextSize", 11)
+    AddCorner(ctx, p.Button, 6)
+    SetStroke(ctx, p.Button, V2.BorderCyan, 1, 0)
 
-Skin.Option = function(p, ctx, env)
-    Radius(ctx, p.Root, 0)
-    if p.multi then Radius(ctx, p.Box, 0) end
-end
-
--- Signature detail: the slider is a measuring rule with tick marks.
-Skin.Slider = function(p, ctx, env)
-    local P = env.Pal
-    Line(ctx, p.Root, P)
-    local bar = p.Bar
-    ctx:Set(bar, "Size", UDim2.new(1, -24, 0, 4))
-    Radius(ctx, bar, 0)
-    Radius(ctx, p.Fill, 0)
-    local grad = p.Fill:FindFirstChildOfClass("UIGradient")
-    if grad then ctx:Set(grad, "Color", ColorSequence.new(P.Accent)) end
-
-    local ticks = Frame(ctx, bar.Parent, {
-        Name = "Ticks", BackgroundTransparency = 1,
-        Size = UDim2.new(1, -24, 0, 6), Position = UDim2.new(0, 12, 0, 38),
+    -- Subtle chevron on dropdown trigger
+    Label(ctx, p.Button, {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -6, 0.5, 0),
+        Size = UDim2.new(0, 12, 0, 12),
+        Font = Enum.Font.GothamBold, TextSize = 10,
+        Text = "⌄", TextColor3 = V2.TextDim,
+        ZIndex = p.Button.ZIndex + 1,
     })
-    for i = 0, 10 do
-        Frame(ctx, ticks, {
-            Size = UDim2.new(0, 1, 0, (i % 5 == 0) and 6 or 3),
-            Position = UDim2.new(i / 10, i == 10 and -1 or 0, 0, 0),
-            BackgroundColor3 = P.Stroke,
-        })
+
+    ctx:Set(p.List, "BackgroundColor3", V2.BgSection)
+    AddCorner(ctx, p.List, 8)
+    SetStroke(ctx, p.List, V2.BorderCyan, 1, 0)
+end
+
+-- ─────────────────────────────── OPTION ──────────────────────────────
+Skin.Option = function(p, ctx, env)
+    AddCorner(ctx, p.Root, 5)
+    if p.multi and p.Box then
+        AddCorner(ctx, p.Box, 4)
+        SetStroke(ctx, p.Box, V2.BorderCyan, 1, 0)
+    end
+end
+
+-- ─────────────────────────────── SLIDER ──────────────────────────────
+Skin.Slider = function(p, ctx, env)
+    StyleControlSlot(ctx, p.Root, 52)
+    if p.Label then
+        ctx:Set(p.Label, "Position", UDim2.new(0, 12, 0, 6))
+        ctx:Set(p.Label, "Font", Enum.Font.GothamMedium)
+        ctx:Set(p.Label, "TextSize", 12)
+        ctx:Set(p.Label, "TextColor3", V2.TextSub)
     end
 
-    -- the library positions and resizes the knob, so keep it and only hide its look
-    ctx:Set(p.Knob, "BackgroundTransparency", 1)
-    HideStroke(ctx, p.Knob)
-    Frame(ctx, p.Knob, {
-        Name = "Cursor", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0),
-        Size = UDim2.new(0, 5, 0, 18), BackgroundColor3 = P.TextMain,
-    })
+    -- Bordered numeric value pill (matching reference screenshot)
+    ctx:Set(p.Pill, "BackgroundColor3", V2.BgInput)
+    ctx:Set(p.Pill, "BackgroundTransparency", 0)
+    ctx:Set(p.Pill, "Position", UDim2.new(1, -12, 0, 6))
+    AddCorner(ctx, p.Pill, 5)
+    SetStroke(ctx, p.Pill, V2.BorderCyan, 1, 0)
+    ctx:Set(p.Value, "TextColor3", V2.Accent)
+    ctx:Set(p.Value, "Font", Enum.Font.GothamMedium)
+    ctx:Set(p.Value, "TextSize", 11)
 
-    ctx:Set(p.Pill, "BackgroundTransparency", 1)
-    HideStroke(ctx, p.Pill)
-    ctx:Set(p.Value, "TextSize", 15)
+    -- Thin sleek track + SOLID electric cyan fill (no gradient)
+    ctx:Set(p.Bar, "Size", UDim2.new(1, -24, 0, 4))
+    ctx:Set(p.Bar, "Position", UDim2.new(0, 12, 0, 34))
+    ctx:Set(p.Bar, "BackgroundColor3", V2.TrackBg)
+    AddCorner(ctx, p.Bar, 2)
+
+    AddCorner(ctx, p.Fill, 2)
+    ctx:Set(p.Fill, "BackgroundColor3", V2.Accent)
+    local grad = p.Fill:FindFirstChildOfClass("UIGradient")
+    if grad then ctx:Set(grad, "Color", ColorSequence.new(V2.Accent)) end
+
+    -- Crisp minimal white knob
+    ctx:Set(p.Knob, "Size", UDim2.new(0, 12, 0, 12))
+    ctx:Set(p.Knob, "BackgroundColor3", V2.White)
+    AddCorner(ctx, p.Knob, 6)
+    SetStroke(ctx, p.Knob, V2.BgOuter, 1.5, 0)
 end
 
-Skin.Section = function(p, ctx, env)
-    local P = env.Pal
-    Radius(ctx, p.Header, 0)
-    Radius(ctx, p.Chip, 0)
-    Radius(ctx, p.Wrap, 0)
-    HideStroke(ctx, p.Header)
-    ctx:Set(p.Line, "Visible", false)
-    ctx:Set(p.Bar, "Visible", false)
-    ctx:Set(p.Guide, "Visible", false)
-    ctx:Set(p.Wrap, "BackgroundTransparency", 1)
-    Frame(ctx, p.Header, {
-        Name = "HeadRule", Size = UDim2.new(1, 0, 0, 2), Position = UDim2.new(0, 0, 1, -2),
-        BackgroundColor3 = P.Stroke,
-    })
-end
-
+-- ─────────────────────────────── PANEL ───────────────────────────────
 Skin.Panel = function(p, ctx, env)
-    Radius(ctx, p.Root, 3)
-    HideStroke(ctx, p.Root)
-    Radius(ctx, p.Handle, 2)
-    HideStroke(ctx, p.Handle)
+    ctx:Set(p.Root, "BackgroundColor3", V2.BgSection)
+    AddCorner(ctx, p.Root, 10)
+    SetStroke(ctx, p.Root, V2.Border, 1, 0)
+    ctx:Set(p.Handle, "BackgroundColor3", V2.BgBtn)
+    AddCorner(ctx, p.Handle, 6)
+    SetStroke(ctx, p.Handle, V2.Border, 1, 0)
 end
 
+-- ─────────────────────────────── NOTIFY ──────────────────────────────
 Skin.Notify = function(p, ctx, env)
-    Radius(ctx, p.Root, 2)
-    HideStroke(ctx, p.Root)
+    ctx:Set(p.Root, "BackgroundColor3", V2.BgSection)
+    AddCorner(ctx, p.Root, 8)
+    SetStroke(ctx, p.Root, V2.Border, 1, 0)
     Frame(ctx, p.Root, {
-        Name = "Key", Size = UDim2.new(0, 4, 1, 0),
-        BackgroundColor3 = p.BarFill.BackgroundColor3,
+        Name = "V2NotifyBar",
+        Size = UDim2.new(0, 3, 1, -12),
+        Position = UDim2.new(0, 0, 0, 6),
+        BackgroundColor3 = V2.Accent,
     })
 end
 
 local def = {
     Colors = {
-        Accent = Rgb(255, 194, 71),   AccentDark = Rgb(217, 154, 30),
-        BgMain = Rgb(27, 31, 75),     BgPanel = Rgb(38, 43, 97),
-        BgControl = Rgb(51, 57, 119), BgTab = Rgb(28, 32, 76),
-        BgTabOn = Rgb(38, 43, 97),    BgOff = Rgb(69, 75, 133),
-        Stroke = Rgb(90, 98, 168),    TextMain = Rgb(242, 240, 255),
-        TextDim = Rgb(163, 168, 214), TextSub = Rgb(207, 210, 242),
-        StrokeSoft = Rgb(58, 65, 128), Hover = Rgb(65, 72, 144),
-        Press = Rgb(21, 24, 60),      Scroll = Rgb(113, 121, 192),
-        Placeholder = Rgb(127, 134, 187), NotifText = Rgb(191, 195, 234),
+        Accent      = V2.Accent,      AccentDark  = V2.AccentDark,
+        BgMain      = V2.BgOuter,     BgPanel     = V2.BgSection,
+        BgControl   = V2.BgControl,   BgTab       = V2.BgSidebar,
+        BgTabOn     = V2.BgTabOn,     BgOff       = V2.BgOff,
+        Stroke      = V2.Border,      TextMain    = V2.TextMain,
+        TextDim     = V2.TextDim,     TextSub     = V2.TextSub,
+        StrokeSoft  = V2.BorderSoft,  Hover       = V2.BgTabHover,
+        Press       = Rgb(9, 13, 22), Scroll      = Rgb(44, 60, 88),
+        Placeholder = V2.TextMute,    NotifText   = V2.TextSub,
     },
     Fonts = {
-        Regular = Enum.Font.BuilderSans,
-        Medium  = Enum.Font.BuilderSansMedium,
-        Bold    = Enum.Font.BuilderSansBold,
+        Regular = Enum.Font.Gotham,
+        Medium  = Enum.Font.GothamMedium,
+        Bold    = Enum.Font.GothamBold,
     },
-    CornerScale = 0.25,
+    CornerScale = 0.75,
 }
 local colors, fonts, scale = ResolveTheme(def)
 Themes.v2 = { Name = "V2", Colors = colors, Fonts = fonts, CornerScale = scale, Skin = Skin }
@@ -8690,14 +9573,31 @@ function Library:CreateWindow(config)
     local OFF_X = (slot - 1) * 40
     local OFF_Y = (slot - 1) * 40
 
+    local V2_W      = math.floor(math.clamp(vp.X - 32, 480, 900))
+    local V2_H      = math.floor(math.clamp(vp.Y - 48, 340, 560))
     local FULL_SIZE = UDim2.new(0, FULL_W, 0, FULL_H)
     local MINI_SIZE = UDim2.new(0, FULL_W, 0, 38)
+    local V2_SIZE   = UDim2.new(0, V2_W, 0, V2_H)
+    local V2_MINI   = UDim2.new(0, V2_W, 0, 48)
     local menuPos   = UDim2.new(0.5, -math.floor(FULL_W / 2) + OFF_X, 0.5, -math.floor(FULL_H / 2) + OFF_Y)
+    local v2Pos     = UDim2.new(0.5, -math.floor(V2_W / 2) + OFF_X, 0.5, -math.floor(V2_H / 2) + OFF_Y)
+
+    local function ActiveSize()
+        return (Themes.current == Themes.v2) and V2_SIZE or FULL_SIZE
+    end
+    local function ActiveMiniSize()
+        return (Themes.current == Themes.v2) and V2_MINI or MINI_SIZE
+    end
+    local function ActivePos()
+        return (Themes.current == Themes.v2) and v2Pos or menuPos
+    end
 
     local function CenterOf(pos)
+        local w = (Themes.current == Themes.v2) and V2_W or FULL_W
+        local h = (Themes.current == Themes.v2) and V2_H or FULL_H
         return UDim2.new(
-            pos.X.Scale, pos.X.Offset + math.floor(FULL_W / 2),
-            pos.Y.Scale, pos.Y.Offset + math.floor(FULL_H / 2)
+            pos.X.Scale, pos.X.Offset + math.floor(w / 2),
+            pos.Y.Scale, pos.Y.Offset + math.floor(h / 2)
         )
     end
 
@@ -8899,10 +9799,16 @@ function Library:CreateWindow(config)
     DropBlocker.MouseButton1Click:Connect(CloseOpenDropdown)
 
     Skin("Window", {
-        Root = MainFrame, Stroke = MainStroke, Title = TitleLabel, Close = CloseBtn,
-        Minimize = MinimizeBtn, Destroy = DestroyBtn, Tabs = TabContainer,
-        Content = ContentContainer, Toggle = MobileToggle, ToggleIcon = ToggleIcon,
-        BgImage = BgImage, HubName = HubName, AuthorName = AuthorName,
+        Root = MainFrame, Stroke = MainStroke, Title = TitleLabel, TitleBar = TitleBar,
+        Close = CloseBtn, Minimize = MinimizeBtn, Destroy = DestroyBtn,
+        Tabs = TabContainer, Content = ContentContainer,
+        Toggle = MobileToggle, ToggleIcon = ToggleIcon, BgImage = BgImage,
+        HubName = HubName, AuthorName = AuthorName, ToggleKey = ToggleKey,
+        V2Size = V2_SIZE, V2Pos = v2Pos,
+        ClassicSize = FULL_SIZE, ClassicPos = menuPos,
+        IsVisible = function() return isVisible end,
+        IsMinimized = function() return isMinimized end,
+        ScreenGui = ScreenGui,
     })
 
     local isVisible   = false
@@ -8926,13 +9832,15 @@ function Library:CreateWindow(config)
         SetPanelsVisible(true)
 
         MainFrame.Visible = true
+        local targetPos = ActivePos()
+        local targetSz  = ActiveSize()
         MainFrame.Size = UDim2.new(0, 0, 0, 0)
-        MainFrame.Position = CenterOf(menuPos)
+        MainFrame.Position = CenterOf(targetPos)
         MainFrame.BackgroundTransparency = 1
 
         Tween(MainFrame, TweenInfo.new(0.38, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-            Size = FULL_SIZE,
-            Position = menuPos
+            Size = targetSz,
+            Position = targetPos
         })
         Tween(MainFrame, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
             BackgroundTransparency = 0
@@ -8952,7 +9860,7 @@ function Library:CreateWindow(config)
         Tween(MainFrame, TweenInfo.new(0.24, Enum.EasingStyle.Quart, Enum.EasingDirection.In), {
             Size = UDim2.new(0, 0, 0, 0),
             BackgroundTransparency = 1,
-            Position = CenterOf(menuPos)
+            Position = CenterOf(ActivePos())
         })
 
         Delay(0.25, function()
@@ -8978,10 +9886,10 @@ function Library:CreateWindow(config)
         if isMinimized then
             SetPanelsVisible(false)
             MinimizeBtn.Text = "+"
-            Tween(MainFrame, TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = MINI_SIZE })
+            Tween(MainFrame, TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = ActiveMiniSize() })
         else
             MinimizeBtn.Text = "–"
-            Tween(MainFrame, TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = FULL_SIZE })
+            Tween(MainFrame, TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = ActiveSize() })
             Delay(0.15, function()
                 if menuToken == token and isVisible and not isMinimized then
                     SetPanelsVisible(true)
@@ -11955,8 +12863,10 @@ function Library:CreateWindow(config)
                 }, Body)
 
                 local secParts = Skin("Section", {
-                    Root = Holder, Header = Header, Bar = Bar, Title = TitleLbl, Line = Line,
-                    Badge = Badge, Chip = Chip, Arrow = Arrow, Wrap = Wrap, Guide = Guide, open = isOpen,
+                    Root = Holder, Header = Header, HeaderStroke = HeaderStroke,
+                    Bar = Bar, Title = TitleLbl, TitleText = title, Line = Line,
+                    Badge = Badge, BadgeLbl = BadgeLbl, Chip = Chip, Arrow = Arrow,
+                    Wrap = Wrap, Body = Body, Guide = Guide, open = isOpen,
                 })
 
                 local function RefreshBadge()
