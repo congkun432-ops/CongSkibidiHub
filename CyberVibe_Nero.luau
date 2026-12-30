@@ -1,4 +1,5 @@
---  CyberVibe_Nero.luau — NERO (pill pet + Nero 3D),
+-- CyberVibe_Nero: module NERO (pill pet + Nero 3D)
+-- Cập nhật chính:
 return function(Assistant, Deps)
 local Settings = Deps.Settings
 local New = Deps.New
@@ -9,18 +10,6 @@ local Tween = Deps.Tween
 local UserInputService = Deps.UserInputService
 local SaveSettings = Deps.SaveSettings
 local Library = Deps.Library
---  INTERACTIVE ASSISTANT (DYNAMIC ISLAND v1.0)
---  iPhone 17/18-inspired obsidian pill with:
---   • Strict Click vs Hold disambiguation (PC + Mobile Touch)
---   • Live search over REAL registered library controls (no fakes)
---   • Never auto-expands! Only dot indicator (Blue/Orange/Red)
---   • Sustained FPS monitor (multi-window, false-positive resistant)
---   • Smart feature suggestion & error isolation
---   • Expressive eyes/mouth personality (normal, happy, annoyed, shy)
---   • Pooled ambient idle animations (snow, rain, freezing, clumsy,
---     glitch, sleepy, relaxed) — zero Instance churn
---   • Occasional playful chatter inside the compact pill
---  NERO (PILL PET): Personality / Behavior / Limbs / Split / Environment
 Assistant.CreateNero3D = function(env)
     local Players = game:GetService("Players")
     local PathfindingService = game:GetService("PathfindingService")
@@ -1077,7 +1066,6 @@ Assistant.CreateNero3D = function(env)
     BeginMorph(SpawnPoint())
     return self
 end
-
 Assistant.CreatePet = function(env)
     local A, gui, pill = env.A, env.gui, env.pill
     local jan = A.jan
@@ -1086,7 +1074,6 @@ Assistant.CreatePet = function(env)
     local ACCENT, ACCENT_D = Color3.fromRGB(196, 204, 224), Color3.fromRGB(96, 108, 140)
     local BODY = Color3.fromRGB(7, 8, 12)
 
-    -- ───────────────────────── Personality Manager
     local TRAITS = {
         { "happiness", "Vui vẻ", "Happiness" }, { "curiosity", "Tò mò", "Curiosity" },
         { "playfulness", "Tinh nghịch", "Playfulness" }, { "shyness", "Nhút nhát", "Shyness" },
@@ -1105,7 +1092,6 @@ Assistant.CreatePet = function(env)
     local function T(name) return math.clamp((P[name] or 50) / 100, 0, 1) end
     local function VI() return Settings.Language == "vi" end
 
-    -- ───────────────────────── Drawing helpers
     local function Box(parent, w, h, color, z, round)
         local f = New("Frame", {
             AnchorPoint = V2(0.5, 0.5), Size = UDim2.new(0, w, 0, h),
@@ -1124,7 +1110,6 @@ Assistant.CreatePet = function(env)
     local ARM_FILL, ARM_LINE = Color3.fromRGB(30, 33, 43), Color3.fromRGB(88, 94, 112)
     local ARM_TIP = Color3.fromRGB(46, 50, 64)
 
-    -- Tay mềm: viền + lõi là chuỗi chấm tròn chạy theo đường cong Bezier, thuôn dần
     local function MakeLimb(parent, z, isHand)
         local L = { s = { p = V2(0, 0), v = V2(0, 0) }, ang = math.pi / 2, av = 0, spread = 1, parts = {} }
         local function Dot(color)
@@ -1162,7 +1147,7 @@ Assistant.CreatePet = function(env)
             end
             local out = tip - ctrl
             local want = math.atan2(out.Y, out.X)
-            if dt then -- quán tính góc: bàn tay xoay trễ hơn cánh tay rồi đàn hồi
+            if dt then
                 local diff = (want - L.ang + math.pi) % (2 * math.pi) - math.pi
                 L.av = L.av + (diff * 150 - L.av * 13) * dt
                 L.ang = L.ang + L.av * dt
@@ -1192,7 +1177,6 @@ Assistant.CreatePet = function(env)
     local rig = New("Frame", { Name = "NERO_Rig", Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, ZIndex = 4 }, gui)
     local armL, armR = MakeLimb(rig, 3, true), MakeLimb(rig, 3, true)
 
-    -- ───────────────────────── Props
     local tissue = Box(rig, 13, 11, Color3.fromRGB(245, 248, 255), 18, false)
     Corner(tissue, UDim.new(0, 3))
     local torch = Box(rig, 14, 7, Color3.fromRGB(150, 160, 180), 17)
@@ -1200,7 +1184,6 @@ Assistant.CreatePet = function(env)
     local props = { tissue, torch, beam }
     local function HideProps() for _, p in ipairs(props) do p.Visible = false end end
 
-    -- ───────────────────────── Củ cà rốt (vẽ theo trục: s = 0 là đuôi, s = LEN là đầu lá)
     local CAR_LEN = 24
     local CAR_LINE = Color3.fromRGB(150, 66, 18)
     local carrotSegs, carrotMarks, leaves = {}, {}, {}
@@ -1216,7 +1199,7 @@ Assistant.CreatePet = function(env)
         }
     end
     for i, s in ipairs({ 8, 13, 18 }) do carrotMarks[i] = { s = s, f = CarBox(Color3.fromRGB(196, 82, 22), 19, 5, 1.4) } end
-    local LEAF_SHAPE = { { 1.5, 2.4 }, { 3.4, 4.2 }, { 5.6, 5.2 }, { 7.8, 4 }, { 9.6, 2.2 } } -- {khoảng cách, cỡ}
+    local LEAF_SHAPE = { { 1.5, 2.4 }, { 3.4, 4.2 }, { 5.6, 5.2 }, { 7.8, 4 }, { 9.6, 2.2 } }
     for i, a in ipairs({ -0.62, 0.05, 0.66 }) do
         local l = { a = a, blade = {}, vein = CarBox(Color3.fromRGB(170, 226, 140), 19, 7, 1) }
         local col = (i == 2) and Color3.fromRGB(104, 196, 98) or Color3.fromRGB(64, 156, 82)
@@ -1244,7 +1227,6 @@ Assistant.CreatePet = function(env)
         At(f, p)
     end
 
-    -- hold: điểm tay nắm; ang: hướng từ đuôi tới lá; cut: chiều dài đã ăn mất
     local function DrawCarrot(hold, ang, cut, scale)
         HideCarrot()
         local dir = V2(math.cos(ang), math.sin(ang))
@@ -1293,7 +1275,6 @@ Assistant.CreatePet = function(env)
         end
     end
 
-    -- ───────────────────────── Mặt khi ăn (dùng lại đúng mắt/miệng hiện có)
     local inner = Box(A.mouth, 1, 1, Color3.fromRGB(34, 16, 20), 9)
     inner.Position = UDim2.new(0.5, 0, 0.5, 0)
     local tongue = Box(inner, 4, 2, Color3.fromRGB(188, 104, 108), 10)
@@ -1305,7 +1286,6 @@ Assistant.CreatePet = function(env)
     local faceUsed = false
     local face = { eyeW = 6, eyeH = 10, mouthW = 8, mouthH = 2, closed = 0, open = 0 }
 
-    -- want: eyeW, eyeH, mouthW, mouthH, closed (mắt cười ^ ^), open, cheek, chew
     local function Face(want, dt)
         faceUsed = true
         local k = math.min(1, dt * 18)
@@ -1354,7 +1334,6 @@ Assistant.CreatePet = function(env)
         end
     end
 
-    -- vụn cà rốt và tim nhỏ
     local crumbs = {}
     for i = 1, 8 do crumbs[i] = { f = Box(rig, 3, 3, Color3.fromRGB(255, 156, 60), 23), life = 0 } end
     local heart = New("TextLabel", {
@@ -1395,8 +1374,6 @@ Assistant.CreatePet = function(env)
     local function Say(vi, en) env.Say(VI() and vi or en) end
     local function CanExpr() return not A.ambientMode and A.mood == "normal" end
 
-    -- ───────────────────────── Behavior / AI Manager
-    -- run(t, w, h) trả về: đích tay trái, đích tay phải, z tay trái, z tay phải (toạ độ trong pill)
     local function Rest(w, h, t)
         local b = math.sin(t * 2.2) * 1.2
         return V2(8, h + 8 + b), V2(52, h + 8 - b)
@@ -1445,32 +1422,32 @@ Assistant.CreatePet = function(env)
               local mouth = V2(33, h / 2 + 10)
               local ang, cutLen, scale, show, hold = 0.62, 0, 1, false, nil
               local function Ease(k) k = math.clamp(k, 0, 1); return k * k * (3 - 2 * k) end
-              if t < 1.2 then -- ngó quanh rồi hào hứng
+              if t < 1.2 then
                   if t < 0.8 then
                       eyeShift = V2(math.sin(t * 8) * 4, 0)
                   else
                       want.eyeW, want.eyeH, want.mouthW, want.mouthH = 8, 11, 11, 4
                       env.Scale(1 + math.sin((t - 0.8) / 0.4 * math.pi) * 0.07)
                   end
-              elseif t < 2.4 then -- thò tay vào trong người lục tìm
+              elseif t < 2.4 then
                   local k = Ease((t - 1.2) / 0.45)
                   r = r:Lerp(V2(60 + math.sin(t * 17) * 3 * k, h * 0.5 + math.cos(t * 13) * 2), k)
                   rz = 3
                   eyeShift = V2(3, 1)
                   want.mouthW, want.mouthH = 5, 4
-              elseif t < 3.0 then -- rút củ cà rốt ra
+              elseif t < 3.0 then
                   local k = Ease((t - 2.4) / 0.6)
                   r = V2(60, h * 0.5):Lerp(V2(56, h + 8), k)
                   show, ang, scale = true, -1.35 + 2.75 * (1 - k), 0.35 + 0.65 * k
                   rz = k < 0.35 and 3 or 14
                   eyeShift = V2(3, 2)
                   want.eyeW, want.eyeH, want.mouthH = 8, 11, 3
-              elseif t < 3.8 then -- ngắm nghía, thích mê
+              elseif t < 3.8 then
                   r = V2(56, h + 8 + math.sin(t * 9) * 1.5)
                   show, ang = true, -1.35 + math.sin(t * 7) * 0.08
                   eyeShift = V2(3, 2)
                   want = { eyeW = 9, eyeH = 11, mouthW = 12, mouthH = 4, cheek = 0.6 }
-              elseif t < 7.9 then -- ba miếng cắn
+              elseif t < 7.9 then
                   local n = math.min(math.floor((t - 3.8) / 1.366) + 1, 3)
                   local u = ((t - 3.8) % 1.366) / 1.366
                   local before = ({ 0, 6, 12 })[n]
@@ -1485,10 +1462,10 @@ Assistant.CreatePet = function(env)
                   if n == 1 and u < 0.3 then ang = -1.35 + (0.62 + 1.35) * Ease(u / 0.3) end
                   r = hold
                   eyeShift = V2(2 * (1 - k), 2)
-                  if u < 0.34 then -- há miệng
+                  if u < 0.34 then
                       local o = Ease(u / 0.22)
                       want = { eyeW = 8, eyeH = 10, mouthW = 9 + o * 2, mouthH = 2 + o * 8, open = o, cheek = 0.4 }
-                  else -- cắn rồi nhai
+                  else
                       if curData.bite ~= n then
                           curData.bite = n
                           Burst(origin0 + mouth + V2(3, 2))
@@ -1498,7 +1475,7 @@ Assistant.CreatePet = function(env)
                           chew = chew, cheek = 0.85, closed = (n >= 2 and u > 0.55) and 1 or 0 }
                       env.Scale(1 + (u < 0.45 and -0.04 or math.abs(chew) * 0.018))
                   end
-              else -- no nê, mãn nguyện
+              else
                   local k = Ease((t - 7.9) / 0.4)
                   local pat = math.sin(t * 9) * 2.5
                   l = l:Lerp(V2(20 - pat, h + 3), k)
@@ -1623,7 +1600,6 @@ Assistant.CreatePet = function(env)
         end
     end
 
-    -- ───────────────────────── Environmental Awareness (ánh sáng TRONG GAME)
     local Lighting = game:GetService("Lighting")
     local function Lum(c) return c.R * 0.3 + c.G * 0.59 + c.B * 0.11 end
     local function LightScore()
@@ -1639,7 +1615,6 @@ Assistant.CreatePet = function(env)
         local want = "normal"
         if P.environment then
             local s = LightScore()
-            -- ngưỡng vào/ra khác nhau để không nhấp nháy
             if s < 0.3 or (envState == "dark" and s < 0.36) then want = "dark" end
         end
         if want ~= envPending then envPending, envSince = want, now end
@@ -1652,7 +1627,6 @@ Assistant.CreatePet = function(env)
         end
     end
 
-    -- ───────────────────────── NERO Physics + Pain Split + Rounded Halves (v2)
     local function FloorY(h) return gui.AbsoluteSize.Y - h - 16 end
     local function EaseOutCubic(k) k = math.clamp(k, 0, 1); local inv = 1 - k; return 1 - inv * inv * inv end
     local function EaseOutBack(k)
@@ -1677,7 +1651,6 @@ Assistant.CreatePet = function(env)
     local TEAR_COL = Color3.fromRGB(115, 210, 255)
     local STAR_COL = Color3.fromRGB(255, 232, 128)
 
-    -- Elastic tear bridge & spark burst shown during smooth split snap
     local bridge = New("Frame", {
         Name = "NERO_TearBridge", AnchorPoint = V2(0.5, 0.5),
         Size = UDim2.new(0, 1, 0, 1), BackgroundColor3 = BODY,
@@ -1730,7 +1703,6 @@ Assistant.CreatePet = function(env)
         end
     end
 
-    -- Forward declarations for split drag callbacks
     local GrabHalf, ReleaseHalf, SetPhase, CheckSplit
     local zones = {}
     local strainAmt, strainSaid, strainDir = 0, false, 0
@@ -1766,7 +1738,6 @@ Assistant.CreatePet = function(env)
     end
 
     local function MakeHalf(side, origin, size)
-        -- Generous rounded mini-capsule so BOTH eyes + blush + mouth fit cleanly!
         local hw = math.max(54, math.floor(size.X * 0.54))
         local h = size.Y
         local root = New("Frame", {
@@ -1775,7 +1746,6 @@ Assistant.CreatePet = function(env)
             BackgroundTransparency = 1, ZIndex = 20,
         }, rig)
 
-        -- Clean full-capsule body (NO flat rectangular seam patch!)
         local body = New("Frame", {
             Name = "Body", AnchorPoint = V2(0.5, 0.5),
             Position = UDim2.new(0.5, 0, 0.5, 0),
@@ -1785,15 +1755,12 @@ Assistant.CreatePet = function(env)
         local bodyCorner = Corner(body, UDim.new(0.18, 0))
         local bodyStroke = Stroke(body, WHITE, 1.15, 0.55)
 
-        -- Full pair of eyes (left + right), squeezed pain/cry slashes (> <), and blush pair
         local eyes, slashesA, slashesB, blushes = MakeEyePair(body)
 
-        -- Expressive mouth centered between both eyes
         local mouth = Box(body, 7, 2.5, WHITE, 24)
         mouth.Visible = true
         mouth.BackgroundTransparency = 0.12
 
-        -- Animated tear pool (emits from BOTH eyes)
         local tears = {}
         for i = 1, 6 do
             tears[i] = {
@@ -1801,14 +1768,12 @@ Assistant.CreatePet = function(env)
                 life = 0, maxLife = 0.6, p = V2(0, 0), v = V2(0, 0),
             }
         end
-        -- Spinning dizzy stars after hitting face on wall
         local stars = {}
         for i = 1, 2 do
             stars[i] = Box(rig, 4, 4, STAR_COL, 28)
             stars[i].Visible = false
         end
 
-        -- Generous touch/mouse hitbox so either half can ALWAYS be grabbed
         local hit = New("TextButton", {
             Name = "GrabHit", AnchorPoint = V2(0.5, 0.5),
             Position = UDim2.new(0.5, 0, 0.5, 0),
@@ -1877,7 +1842,6 @@ Assistant.CreatePet = function(env)
         H.flashT = math.max(0, H.flashT - dt)
         H.stunT = math.max(0, H.stunT - dt)
 
-        -- Smooth corner rounding morph from cut (0.14) to full capsule (0.5)
         if H.morph < 1 then
             H.morph = math.min(1, H.morph + dt * 4.2)
             local e = EaseOutBack(H.morph)
@@ -1887,15 +1851,13 @@ Assistant.CreatePet = function(env)
             H.bodyCorner.CornerRadius = UDim.new(0.5, 0)
         end
 
-        -- Second eye & mouth smoothly "grow" into a full cute face right after splitting
         if H.faceGrow < 1 then
             H.faceGrow = math.min(1, H.faceGrow + dt * 3.4)
         end
         local fg = EaseOutBack(H.faceGrow)
         local newEyeScale = math.clamp(fg, 0, 1.15)
-        local newEyeIdx = (H.side < 0) and 2 or 1 -- left half grows right eye; right half grows left eye
+        local newEyeIdx = (H.side < 0) and 2 or 1
 
-        -- Stress / pain border flash fades smoothly back to crisp white
         if H.flashT > 0 or H.state == "wall_hit" or H.painT > 0.35 then
             local k = math.clamp(math.max(H.flashT / 0.45, H.painT / 1.0), 0, 1)
             H.bodyStroke.Color = WHITE:Lerp(PAIN_COL, k * 0.85)
@@ -1905,7 +1867,6 @@ Assistant.CreatePet = function(env)
             H.bodyStroke.Transparency = 0.65
         end
 
-        -- Smooth squash & stretch recovery (skip auto-reset when lying down crying)
         if H.state ~= "cry" then
             local ks = math.min(1, dt * 15)
             H.scaleX = H.scaleX + (1 - H.scaleX) * ks
@@ -1913,7 +1874,6 @@ Assistant.CreatePet = function(env)
         end
         H.body.Size = UDim2.new(H.scaleX, 0, H.scaleY, 0)
 
-        -- Subtle shake during pain / panic / sobbing
         local shakeX, shakeY = 0, 0
         if H.painT > 0 then
             local amp = 1.4 * math.clamp(H.painT, 0, 1)
@@ -1931,7 +1891,6 @@ Assistant.CreatePet = function(env)
         H.root.Position = UDim2.new(0, H.pos.X + shakeX, 0, H.pos.Y + shakeY)
         H.body.Rotation = H.rot
 
-        -- Both eyes + full mouth positions inside the rounded capsule
         local inPain = H.painT > 0.15 or H.state == "wall_hit" or H.state == "cry"
         local isPanic = H.state == "panic" or H.state == "fall"
         local eyeLook = isPanic and (H.dir or 0) * 2.2 or 0
@@ -1948,7 +1907,7 @@ Assistant.CreatePet = function(env)
                 eye.Visible = false
                 sA.Visible = true
                 sB.Visible = true
-                local sDir = (i == 1) and 1 or -1 -- forms ">  <"
+                local sDir = (i == 1) and 1 or -1
                 local sw = 6.5 * growK
                 sA.Size = UDim2.new(0, sw, 0, 1.8)
                 sB.Size = UDim2.new(0, sw, 0, 1.8)
@@ -1989,7 +1948,6 @@ Assistant.CreatePet = function(env)
             end
         end
 
-        -- Mouth grows in smoothly alongside the second eye
         local mGrow = math.clamp(0.45 + fg * 0.55, 0.4, 1.1)
         if H.state == "cry" then
             local sob = math.abs(math.sin(now * 12 + H.side))
@@ -2014,7 +1972,6 @@ Assistant.CreatePet = function(env)
             H.mouth.Rotation = 0
         end
 
-        -- Dizzy stars orbit above head right after faceplant
         for i, st in ipairs(H.stars) do
             if H.stunT > 0 then
                 st.Visible = true
@@ -2026,7 +1983,6 @@ Assistant.CreatePet = function(env)
             end
         end
 
-        -- Tear emission from BOTH eyes during pain or crying
         if (H.state == "cry" or H.painT > 0.45) and now >= H.tearAt then
             H.tearAt = now + (H.state == "cry" and 0.16 or 0.24)
             EmitTear(H, 1, -1, H.state == "cry" and 24 or 38)
@@ -2034,7 +1990,6 @@ Assistant.CreatePet = function(env)
         end
         StepTears(H, dt)
 
-        -- Arms & legs anchored precisely to scaled & rotated body contour (NEVER misaligned!)
         local running = H.state == "panic"
         local walking = H.state == "walk"
         local moving = running or walking
@@ -2060,7 +2015,6 @@ Assistant.CreatePet = function(env)
             elseif H.state == "wall_hit" then
                 hand = shoulder + V2(s * 11, -3 + math.sin(now * 30 + i) * 2.5)
             elseif H.state == "cry" then
-                -- Lying straight down flat: both hands neatly cover/wipe eyes in front of face!
                 local wipe = math.sin(now * 13 + i * math.pi) * 2
                 hand = BodyPoint(H, c, s * (H.w * 0.2) + wipe, -2 + math.cos(now * 12) * 1.5)
             elseif H.state == "meet" then
@@ -2070,7 +2024,6 @@ Assistant.CreatePet = function(env)
             end
 
             local arm = H.arms[i]
-            -- Track arm tip relative to the shoulder so limbs stay snug and never detach!
             local relTarget = hand - shoulder
             if not arm.ready then arm.ready, arm.s.p = true, relTarget end
             Spring(arm.s, relTarget, dt, 290, 22)
@@ -2180,7 +2133,6 @@ Assistant.CreatePet = function(env)
         if input.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
         if H.finger and H.finger.input == input then return end
         local now = os.clock()
-        -- If player grabs a half during meet or return, CANCEL merge immediately!
         if split.phase ~= "free" then
             split.phase = "free"
             split.t = 0
@@ -2209,7 +2161,6 @@ Assistant.CreatePet = function(env)
         H.rotV = 0
         H.stunT = 0
         H.scaleX, H.scaleY = 1.12, 0.89
-        -- Keep them separated while dragging!
         split.noMergeUntil = math.max(split.noMergeUntil or 0, now + 1.8)
     end
 
@@ -2228,7 +2179,6 @@ Assistant.CreatePet = function(env)
     end
 
     local function TriggerWallHit(H, sideDir, now)
-        -- Prevent infinite panic/cry loop when player slams halves repeatedly into walls!
         if now < (H.calmUntil or 0) or (H.hitCount or 0) >= 2 then
             H.flashT = 0.3
             H.scaleX, H.scaleY = 0.78, 1.2
@@ -2249,7 +2199,7 @@ Assistant.CreatePet = function(env)
         H.flashT = 0.5
         H.painT = 0.95
         H.stunT = 1.35
-        H.scaleX, H.scaleY = 0.68, 1.32 -- comic faceplant squash!
+        H.scaleX, H.scaleY = 0.68, 1.32
         H.vel = V2(-sideDir * 125, -165)
         H.rot = 0
         H.rotV = 0
@@ -2266,7 +2216,6 @@ Assistant.CreatePet = function(env)
         StepFx(dt)
         local a, b = split[-1], split[1]
 
-        -- Stretchable tear bridge fades out right after separation
         if split.bridgeLife and split.bridgeLife > 0 then
             split.bridgeLife = split.bridgeLife - dt
             local k = math.clamp(split.bridgeLife / 0.24, 0, 1)
@@ -2360,7 +2309,6 @@ Assistant.CreatePet = function(env)
                             H.rot = 0
                             H.rotV = 0
                             H.grow = math.max(H.grow, 0.35)
-                            -- If tired/already hit walls repeatedly, calm straight into walk so it can reunite!
                             if H.noPanic or now < (H.calmUntil or 0) or (H.hitCount or 0) >= 2 then
                                 H.noPanic = false
                                 H.state = "walk"
@@ -2382,7 +2330,6 @@ Assistant.CreatePet = function(env)
                 end
             elseif H.state == "panic" then
                 H.grow = math.min(1, H.grow + dt * 4.5)
-                -- Hard cap on panic duration so it ALWAYS calms down and never loops forever
                 if H.t >= (H.panicDur or 2.2) then
                     H.state = "walk"
                     H.t = 0
@@ -2418,7 +2365,6 @@ Assistant.CreatePet = function(env)
                     H.vel = V2(-H.vel.X * 0.42, H.vel.Y)
                 end
                 if p.Y >= floor then
-                    -- Lie STRAIGHT down on floor crying (NO ugly sideways tilt!)
                     p = V2(p.X, floor + 5)
                     H.state = "cry"
                     H.t = 0
@@ -2435,7 +2381,6 @@ Assistant.CreatePet = function(env)
                 H.pos = V2(math.clamp(p.X, 0, math.max(0, maxX - H.w)), p.Y)
             elseif H.state == "cry" then
                 H.grow = math.min(1, H.grow + dt * 2.5)
-                -- Stay upright/flat (Rotation = 0), crouched low on the floor sobbing cleanly
                 H.rot = H.rot + (0 - H.rot) * math.min(1, dt * 14)
                 local sob = math.abs(math.sin(now * 11 + H.side))
                 H.scaleX = 1.12 + sob * 0.06
@@ -2467,7 +2412,6 @@ Assistant.CreatePet = function(env)
             UpdateHalfVisual(H, now)
         end
 
-        -- ONLY merge when neither half is grabbed, both calmed down to walk, AND noMerge cooldown expired
         if split.phase == "free"
             and not a.finger and not b.finger
             and a.state == "walk" and b.state == "walk"
@@ -2478,7 +2422,6 @@ Assistant.CreatePet = function(env)
         end
     end
 
-    -- ───────────────────────── Multitouch Interaction Manager
     local function SideOf(input)
         local center = pill.AbsolutePosition.X + pill.AbsoluteSize.X / 2
         return input.Position.X < center and -1 or 1
@@ -2606,7 +2549,6 @@ Assistant.CreatePet = function(env)
         jan:Connect(z.InputBegan, function(i) OnDown(i, false) end)
     end
 
-    -- ───────────────────────── Settings Interface
     local header = env.searchBox.Parent
     header.Size = UDim2.new(1, -96, 0, 34)
     local petBtn = New("TextButton", {
@@ -2815,7 +2757,6 @@ Assistant.CreatePet = function(env)
         end
     end)
 
-    -- ───────────────────────── Chuyển động phụ (quán tính từ nhân vật và từ pill)
     local Players = game:GetService("Players")
     local motion = { vel = Vector3.new(0, 0, 0), origin = nil, originV = V2(0, 0), phase = 0,
         idle = { V2(0, 0), V2(0, 0) }, idleAt = 0, spread = { 1, 1 } }
@@ -2842,7 +2783,6 @@ Assistant.CreatePet = function(env)
             screenX = lv.X
             speed = Vector3.new(smooth.X, 0, smooth.Z).Magnitude
         end
-        -- pill tự rung, giãn, nảy cũng làm tay vung theo
         local ov = motion.origin and (origin - motion.origin) / dt or V2(0, 0)
         motion.origin = origin
         local ovs = motion.originV:Lerp(ov, math.min(1, dt * 14))
@@ -2868,7 +2808,6 @@ Assistant.CreatePet = function(env)
         return kick, offs
     end
 
-    -- ───────────────────────── Animation Controller
     local function Step(dt, now)
         dt = math.min(dt, 1 / 30)
         frameDt = dt
@@ -2897,7 +2836,6 @@ Assistant.CreatePet = function(env)
         StepCrumbs(dt)
         StepFx(dt)
 
-        -- Pre-split two-finger pain strain animation on pill before it snaps!
         if strainAmt > 0.01 then
             local jit = math.sin(now * 68) * (1 + strainAmt * 3.8)
             pill.Position = UDim2.new(0.5, strainDir + jit, 0, 10 + math.cos(now * 55) * strainAmt * 1.4)
@@ -2950,7 +2888,6 @@ Assistant.CreatePet = function(env)
             if b then StartBehavior(b) else history = {} end
         end
 
-        -- mắt nhìn theo ngón tay (chỉ dịch chuyển, không đổi thiết kế mắt)
         if lookAt and now < lookUntil and envState ~= "dark" and not (cur and cur.custom) then
             local d = lookAt - (origin + V2(30, h / 2))
             if d.Magnitude > 1 then eyeShift = d.Unit * math.min(3, d.Magnitude / 40) end
