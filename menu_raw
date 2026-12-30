@@ -1,5 +1,8 @@
+-- Cập nhật chính:
+-- Sửa lỗi UI khi đổi qua lại Classic / V2
+-- Tách Nero sang CyberVibe_Nero.luau
 local Library = {}
-Library.Version = "3,5"
+Library.Version = "3,6"
 
 local Players          = game:GetService("Players")
 local TweenService     = game:GetService("TweenService")
@@ -370,16 +373,12 @@ local function CancelTweensIn(root)
     end
 end
 
--- Soft hover feedback for flat controls. Tweening the same property replaces the
--- previous tween, so fast mouse movement cannot stack animations.
 local function Hoverable(button)
     local info = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
     button.MouseEnter:Connect(function() Tween(button, info, { BackgroundColor3 = HOVER_COL }) end)
     button.MouseLeave:Connect(function() Tween(button, info, { BackgroundColor3 = BG_CONTROL }) end)
 end
 
--- Forward declaration for the Interactive Assistant (Dynamic Island) engine.
--- Populated later in the file so all library modules can safely report telemetry & register real controls.
 local Assistant = {
     _noop = true,
     RegisterControl = function() return nil end,
@@ -451,18 +450,12 @@ local function LoadSettings()
 end
 LoadSettings()
 
--- ════════════════════════════════════════════════════════════════════
---  PERSISTENT SETTINGS SYSTEM (v3.1)
---  Library-level store: it does NOT depend on any UI object, on
---  Window.Flags or on a Save Settings toggle written by a script.
---  It keeps working (and flushes) while a window is being destroyed.
--- ════════════════════════════════════════════════════════════════════
 local Persist = (function()
     local P = {}
 
     local FORMAT      = 1
-    local DEBOUNCE    = 0.5       -- seconds; bursts (slider drag, typing) collapse into one write
-    local MAX_ENTRIES = 2000      -- hard cap of stored values (unused ones are dropped first)
+    local DEBOUNCE    = 0.5
+    local MAX_ENTRIES = 2000
     local FILE_MAIN   = "settings.json"
     local FILE_BAK    = "settings.bak.json"
     local FILE_BAD    = "settings.corrupt.json"
@@ -473,9 +466,8 @@ local Persist = (function()
     local suspend = 0
     P._stores = stores
 
-    local Flush -- forward declaration
+    local Flush
 
-    ---------------------------------------------------------------- helpers
     local function HasFS()
         return type(writefile) == "function" and type(readfile) == "function"
     end
@@ -518,7 +510,6 @@ local Persist = (function()
         return true
     end
 
-    -- "same value" as seen by a control (numbers within rounding, strings vs numbers in dropdowns)
     local function Same(kind, a, b)
         if a == nil or b == nil then return false end
         if kind == "slider" then
@@ -531,7 +522,6 @@ local Persist = (function()
         return a == b
     end
 
-    -- live control value -> storable value (nil = nothing storable)
     local function Normalize(kind, raw)
         if kind == "switch" or kind == "section" then
             return raw and true or false
@@ -557,7 +547,6 @@ local Persist = (function()
         return nil
     end
 
-    -- value read from disk -> validated value (strict, no coercion). Returns ok, value
     local function Check(kind, v)
         if kind == "switch" or kind == "section" then
             if type(v) == "boolean" then return true, v end
@@ -582,8 +571,6 @@ local Persist = (function()
         return false
     end
 
-    ------------------------------------------------------------ file system
-    -- "test/script" -> "test/script"; strips "..", illegal characters, empty segments
     local function NormalizeFolder(path)
         if type(path) ~= "string" then return nil end
         path = path:gsub("\\", "/")
@@ -616,7 +603,6 @@ local Persist = (function()
         end
     end
 
-    -- returns data, nil, raw | nil, "missing" | "unreadable" | "corrupt", raw
     local function ReadStore(path)
         if type(isfile) == "function" then
             local okf, exists = pcall(isfile, path)
@@ -673,7 +659,6 @@ local Persist = (function()
         s.enabled = enabled
     end
 
-    ------------------------------------------------------------- store / io
     local function Schedule(s)
         if s.scheduled then return end
         s.scheduled = true
@@ -691,7 +676,6 @@ local Persist = (function()
         end
         local rev = s.rev
 
-        -- keep the file within the cap; values of controls that are not on screen go first
         local keys = {}
         for k in pairs(s.values) do keys[#keys + 1] = k end
         local excess = #keys - MAX_ENTRIES
@@ -753,7 +737,6 @@ local Persist = (function()
         return true
     end
 
-    -- read the live control and store it (no enabled check: used when saving is switched on)
     local function PullEntry(s, entry)
         if entry.dead or entry.obj == nil or entry.pending ~= nil then return end
         local ok, raw = pcall(entry.obj.Get, entry.obj)
@@ -763,7 +746,6 @@ local Persist = (function()
         Write(s, entry, v)
     end
 
-    -- a control reported a change (called from its callback wrapper)
     local function Touch(entry)
         if suspend > 0 or entry.dead or entry.obj == nil then return end
         local s = entry.store
@@ -776,7 +758,6 @@ local Persist = (function()
         Write(s, entry, v)
     end
 
-    -- push the saved value into a control
     local function TryApply(entry)
         local s = entry.store
         if entry.dead or entry.obj == nil or entry.pending == nil then return end
@@ -802,7 +783,6 @@ local Persist = (function()
         if after ~= nil and Same(kind, after, want) then
             entry.pending = nil
         elseif kind == "dropdown" or kind == "multi" then
-            -- the option list may not contain the saved value yet: Refresh() retries
         else
             entry.pending = nil
         end
@@ -813,7 +793,6 @@ local Persist = (function()
         s.queue[#s.queue + 1] = entry
         if s.applyScheduled then return end
         s.applyScheduled = true
-        -- deferred: the script finishes building its menu before any saved value is applied
         task.defer(function()
             s.applyScheduled = false
             local q = s.queue
@@ -828,7 +807,6 @@ local Persist = (function()
     function P.Resume() if suspend > 0 then suspend = suspend - 1 end end
     function P.Flush(s) return Flush(s) end
 
-    ------------------------------------------------------------ window handle
     function P.OpenWindow(folder, fallbackName)
         local dir = NormalizeFolder(folder)
         if dir == nil then
@@ -976,7 +954,6 @@ local Persist = (function()
 
     return P
 end)()
-
 
 local TOKEN_ORDER = {
     "Accent", "AccentDark", "BgMain", "BgPanel", "BgControl", "BgTab", "BgTabOn", "BgOff",
@@ -1126,7 +1103,6 @@ local function SkinNewCtx()
         for _, o in ipairs(self.overlays) do pcall(function() o:Destroy() end) end
         for i = #self.undo, 1, -1 do
             local u = self.undo[i]
-            -- Chỉ khôi phục nếu thư viện chưa tự đổi giá trị này (tránh ghi đè trạng thái mới)
             pcall(function()
                 if u[1][u[2]] == u[4] then u[1][u[2]] = u[3] end
             end)
@@ -1189,13 +1165,11 @@ local function Skin(role, parts)
 end
 
 local function SkinRevertAll()
-    -- Window luôn hoàn tác sau cùng
     for _, e in pairs(SkinEntries) do if e.role ~= "Window" then SkinRevert(e) end end
     for _, e in pairs(SkinEntries) do if e.role == "Window" then SkinRevert(e) end end
 end
 
 local function SkinApplyAll()
-    -- Window luôn dựng trước, các control dựng sau
     local rest = {}
     for root, e in pairs(SkinEntries) do
         if not root.Parent then SkinEntries[root] = nil
@@ -1242,7 +1216,6 @@ local function RegisterTheme(def)
     return true
 end
 
--- Draws `entry` (a theme, or the V2 layer) over everything already on screen.
 function Themes.Render(entry)
     SkinRevertAll()
 
@@ -1515,8 +1488,6 @@ function Library:GetMarquee()
     return { Enabled = MarqueeCfg.Enabled, Speed = MarqueeCfg.Speed, Pause = MarqueeCfg.Pause, Gap = MarqueeCfg.Gap }
 end
 
--- "Cyber Overload": overload (glitch + cracks) -> detonation -> shards with gravity -> sparks.
--- Everything is driven by one RenderStepped loop and lives inside a single overlay frame.
 local function PlayShatter(gui, targets, originGui)
     local CHARGE, FLIGHT = 0.28, 1.1
     local fx = New("Frame", {
@@ -1525,7 +1496,7 @@ local function PlayShatter(gui, targets, originGui)
     }, gui)
     local rng = Random.new()
     local mobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
-    local blocky = Themes.scale == 0 -- square-cornered themes break into voxel blocks
+    local blocky = Themes.scale == 0
     local base = fx.AbsolutePosition
 
     local function Box(x, y, w, h, color, z, transparency)
@@ -1562,21 +1533,18 @@ local function PlayShatter(gui, targets, originGui)
         return nil
     end
 
-    -- blast origin: the D button, or the centre of the first target
     local ox, oy = rects[1].x + rects[1].w / 2, rects[1].y + rects[1].h / 2
     if originGui then
         local c = originGui.AbsolutePosition + originGui.AbsoluteSize / 2 - base
         ox, oy = c.X, c.Y
     end
 
-    -- glitch bars
     local main = rects[1]
     local bars = {}
     for i = 1, 6 do
         bars[i] = Box(-100, -100, 0, 0, i % 3 == 0 and WHITE or ACCENT, 205, 1)
     end
 
-    -- cracks spreading from the origin, clamped to the window
     local cracks = {}
     for i = 1, 8 do
         local angle = (i / 8) * math.pi * 2 + rng:NextNumber(-0.3, 0.3)
@@ -1597,7 +1565,6 @@ local function PlayShatter(gui, targets, originGui)
         end
     end
 
-    -- shards (two triangles per cell, or one block per cell)
     local shards, sparks = {}, {}
     local maxCells = blocky and (mobile and 60 or 120) or (mobile and 40 or 80)
     local hard = blocky and nil or NumberSequence.new({
@@ -1650,7 +1617,6 @@ local function PlayShatter(gui, targets, originGui)
         end
     end
 
-    -- hot sparks (with streaks) and slow rising pixels
     for i = 1, mobile and 24 or 44 do
         local rising = i % 3 == 0
         local px, py, vx, vy
@@ -1671,7 +1637,6 @@ local function PlayShatter(gui, targets, originGui)
         })
     end
 
-    -- flash and shockwave (hidden until detonation)
     local flash = Box(ox, oy, 20, 20, WHITE, 216, 1)
     Round(flash)
     local ring = Box(ox, oy, 10, 10, ACCENT, 215, 1)
@@ -1761,7 +1726,6 @@ local function PlayShatter(gui, targets, originGui)
                     s.inst.Size = UDim2.fromOffset(
                         math.max(1, s.w * scale * math.max(0.12, math.abs(face))), s.h * scale)
                     s.inst.Rotation = blocky and math.floor(s.rot / 45) * 45 or s.rot
-                    -- glint when the shard turns edge-on
                     s.inst.BackgroundColor3 = s.color:Lerp(WHITE, (1 - math.abs(face)) ^ 3 * 0.8)
                     s.inst.BackgroundTransparency = math.clamp((k - 0.55) / 0.45, 0, 1)
                 end
@@ -1872,8 +1836,6 @@ end
 
 local function Lit(c, amount) return c:Lerp(WHITE, amount) end
 
--- Native bevel: no extra frames. A hard-stop vertical UIGradient on the control itself
--- gives a light top edge and a dark bottom edge (swapped when `inset` is true).
 local HI, MID, LO = 1, 0.9, 0.5
 local function BevelSeq(t, inset)
     local top, bot = HI, LO
@@ -1957,8 +1919,6 @@ Skin.Window = function(p, ctx, env)
         ctx:Set(b, "TextSize", 13)
     end
 
-    -- The tab list and the content area ARE the panels: they get a dark sunken
-    -- background directly instead of extra frames laid underneath them.
     for _, box in ipairs({ p.Tabs, p.Content }) do
         ctx:Set(box, "BackgroundColor3", P.BgPanel)
         ctx:Set(box, "BackgroundTransparency", 0)
@@ -1970,7 +1930,6 @@ Skin.Window = function(p, ctx, env)
         }, box)
     end
 
-    -- Mini menu button: the whole thing stays a circle (frame + image) so it matches the round icon.
     local toggle, icon = p.Toggle, p.ToggleIcon
     ctx:Set(toggle, "BackgroundColor3", Rgb(150, 150, 150))
     local tc = toggle:FindFirstChildOfClass("UICorner")
@@ -1993,7 +1952,6 @@ Skin.Tab = function(p, ctx, env)
     if not p.secondary then ctx:Set(btn, "Size", UDim2.new(1, -4, 0, 30)) end
 end
 
--- The Track itself becomes the ON/OFF block (the library already tints it ON/OFF).
 Skin.Switch = function(p, ctx, env)
     local P = env.Pal
     local track = p.Track
@@ -2073,8 +2031,6 @@ Skin.Option = function(p, ctx, env)
     end
 end
 
--- Slider: same layout as the default Cyber slider (bar + coloured fill + knob),
--- just squared off and recoloured. The dragged side now shows the fill colour.
 Skin.Slider = function(p, ctx, env)
     local P = env.Pal
     local bar = p.Bar
@@ -2181,44 +2137,35 @@ return {
 
 end)())
 
--- ════════════════════════════════════════════════════════════════════
---  INTERFACE V2 ("Dashboard")
---  Professional Dark Dashboard redesign inspired by the reference UI:
---  Dark navy / black base, electric cyan accent, fixed left sidebar
---  with search & toggle keybind, horizontal top header with logo,
---  version badge, live active counter, FPS & ping, page header with
---  section filter pills, and balanced 2-column collapsible sections.
---  100% reversible via ctx so Classic stays intact and hot-switchable.
--- ════════════════════════════════════════════════════════════════════
 do
 
 local function Rgb(r, g, b) return Color3.fromRGB(r, g, b) end
 
 local V2 = {
-    BgOuter    = Rgb(11, 16, 27),    -- #0B101B deepest window bg
-    BgHeader   = Rgb(12, 18, 30),    -- #0C121E top header bar
-    BgSidebar  = Rgb(13, 19, 31),    -- #0D131F fixed left sidebar
-    BgMain     = Rgb(10, 15, 25),    -- #0A0F19 main content recess
-    BgSection  = Rgb(15, 22, 36),    -- #0F1624 section panel surface
-    BgControl  = Rgb(19, 28, 44),    -- #131C2C control row inside section
-    BgInput    = Rgb(11, 17, 28),    -- #0B111C inset textbox / search
-    BgBtn      = Rgb(18, 28, 46),    -- #121C2E subtle button / dropdown
-    BgBtnHover = Rgb(25, 39, 62),    -- #19273E button hover
-    BgTabOn    = Rgb(22, 38, 61),    -- #16263D selected sidebar item
-    BgTabHover = Rgb(18, 27, 43),    -- #121B2B sidebar item hover
-    BgPillOn   = Rgb(17, 42, 66),    -- #112A42 active filter pill / badge
-    BgOff      = Rgb(40, 52, 75),    -- #28344B toggle off track
-    TrackBg    = Rgb(30, 42, 64),    -- #1E2A40 slider track
-    Accent     = Rgb(56, 189, 248),  -- #38BDF8 electric cyan
-    AccentDark = Rgb(14, 165, 233),  -- #0EA5E9 active cyan fill
-    LiveGreen  = Rgb(52, 211, 153),  -- #34D399 status dot only
-    Border     = Rgb(36, 50, 72),    -- #243248 crisp panel border
-    BorderSoft = Rgb(25, 36, 54),    -- #192436 hairline divider
-    BorderCyan = Rgb(38, 78, 114),   -- #264E72 subtle cyan-tinted border
-    TextMain   = Rgb(241, 245, 249), -- #F1F5F9 crisp white
-    TextSub    = Rgb(203, 213, 225), -- #CBD5E1 secondary readable
-    TextDim    = Rgb(122, 138, 163), -- #7A8AA3 muted label
-    TextMute   = Rgb(91, 107, 133),  -- #5B6B85 placeholder / heading
+    BgOuter    = Rgb(11, 16, 27),
+    BgHeader   = Rgb(12, 18, 30),
+    BgSidebar  = Rgb(13, 19, 31),
+    BgMain     = Rgb(10, 15, 25),
+    BgSection  = Rgb(15, 22, 36),
+    BgControl  = Rgb(19, 28, 44),
+    BgInput    = Rgb(11, 17, 28),
+    BgBtn      = Rgb(18, 28, 46),
+    BgBtnHover = Rgb(25, 39, 62),
+    BgTabOn    = Rgb(22, 38, 61),
+    BgTabHover = Rgb(18, 27, 43),
+    BgPillOn   = Rgb(17, 42, 66),
+    BgOff      = Rgb(40, 52, 75),
+    TrackBg    = Rgb(30, 42, 64),
+    Accent     = Rgb(56, 189, 248),
+    AccentDark = Rgb(14, 165, 233),
+    LiveGreen  = Rgb(52, 211, 153),
+    Border     = Rgb(36, 50, 72),
+    BorderSoft = Rgb(25, 36, 54),
+    BorderCyan = Rgb(38, 78, 114),
+    TextMain   = Rgb(241, 245, 249),
+    TextSub    = Rgb(203, 213, 225),
+    TextDim    = Rgb(122, 138, 163),
+    TextMute   = Rgb(91, 107, 133),
     White      = Rgb(255, 255, 255),
 }
 
@@ -2278,7 +2225,6 @@ local function HideGrad(ctx, inst)
     return g
 end
 
--- Style a control row as a crisp inner rounded surface inside a section panel
 local function StyleControlSlot(ctx, root, heightPx)
     local slot = root and root:FindFirstChild("Slot")
     if not slot then return nil end
@@ -2303,7 +2249,6 @@ local function FormatKeyName(key)
     return n
 end
 
--- Keep track of active switch count & pause-all across a window's controls
 local function GetStatsServicePing()
     local ok, val = pcall(function()
         local stats = game:GetService("Stats")
@@ -2322,7 +2267,6 @@ end
 
 local Skin = {}
 
--- ─────────────────────────────── WINDOW ──────────────────────────────
 Skin.Window = function(p, ctx, env)
     local root = p.Root
     local HEADER_H = 48
@@ -2333,7 +2277,6 @@ Skin.Window = function(p, ctx, env)
     AddCorner(ctx, root, 12)
     AddCorner(ctx, p.BgImage, 12)
     if p.Stroke then
-        -- Crisp subtle border (override rainbow flash visually with static hairline)
         ctx:Set(p.Stroke, "Transparency", 1)
     end
     local v2Border = ctx:New("UIStroke", {
@@ -2343,7 +2286,6 @@ Skin.Window = function(p, ctx, env)
     }, root)
     env.Themes.noRecolor[v2Border] = true
 
-    -- Hide classic title bar elements cleanly
     ctx:Set(p.Title, "Visible", false)
     local classicDivider = root:FindFirstChild("TitleDivider")
     if classicDivider then ctx:Set(classicDivider, "Visible", false) end
@@ -2353,7 +2295,6 @@ Skin.Window = function(p, ctx, env)
         ctx:Set(p.TitleBar, "ZIndex", 5)
     end
 
-    -- ── TOP HORIZONTAL HEADER ─────────────────────────────────────────
     local header = Frame(ctx, root, {
         Name = "V2Header",
         Size = UDim2.new(1, 0, 0, HEADER_H),
@@ -2362,14 +2303,12 @@ Skin.Window = function(p, ctx, env)
         ZIndex = 3,
     })
     AddCorner(ctx, header, 12)
-    -- Square off bottom corners of header
     Frame(ctx, header, {
         Size = UDim2.new(1, 0, 0, 12),
         Position = UDim2.new(0, 0, 1, -12),
         BackgroundColor3 = V2.BgHeader,
         ZIndex = 3,
     })
-    -- Bottom hairline separator
     Frame(ctx, header, {
         Size = UDim2.new(1, 0, 0, 1),
         Position = UDim2.new(0, 0, 1, -1),
@@ -2377,7 +2316,6 @@ Skin.Window = function(p, ctx, env)
         ZIndex = 4,
     })
 
-    -- Left cluster: Logo icon + Hub Name + Version pill + divider + Subtitle
     local logoFrame = Frame(ctx, header, {
         Name = "LogoBox",
         Size = UDim2.new(0, 28, 0, 28),
@@ -2452,7 +2390,6 @@ Skin.Window = function(p, ctx, env)
         ZIndex = 4,
     })
 
-    -- Right cluster: Active: N pill | FPS | Ping | Window buttons
     local activePill = Frame(ctx, header, {
         Name = "ActivePill",
         AnchorPoint = Vector2.new(1, 0.5),
@@ -2499,7 +2436,6 @@ Skin.Window = function(p, ctx, env)
         ZIndex = 4,
     })
 
-    -- Window control buttons (minimal dark rounded buttons)
     local function StyleWinBtn(btn, xOff, text, hoverBg, hoverTxt)
         ctx:Set(btn, "Size", UDim2.new(0, 26, 0, 26))
         ctx:Set(btn, "Position", UDim2.new(1, xOff, 0, 11))
@@ -2528,7 +2464,6 @@ Skin.Window = function(p, ctx, env)
     StyleWinBtn(p.Minimize, -66, "–", V2.BgBtnHover, V2.TextMain)
     StyleWinBtn(p.Destroy,  -96, "D", Rgb(54, 24, 34), Rgb(248, 113, 113))
 
-    -- ── FIXED LEFT SIDEBAR ────────────────────────────────────────────
     local sidebar = Frame(ctx, root, {
         Name = "V2Sidebar",
         Size = UDim2.new(0, SIDE_W, 1, -HEADER_H),
@@ -2536,7 +2471,6 @@ Skin.Window = function(p, ctx, env)
         BackgroundColor3 = V2.BgSidebar,
         ZIndex = 2,
     })
-    -- Vertical hairline divider
     Frame(ctx, sidebar, {
         Size = UDim2.new(0, 1, 1, 0),
         Position = UDim2.new(1, -1, 0, 0),
@@ -2544,7 +2478,6 @@ Skin.Window = function(p, ctx, env)
         ZIndex = 3,
     })
 
-    -- Search bar inside sidebar
     local searchBoxWrap = Frame(ctx, sidebar, {
         Name = "SearchWrap",
         Size = UDim2.new(1, -20, 0, 32),
@@ -2575,7 +2508,6 @@ Skin.Window = function(p, ctx, env)
     ctx:Connect(searchInput.Focused, function() searchStroke.Color = V2.Accent end)
     ctx:Connect(searchInput.FocusLost, function() searchStroke.Color = V2.Border end)
 
-    -- Section Heading label above tabs
     Label(ctx, sidebar, {
         Name = "NavHeading",
         Position = UDim2.new(0, 14, 0, 54),
@@ -2586,14 +2518,12 @@ Skin.Window = function(p, ctx, env)
         ZIndex = 3,
     })
 
-    -- Position Classic TabContainer neatly inside sidebar
     ctx:Set(p.Tabs, "Position", UDim2.new(0, 10, 0, HEADER_H + 74))
     ctx:Set(p.Tabs, "Size", UDim2.new(0, SIDE_W - 21, 1, -(HEADER_H + 74 + 44)))
     ctx:Set(p.Tabs, "ScrollBarThickness", 2)
     ctx:Set(p.Tabs, "ScrollBarImageColor3", Rgb(44, 60, 88))
     ctx:Set(p.Tabs, "ZIndex", 4)
 
-    -- Bottom footer: Toggle overlay + keycap badge
     local sideFooter = Frame(ctx, sidebar, {
         Name = "SideFooter",
         Size = UDim2.new(1, -1, 0, 40),
@@ -2630,7 +2560,6 @@ Skin.Window = function(p, ctx, env)
         ZIndex = 5,
     })
 
-    -- ── MAIN CONTENT AREA + HEADER + FILTER PILLS ─────────────────────
     local mainHeader = Frame(ctx, root, {
         Name = "V2MainHeader",
         Size = UDim2.new(1, -SIDE_W, 0, TOP_BAR_H),
@@ -2638,7 +2567,6 @@ Skin.Window = function(p, ctx, env)
         BackgroundColor3 = V2.BgMain,
         ZIndex = 2,
     })
-    -- Page Title + subtitle
     local pageTitleLbl = Label(ctx, mainHeader, {
         Position = UDim2.new(0, 18, 0, 10),
         Size = UDim2.new(1, -140, 0, 24),
@@ -2657,7 +2585,6 @@ Skin.Window = function(p, ctx, env)
         ZIndex = 3,
     })
 
-    -- Pause all button (top right of main content)
     local pauseBtn = Btn(ctx, mainHeader, {
         AnchorPoint = Vector2.new(1, 0),
         Size = UDim2.new(0, 96, 0, 30),
@@ -2672,7 +2599,6 @@ Skin.Window = function(p, ctx, env)
     ctx:Connect(pauseBtn.MouseEnter, function() pauseBtn.BackgroundColor3 = V2.BgBtnHover end)
     ctx:Connect(pauseBtn.MouseLeave, function() pauseBtn.BackgroundColor3 = V2.BgBtn end)
 
-    -- Horizontal Section Filter Pills bar
     local pillScroll = ctx:New("ScrollingFrame", {
         Name = "V2FilterPills",
         Position = UDim2.new(0, 16, 0, 52),
@@ -2703,14 +2629,12 @@ Skin.Window = function(p, ctx, env)
         ZIndex = 3,
     })
 
-    -- Position Classic ContentContainer below mainHeader
     ctx:Set(p.Content, "Position", UDim2.new(0, SIDE_W + 14, 0, HEADER_H + TOP_BAR_H + 2))
     ctx:Set(p.Content, "Size", UDim2.new(1, -(SIDE_W + 24), 1, -(HEADER_H + TOP_BAR_H + 12)))
     ctx:Set(p.Content, "BackgroundColor3", V2.BgMain)
     ctx:Set(p.Content, "BackgroundTransparency", 0)
 
-    -- ── 2-COLUMN SECTION GRID MANAGER ─────────────────────────────────
-    local pageGrids = {}      -- [page] = { wrap, left, right, sections, originalOrder, filter }
+    local pageGrids = {}
     local currentFilter = "All"
 
     local function CleanupPageGrids()
@@ -2780,7 +2704,6 @@ Skin.Window = function(p, ctx, env)
             pageGrids[page] = g
         end
 
-        -- Gather any newly added section holders on the page
         for _, child in ipairs(page:GetChildren()) do
             if child ~= g.wrap and not g.seen[child] and IsSectionHolder(child) then
                 g.seen[child] = true
@@ -2799,7 +2722,6 @@ Skin.Window = function(p, ctx, env)
             if entry and entry.parts.TitleText then item.title = tostring(entry.parts.TitleText) end
         end
 
-        -- Sort deterministically by original order
         table.sort(g.sections, function(a, b) return a.order < b.order end)
 
         local useTwoCol = p.Content.AbsoluteSize.X >= 460
@@ -2838,7 +2760,6 @@ Skin.Window = function(p, ctx, env)
         local g = pageGrids[page]
         local secs = (g and g.sections) or {}
 
-        -- Update page title & count
         local pName = tostring(page.Name):gsub("Page$", "")
         pageTitleLbl.Text = pName
         local ctrlCount = 0
@@ -2923,7 +2844,6 @@ Skin.Window = function(p, ctx, env)
         end
     end
 
-    -- Search filtering: filters sidebar tabs live
     ctx:Connect(searchInput:GetPropertyChangedSignal("Text"), function()
         local q = string.lower(searchInput.Text or "")
         for _, child in ipairs(p.Tabs:GetChildren()) do
@@ -2940,7 +2860,6 @@ Skin.Window = function(p, ctx, env)
         end
     end)
 
-    -- Pause all active switches in the window cleanly
     ctx:Connect(pauseBtn.MouseButton1Click, function()
         local paused = 0
         local list = {}
@@ -2960,7 +2879,6 @@ Skin.Window = function(p, ctx, env)
         end)
     end)
 
-    -- Watch live FPS, Ping, Active switches count & page switching (lightweight 0.5s tick)
     local frameCount, accTime, fpsAcc = 0, 0, 0
     ctx:Connect(env.RunService.RenderStepped, function(dt)
         frameCount = frameCount + 1
@@ -3007,7 +2925,6 @@ Skin.Window = function(p, ctx, env)
         frameCount, fpsAcc = 0, 0
     end)
 
-    -- Trang mới / đổi tab: xếp lưới ngay
     local function HookPage(page)
         if page:IsA("ScrollingFrame") then
             ctx:Connect(page:GetPropertyChangedSignal("Visible"), function()
@@ -3021,7 +2938,6 @@ Skin.Window = function(p, ctx, env)
         task.defer(SyncActivePage)
     end)
 
-    -- Bố cục co giãn theo bề rộng để chữ và nút không chồng nhau
     local lastWide = nil
     local function Layout()
         local w = root.AbsoluteSize.X
@@ -3056,13 +2972,11 @@ Skin.Window = function(p, ctx, env)
     Layout()
     task.defer(SyncActivePage)
 
-    -- Mini menu floating toggle button
     AddCorner(ctx, p.Toggle, 12)
     AddCorner(ctx, p.ToggleIcon, 12)
     SetStroke(ctx, p.Toggle, V2.Accent, 1.5, 0.15)
 end
 
--- ──────────────────────────────── TAB ────────────────────────────────
 Skin.Tab = function(p, ctx, env)
     local btn = p.Root
     AddCorner(ctx, btn, 7)
@@ -3129,7 +3043,6 @@ Skin.Tab = function(p, ctx, env)
     end)
 end
 
--- ────────────────────────────── SECTION ──────────────────────────────
 Skin.Section = function(p, ctx, env)
     local slot = p.Root and p.Root:FindFirstChild("Slot")
     if slot then
@@ -3143,7 +3056,6 @@ Skin.Section = function(p, ctx, env)
         }, slot)
     end
 
-    -- Clean section header (no thick accent bar, no gradient, no boxed arrow chip)
     ctx:Set(p.Header, "Size", UDim2.new(1, 0, 0, 38))
     ctx:Set(p.Header, "BackgroundColor3", V2.BgSection)
     ctx:Set(p.Header, "BackgroundTransparency", 0)
@@ -3160,7 +3072,6 @@ Skin.Section = function(p, ctx, env)
     ctx:Set(p.Title, "TextSize", 13)
     ctx:Set(p.Title, "TextColor3", V2.TextMain)
 
-    -- Right-side muted count ("N items") + crisp chevron
     local countLbl = Label(ctx, p.Header, {
         Name = "V2Count",
         AnchorPoint = Vector2.new(1, 0.5),
@@ -3188,7 +3099,6 @@ Skin.Section = function(p, ctx, env)
         ZIndex = p.Header.ZIndex + 1,
     })
 
-    -- Seamless body container inside panel
     ctx:Set(p.Wrap, "BackgroundTransparency", 1)
     if p.Body then
         ctx:Set(p.Body, "Position", UDim2.new(0, 10, 0, 0))
@@ -3232,7 +3142,6 @@ Skin.Section = function(p, ctx, env)
     ctx:Listen(p, syncOpen)
 end
 
--- ─────────────────────────────── SWITCH ──────────────────────────────
 Skin.Switch = function(p, ctx, env)
     local slot = StyleControlSlot(ctx, p.Root, 40)
     if slot and p.Label then
@@ -3259,7 +3168,6 @@ Skin.Switch = function(p, ctx, env)
     ctx:Listen(p, paint)
 end
 
--- ─────────────────────────────── BUTTON ──────────────────────────────
 Skin.Button = function(p, ctx, env)
     StyleControlSlot(ctx, p.Root, 38)
     if p.Label then
@@ -3276,7 +3184,6 @@ Skin.Button = function(p, ctx, env)
     SetStroke(ctx, p.Button, V2.BorderCyan, 1, 0)
 end
 
--- ────────────────────────────── TEXTBOX ──────────────────────────────
 Skin.TextBox = function(p, ctx, env)
     StyleControlSlot(ctx, p.Root, 38)
     if p.Label then
@@ -3296,7 +3203,6 @@ Skin.TextBox = function(p, ctx, env)
     ctx:Connect(p.Input.FocusLost, function() st.Color = V2.Border end)
 end
 
--- ────────────────────────────── DROPDOWN ─────────────────────────────
 Skin.Dropdown = function(p, ctx, env)
     StyleControlSlot(ctx, p.Root, 40)
     if p.Label then
@@ -3312,10 +3218,8 @@ Skin.Dropdown = function(p, ctx, env)
     AddCorner(ctx, p.Button, 6)
     SetStroke(ctx, p.Button, V2.BorderCyan, 1, 0)
 
-    -- Chừa chỗ cho mũi tên để không đè lên chữ
     ctx:New("UIPadding", { PaddingRight = UDim.new(0, 16) }, p.Button)
 
-    -- Subtle chevron on dropdown trigger
     Label(ctx, p.Button, {
         AnchorPoint = Vector2.new(1, 0.5),
         Position = UDim2.new(1, 14, 0.5, 0),
@@ -3330,7 +3234,6 @@ Skin.Dropdown = function(p, ctx, env)
     SetStroke(ctx, p.List, V2.BorderCyan, 1, 0)
 end
 
--- ─────────────────────────────── OPTION ──────────────────────────────
 Skin.Option = function(p, ctx, env)
     AddCorner(ctx, p.Root, 5)
     if p.multi and p.Box then
@@ -3339,7 +3242,6 @@ Skin.Option = function(p, ctx, env)
     end
 end
 
--- ─────────────────────────────── SLIDER ──────────────────────────────
 Skin.Slider = function(p, ctx, env)
     StyleControlSlot(ctx, p.Root, 52)
     if p.Label then
@@ -3349,7 +3251,6 @@ Skin.Slider = function(p, ctx, env)
         ctx:Set(p.Label, "TextColor3", V2.TextSub)
     end
 
-    -- Bordered numeric value pill (matching reference screenshot)
     ctx:Set(p.Pill, "BackgroundColor3", V2.BgInput)
     ctx:Set(p.Pill, "BackgroundTransparency", 0)
     ctx:Set(p.Pill, "Position", UDim2.new(1, -12, 0, 6))
@@ -3359,7 +3260,6 @@ Skin.Slider = function(p, ctx, env)
     ctx:Set(p.Value, "Font", Enum.Font.GothamMedium)
     ctx:Set(p.Value, "TextSize", 11)
 
-    -- Thin sleek track + SOLID electric cyan fill (no gradient)
     ctx:Set(p.Bar, "Size", UDim2.new(1, -24, 0, 4))
     ctx:Set(p.Bar, "Position", UDim2.new(0, 12, 0, 34))
     ctx:Set(p.Bar, "BackgroundColor3", V2.TrackBg)
@@ -3370,14 +3270,12 @@ Skin.Slider = function(p, ctx, env)
     local grad = p.Fill:FindFirstChildOfClass("UIGradient")
     if grad then ctx:Set(grad, "Color", ColorSequence.new(V2.Accent)) end
 
-    -- Crisp minimal white knob
     ctx:Set(p.Knob, "Size", UDim2.new(0, 12, 0, 12))
     ctx:Set(p.Knob, "BackgroundColor3", V2.White)
     AddCorner(ctx, p.Knob, 6)
     SetStroke(ctx, p.Knob, V2.BgOuter, 1.5, 0)
 end
 
--- ─────────────────────────────── PANEL ───────────────────────────────
 Skin.Panel = function(p, ctx, env)
     ctx:Set(p.Root, "BackgroundColor3", V2.BgSection)
     AddCorner(ctx, p.Root, 10)
@@ -3387,7 +3285,6 @@ Skin.Panel = function(p, ctx, env)
     SetStroke(ctx, p.Handle, V2.Border, 1, 0)
 end
 
--- ─────────────────────────────── NOTIFY ──────────────────────────────
 Skin.Notify = function(p, ctx, env)
     ctx:Set(p.Root, "BackgroundColor3", V2.BgSection)
     AddCorner(ctx, p.Root, 8)
@@ -3792,7 +3689,6 @@ function Library:Notify(config)
     }, Holder)
     Corner(Notif, UDim.new(0, 14))
 
-    -- Layered ambient shadow depth
     local Shadow = New("Frame", {
         Name = "Shadow",
         Size = UDim2.new(1, 8, 1, 8),
@@ -3803,7 +3699,6 @@ function Library:Notify(config)
     }, Notif)
     Corner(Shadow, UDim.new(0, 16))
 
-    -- Soft glass rim + semantic tint gradient
     local NotifStroke = Stroke(Notif, Accent, 1, 1)
     NotifStroke.ZIndex = 5
 
@@ -3823,7 +3718,6 @@ function Library:Notify(config)
         Rotation = 15,
     }, Wash)
 
-    -- Subtle top specular glass sheen
     local Sheen = New("Frame", {
         Size = UDim2.new(1, -24, 0, 1),
         Position = UDim2.new(0, 12, 0, 1),
@@ -3832,7 +3726,6 @@ function Library:Notify(config)
         ZIndex = 4
     }, Notif)
 
-    -- Semantic left vertical pill ribbon
     local Ribbon = New("Frame", {
         Size = UDim2.new(0, 3, 1, -20),
         Position = UDim2.new(0, 6, 0, 10),
@@ -3842,7 +3735,6 @@ function Library:Notify(config)
     }, Notif)
     Corner(Ribbon, UDim.new(1, 0))
 
-    -- Crisp rounded-square icon badge with subtle pop
     local IconBadge = New("Frame", {
         Size = UDim2.new(0, 28, 0, 28),
         AnchorPoint = Vector2.new(0.5, 0.5),
@@ -3896,7 +3788,6 @@ function Library:Notify(config)
         ZIndex = 4
     }, Notif)
 
-    -- Subtle dismiss X button (tap/click to close immediately)
     local CloseBtn = New("TextButton", {
         Size = UDim2.new(0, 20, 0, 20),
         Position = UDim2.new(1, -24, 0, 6),
@@ -3910,7 +3801,6 @@ function Library:Notify(config)
         ZIndex = 6
     }, Notif)
 
-    -- Docked bottom progress indicator
     local BarTrack = New("Frame", {
         Size = UDim2.new(1, 0, 0, 2),
         Position = UDim2.new(0, 0, 1, -2),
@@ -4036,7 +3926,6 @@ function Library:Notify(config)
         if oldest then oldest() end
     end
 
-    -- Entry animation: smooth vertical expansion + spring slide-in + icon scale pop
     Tween(Holder, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
         Size = UDim2.new(1, 0, 0, totalHeight)
     })
@@ -4101,9 +3990,8 @@ Library.Success = MakeShortcut("success")
 Library.Warning = MakeShortcut("warning")
 Library.Error   = MakeShortcut("error")
 
--- NERO nằm ở file riêng: CyberVibe_Nero.luau
 do
-    local NERO_URL = "" -- dán link raw của CyberVibe_Nero.luau nếu tải qua mạng
+    local NERO_URL = "https://raw.githubusercontent.com/congkun432-ops/CongSkibidiHub/refs/heads/main/CyberVibe_Nero.luau"
     local ok, err = pcall(function()
         local factory = type(getgenv) == "function" and getgenv().CyberVibeNero
         if not factory then
@@ -4136,44 +4024,37 @@ do
         alive = true,
         gui = nil,
         jan = Janitor.new(),
-        registry = {},       -- list of real control entries
+        registry = {},
         nextId = 0,
         expanded = false,
         busyMorph = false,
-        -- Input disambiguation
         pressing = false,
         didHold = false,
         pressStart = 0,
         holdToken = 0,
-        -- Personality counters
         clickTimes = {},
         holdCycleTimes = {},
-        mood = "normal",     -- normal | happy | annoyed | shy
+        mood = "normal",
         moodUntil = 0,
         shyScale = 1,
-        -- Ambient idle state
         lastInteract = os.clock(),
-        ambientMode = nil,   -- nil | snow | rain | freezing | clumsy | glitch | sleepy | relaxed
+        ambientMode = nil,
         ambientUntil = 0,
         ambientNextAt = 0,
-        -- Chatter
         chatterActive = false,
         chatterUntil = 0,
         chatterNextAt = 0,
-        -- Smart alerts (NEVER auto-expand!)
-        alert = nil,         -- { kind="suggest"|"fps"|"error", entry=..., title=..., msg=..., detail=... }
+        alert = nil,
         lastSuggestAt = 0,
         lastFpsWarnAt = 0,
         suggestedIds = {},
-        -- Sustained FPS monitor
-        fpsSamples = {},     -- rolling 1.5s averages
+        fpsSamples = {},
         fpsAccDt = 0,
         fpsAccFrames = 0,
         fpsBaseline = 60,
         fpsDropStreak = 0,
         fpsWindowAt = os.clock(),
-        recentToggles = {},  -- { { entry=..., at=... } }
-        -- UI refs
+        recentToggles = {},
         pill = nil,
         pillCorner = nil,
         pillScale = nil,
@@ -4203,7 +4084,6 @@ do
         rainPool = {},
         glitchBars = {},
         zzzLabels = {},
-        -- cached state
         currentQuery = "",
         baseCompactW = 116,
         baseCompactH = 32,
@@ -4411,7 +4291,6 @@ do
         if not A.expanded then MorphCompact() end
     end
 
-    -- ─────────────────────────────────────────── Live Search & Alert Card
     local function ClearResults()
         if not A.resultScroll or not A.resultScroll.Parent then return end
         for _, child in ipairs(A.resultScroll:GetChildren()) do
@@ -4721,7 +4600,6 @@ do
             MorphCompact()
             if triggeredShy then
                 ApplyExpression("shy", true)
-                -- Cute shy wiggle animation
                 A.jan:Spawn(function()
                     if not A.pill or not A.pill.Parent then return end
                     for _, dx in ipairs({ -4, 4, -2, 2, 0 }) do
@@ -4748,7 +4626,6 @@ do
         end
 
         if #A.clickTimes >= 4 then
-            -- Spam click reaction: annoyed!
             A.mood = "annoyed"
             A.moodUntil = now + 3.8
             HideChatter()
@@ -4764,7 +4641,6 @@ do
             return
         end
 
-        -- Friendly micro-bounce on normal click (NEVER auto-expands!)
         A.mood = "happy"
         A.moodUntil = now + 1.6
         ApplyExpression("happy", true)
@@ -4866,7 +4742,6 @@ do
         table.insert(A.fpsSamples, avgFps)
         if #A.fpsSamples > 8 then table.remove(A.fpsSamples, 1) end
 
-        -- Establish a stable baseline when FPS is healthy
         if avgFps >= 48 or #A.fpsSamples <= 3 then
             A.fpsBaseline = A.fpsBaseline * 0.8 + avgFps * 0.2
             A.fpsDropStreak = 0
@@ -4882,12 +4757,10 @@ do
             A.fpsDropStreak = 0
         end
 
-        -- Require 3 consecutive low-FPS windows (~4.5s) to avoid false positives!
         if A.fpsDropStreak >= 3 and (now - A.lastFpsWarnAt > 60) and not (A.alert and A.alert.kind == "error") then
             A.lastFpsWarnAt = now
             A.fpsDropStreak = 0
 
-            -- Find most recently enabled switch that is still ON
             local suspect = nil
             for i = #A.recentToggles, 1, -1 do
                 local rec = A.recentToggles[i]
@@ -4952,7 +4825,6 @@ do
         })
         A.gui = gui
 
-        -- Ambient particle layer sitting around the pill
         local ambientLayer = New("Frame", {
             Name = "AmbientLayer",
             AnchorPoint = Vector2.new(0.5, 0),
@@ -5007,7 +4879,6 @@ do
             A.zzzLabels[i] = zl
         end
 
-        -- Main Dynamic Island Obsidian Pill
         local pill = New("Frame", {
             Name = "DynamicIsland",
             AnchorPoint = Vector2.new(0.5, 0),
@@ -5023,7 +4894,6 @@ do
         A.pillScale = New("UIScale", { Scale = 1 }, pill)
         A.pillStroke = Stroke(pill, WHITE, 1, 0.8)
 
-        -- Subtle top glass specular sheen
         local topSheen = New("Frame", {
             Size = UDim2.new(1, -28, 0, 1),
             Position = UDim2.new(0, 14, 0, 1),
@@ -5033,7 +4903,6 @@ do
         }, pill)
         Corner(topSheen, UDim.new(1, 0))
 
-        -- Hold progress rim bar at bottom of compact pill
         local holdRim = New("Frame", {
             Size = UDim2.new(0, 0, 0, 2),
             AnchorPoint = Vector2.new(0.5, 1),
@@ -5046,7 +4915,6 @@ do
         Corner(holdRim, UDim.new(1, 0))
         A.holdRim = holdRim
 
-        -- Glitch chromatic bars (pooled inside pill)
         A.glitchBars = {}
         for i = 1, 2 do
             local gb = New("Frame", {
@@ -5059,7 +4927,6 @@ do
             A.glitchBars[i] = gb
         end
 
-        -- Compact face & chatter layer
         local faceLayer = New("Frame", {
             Name = "FaceLayer",
             Size = UDim2.new(1, 0, 1, 0),
@@ -5140,7 +5007,6 @@ do
             ZIndex = 9,
         }, eyesHost)
 
-        -- Chatter label (shown beside eyes temporarily)
         A.chatterLbl = New("TextLabel", {
             Size = UDim2.new(1, -74, 1, 0),
             Position = UDim2.new(0, 60, 0, 0),
@@ -5155,7 +5021,6 @@ do
             ZIndex = 8,
         }, faceLayer)
 
-        -- Status dot (Blue / Orange / Red) with concentric glow
         A.dotGlow = New("Frame", {
             AnchorPoint = Vector2.new(0.5, 0.5),
             Size = UDim2.new(0, 16, 0, 16),
@@ -5177,7 +5042,6 @@ do
         }, faceLayer)
         Corner(A.dot, UDim.new(1, 0))
 
-        -- Invisible hit area for strict Click vs Hold detection (PC + Mobile)
         local hitBtn = New("TextButton", {
             Size = UDim2.new(1, 0, 1, 0),
             BackgroundTransparency = 1,
@@ -5238,7 +5102,6 @@ do
         end)
         A.jan:Connect(hitBtn.InputEnded, EndPress)
 
-        -- Expanded Dynamic Island Panel
         local expandLayer = New("Frame", {
             Name = "ExpandLayer",
             Size = UDim2.new(1, 0, 1, 0),
@@ -5248,7 +5111,6 @@ do
         }, pill)
         A.expandLayer = expandLayer
 
-        -- Top header / search row
         local searchBar = New("Frame", {
             Size = UDim2.new(1, -56, 0, 34),
             Position = UDim2.new(0, 12, 0, 12),
@@ -5328,7 +5190,6 @@ do
             RefreshSearchResults(searchBox.Text)
         end)
 
-        -- Alert / Suggestion card slot (hidden when no alert)
         local alertCard = New("Frame", {
             Name = "AlertCard",
             Size = UDim2.new(1, -24, 0, 74),
@@ -5341,7 +5202,6 @@ do
         Stroke(alertCard, COL_BLUE, 1, 0.35)
         A.alertCard = alertCard
 
-        -- Results Scroll area
         local resultScroll = New("ScrollingFrame", {
             Name = "Results",
             Size = UDim2.new(1, -24, 1, -70),
@@ -5360,7 +5220,6 @@ do
         }, resultScroll)
         A.resultScroll = resultScroll
 
-        -- Dynamically shift scroll area below alertCard when visible
         A.jan:Connect(alertCard:GetPropertyChangedSignal("Visible"), function()
             if alertCard.Visible then
                 resultScroll.Position = UDim2.new(0, 12, 0, 136)
@@ -5383,7 +5242,6 @@ do
             ZIndex = 12,
         }, expandLayer)
 
-        -- Subtle bottom hint
         New("TextLabel", {
             Size = UDim2.new(1, -24, 0, 14),
             Position = UDim2.new(0, 12, 1, -16),
@@ -5424,7 +5282,6 @@ do
             })
         end)
 
-        -- Single lightweight Heartbeat loop (only runs while Assistant is enabled!)
         A.lastInteract = os.clock()
         A.nextBlinkAt = os.clock() + math.random(30, 55) / 10
         A.chatterNextAt = os.clock() + math.random(38, 62)
@@ -5439,26 +5296,20 @@ do
             pulsePhase = pulsePhase + dt
 
             SafeUI(function()
-                -- Pet: hành vi, tay, tách đôi, ánh sáng
                 if A.petSys then SafeUI(function() A.petSys.Step(dt, now) end) end
 
-                -- Sustained FPS monitor
                 UpdateFpsMonitor(dt, now)
 
-                -- Dot gentle glow pulse when alert active
                 if A.dotGlow and A.dotGlow.Visible and not A.expanded then
                     A.dotGlow.BackgroundTransparency = 0.62 + math.sin(pulsePhase * 4.5) * 0.22
                 end
 
-                -- Periodic smart feature suggestion (Blue dot only, never auto-expands)
                 TrySuggestFeature(now)
 
-                -- Chatter expiration
                 if A.chatterActive and now >= A.chatterUntil then
                     HideChatter()
                 end
 
-                -- Mood recovery
                 if A.mood ~= "normal" and now >= A.moodUntil then
                     A.mood = "normal"
                     if not A.expanded then
@@ -5467,7 +5318,6 @@ do
                     end
                 end
 
-                -- Natural eye blink while normal & compact
                 if not A.expanded and A.mood == "normal" and not A.ambientMode and not (A.petSys and A.petSys.IsBusy()) and now >= A.nextBlinkAt then
                     A.nextBlinkAt = now + math.random(34, 62) / 10
                     if A.leftLid and A.rightLid then
@@ -5482,14 +5332,12 @@ do
                     end
                 end
 
-                -- Occasional playful chatter (never spammy, never when expanded or alert)
                 if not A.expanded and not A.alert and not A.chatterActive and A.mood == "normal" and now >= A.chatterNextAt then
                     A.chatterNextAt = now + math.random(48, 82)
                     local pool = (Settings.Language == "vi") and CHATTER_VI or CHATTER_EN
                     ShowChatter(pool[math.random(1, #pool)])
                 end
 
-                -- Idle ambient animations (one at a time)
                 local idleDur = now - A.lastInteract
                 if not A.expanded and A.mood == "normal" and idleDur >= IDLE_DELAY then
                     if not A.ambientMode and now >= A.ambientNextAt and not (A.petSys and A.petSys.IsBusy()) then
@@ -5527,7 +5375,6 @@ do
             end)
         end)
 
-        -- Subtle entrance pop
         A.pillScale.Scale = 0.65
         Tween(A.pillScale, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
     end
@@ -5550,7 +5397,6 @@ do
         A.snowPool = {}; A.rainPool = {}; A.glitchBars = {}; A.zzzLabels = {}
     end
 
-    -- Public internal API wired to Library & controls
     function Assistant.RegisterControl(spec)
         if type(spec) ~= "table" or not spec.name or tostring(spec.name) == "" then return nil end
         A.nextId = A.nextId + 1
@@ -6053,9 +5899,6 @@ return function(Env)
     local Skin = Env.Skin or function(_, parts) return parts end
     local Host = Env.Host
 
-    -- LEGACY COMPATIBILITY: the right-hand "secondary" panel no longer exists.
-    -- The same API now builds collapsible groups inside one extra tab of the main
-    -- window, so old scripts keep working and their controls stay reachable.
     local fastInfo    = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
     local Secondary   = {}
@@ -6694,7 +6537,7 @@ function Library:CreateWindow(config)
     local FULL_SIZE = UDim2.new(0, FULL_W, 0, FULL_H)
     local MINI_SIZE = UDim2.new(0, FULL_W, 0, 38)
     local menuPos   = UDim2.new(0.5, -math.floor(FULL_W / 2) + OFF_X, 0.5, -math.floor(FULL_H / 2) + OFF_Y)
-    local V2Metrics -- gán sau khi có ScreenGui
+    local V2Metrics
 
     local function IsV2() return Themes.current == Themes.v2 end
     local function ActiveSize()
@@ -6927,7 +6770,6 @@ function Library:CreateWindow(config)
 
     DropBlocker.MouseButton1Click:Connect(CloseOpenDropdown)
 
-    -- Phải khai báo TRƯỚC Skin("Window")
     local isVisible   = false
     local isMinimized = false
 
@@ -7116,7 +6958,6 @@ function Library:CreateWindow(config)
         local PAD          = 3
         local INFO_W       = math.max(90, math.floor(FULL_W / 3) - 6)
         local IN_W         = INFO_W - 12
-        -- mirrored geometry: this dock lives on the RIGHT edge of the window
         local DOCK_W         = GAP + INFO_W + GAP + ARROW_W + 3
         local OPEN_X         = GAP
         local CLOSED_X       = -INFO_W - 6
@@ -8117,7 +7958,6 @@ function Library:CreateWindow(config)
             if Dock.Visible ~= ready then
                 Dock.Visible = ready
                 if ready and not infoOpen then
-                    -- the handle slides out from behind the window edge instead of popping in
                     Arrow.Position = UDim2.new(0, ARROW_CLOSED_X - ARROW_W, 0.5, ARROW_Y)
                     Tween(Arrow, slideInfo, { Position = UDim2.new(0, ARROW_CLOSED_X, 0.5, ARROW_Y) })
                 end
@@ -8397,8 +8237,6 @@ function Library:CreateWindow(config)
 
     local function Cleanup(keepGui)
         if destroyed then return end
-        -- settings are final-synced and flushed first; the reset callbacks below
-        -- (switches forced to off) must never overwrite what was saved
         if PW then pcall(PW.Close) end
         Persist.Suspend()
         pcall(RunResets)
@@ -8619,16 +8457,15 @@ function Library:CreateWindow(config)
     function Window:SetTheme(name) return ApplyTheme(name) end
     function Window:GetTheme() return Library:GetTheme() end
 
-    ------------------------------------------------------------ tab transitions
-    local tabEntries   = {}     -- every sidebar tab (script tabs + the legacy host)
-    local activeTab    = nil    -- tab the user asked for
-    local shownTab     = nil    -- tab whose page is on screen right now
+    local tabEntries   = {}
+    local activeTab    = nil
+    local shownTab     = nil
     local lastUserTab  = nil
     local hostEntry    = nil
     local legacyOpen   = false
     local switchToken  = 0
     local switchTweens = {}
-    local slotOf       = setmetatable({}, { __mode = "k" })   -- row -> sliding wrapper
+    local slotOf       = setmetatable({}, { __mode = "k" })
     local HOME         = UDim2.new(0, 0, 0, 0)
 
     local function StopSwitchTweens()
@@ -8662,14 +8499,13 @@ function Library:CreateWindow(config)
     local function PageWidth(page)
         local w = page.AbsoluteSize.X
         if w <= 0 then w = FULL_W - TAB_W - 28 end
-        return w + 8   -- clear the padding and card outlines completely
+        return w + 8
     end
 
     local function RestSlots(page)
         for _, item in ipairs(PageSlots(page)) do item.slot.Position = HOME end
     end
 
-    -- staggered entrance, left to right; only rows that can be seen are tweened
     local function SlideIn(page, fromStart)
         local width, n = PageWidth(page), 0
         for _, item in ipairs(PageSlots(page)) do
@@ -8741,7 +8577,7 @@ function Library:CreateWindow(config)
             ShowPage(entry)
             RestSlots(entry.page)
         elseif shownTab == entry then
-            SlideIn(entry.page, false)          -- switched back before the old page left
+            SlideIn(entry.page, false)
         elseif not shownTab then
             ShowPage(entry)
             SlideIn(entry.page, true)
@@ -8814,7 +8650,6 @@ function Library:CreateWindow(config)
         return entry
     end
 
-    -- where the legacy Secondary UI lives now
     local Host = {}
     function Host.RegisterSlot(row, slot) slotOf[row] = slot end
 
@@ -8824,7 +8659,7 @@ function Library:CreateWindow(config)
 
     function Host.Ensure(titleFn, closeDropdowns)
         if hostEntry then return hostEntry.page end
-        hostEntry = NewTabEntry("Extra", 100000)   -- always the last tab
+        hostEntry = NewTabEntry("Extra", 100000)
         hostEntry.title, hostEntry.closeDropdowns = titleFn, closeDropdowns
         hostEntry.page:GetPropertyChangedSignal("CanvasPosition"):Connect(closeDropdowns)
         OnLang(hostEntry.button, Host.Retitle)
@@ -8957,7 +8792,6 @@ function Library:CreateWindow(config)
         table.insert(Window.Pages, Page)
         table.insert(Window.TabButtons, TabBtn)
 
-        -- the first script tab is shown at once, also when the legacy host came first
         if not activeTab or (activeTab == hostEntry and not legacyOpen) then
             SelectEntry(entry, true)
         else
@@ -8966,8 +8800,6 @@ function Library:CreateWindow(config)
 
         local function BuildControls(Container, scope)
             local order = 0
-            -- returns the layout row and the wrapper inside it that tab transitions slide;
-            -- height 0 = auto-sized (sections), otherwise the wrapper is drawn as a card
             local function MakeRow(height, zindex)
                 order = order + 1
                 local auto = height == 0
@@ -9332,7 +9164,6 @@ function Library:CreateWindow(config)
                     end
                     y = math.max(y, 4)
 
-                    -- unfold away from the button (downward, or upward near the bottom edge)
                     ListFrame.Position = UDim2.new(0, btnPos.X, 0, upward and y + listH or y)
                     ListFrame.Size = UDim2.new(0, btnSize.X, 0, 0)
                     ListFrame.Visible = true
@@ -9564,7 +9395,6 @@ function Library:CreateWindow(config)
                     end
                     y = math.max(y, 4)
 
-                    -- unfold away from the button (downward, or upward near the bottom edge)
                     ListFrame.Position = UDim2.new(0, btnPos.X, 0, upward and y + listH or y)
                     ListFrame.Size = UDim2.new(0, btnSize.X, 0, 0)
                     ListFrame.Visible = true
