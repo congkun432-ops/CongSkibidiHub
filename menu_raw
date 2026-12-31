@@ -1,8 +1,10 @@
+-- CyberVibe_Library
 -- Cập nhật chính:
--- Sửa lỗi UI khi đổi qua lại Classic / V2
--- Tách Nero sang CyberVibe_Nero.luau
+--   * Sửa lỗi UI khi đổi qua lại Classic / V2
+--   * UI V2 phủ gần kín màn hình, tự co giãn để chữ và nút không chồng nhau
+--   * Tách Nero sang CyberVibe_Nero.luau
 local Library = {}
-Library.Version = "3,6"
+Library.Version = "3,5"
 
 local Players          = game:GetService("Players")
 local TweenService     = game:GetService("TweenService")
@@ -2394,7 +2396,7 @@ Skin.Window = function(p, ctx, env)
         Name = "ActivePill",
         AnchorPoint = Vector2.new(1, 0.5),
         Size = UDim2.new(0, 86, 0, 24),
-        Position = UDim2.new(1, -214, 0.5, 0),
+        Position = UDim2.new(1, -286, 0.5, 0),
         BackgroundColor3 = Rgb(16, 28, 38),
         ZIndex = 4,
     })
@@ -2420,7 +2422,7 @@ Skin.Window = function(p, ctx, env)
     local fpsLbl = Label(ctx, header, {
         AnchorPoint = Vector2.new(1, 0.5),
         Size = UDim2.new(0, 48, 0, 20),
-        Position = UDim2.new(1, -158, 0.5, 0),
+        Position = UDim2.new(1, -230, 0.5, 0),
         Font = Enum.Font.GothamMedium, TextSize = 11,
         Text = "60 fps", TextColor3 = V2.TextDim,
         TextXAlignment = Enum.TextXAlignment.Right,
@@ -2429,12 +2431,24 @@ Skin.Window = function(p, ctx, env)
     local pingLbl = Label(ctx, header, {
         AnchorPoint = Vector2.new(1, 0.5),
         Size = UDim2.new(0, 48, 0, 20),
-        Position = UDim2.new(1, -106, 0.5, 0),
+        Position = UDim2.new(1, -178, 0.5, 0),
         Font = Enum.Font.GothamMedium, TextSize = 11,
         Text = "-- ms", TextColor3 = V2.TextDim,
         TextXAlignment = Enum.TextXAlignment.Right,
         ZIndex = 4,
     })
+
+    local backBtn = ctx:New("TextButton", {
+        Name = "V2BackToClassic", AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -102, 0, 24), Size = UDim2.new(0, 70, 0, 26),
+        BackgroundColor3 = V2.BgBtn, BorderSizePixel = 0, AutoButtonColor = true,
+        Font = Enum.Font.GothamMedium, TextSize = 11, Text = "Classic",
+        TextColor3 = V2.Accent, ZIndex = 7,
+    }, root)
+    AddCorner(ctx, backBtn, 8)
+    ctx:Connect(backBtn.MouseButton1Click, function()
+        task.defer(env.Themes.SetInterface, "Classic")
+    end)
 
     local function StyleWinBtn(btn, xOff, text, hoverBg, hoverTxt)
         ctx:Set(btn, "Size", UDim2.new(0, 26, 0, 26))
@@ -2952,10 +2966,10 @@ Skin.Window = function(p, ctx, env)
 
         local stats = w >= 660
         fpsLbl.Visible, pingLbl.Visible = stats, stats
-        activePill.Position = UDim2.new(1, stats and -214 or -106, 0.5, 0)
+        activePill.Position = UDim2.new(1, stats and -286 or -178, 0.5, 0)
         activePill.Visible = w >= 500
         verPill.Visible, sepLine.Visible = w >= 440, w >= 440
-        local subW = math.min(220, w - (sepX + 12) - (stats and 312 or 204))
+        local subW = math.min(220, w - (sepX + 12) - (stats and 384 or 276))
         subLbl.Visible = subW >= 60
         subLbl.Size = UDim2.new(0, math.max(0, subW), 1, 0)
 
@@ -3991,7 +4005,7 @@ Library.Warning = MakeShortcut("warning")
 Library.Error   = MakeShortcut("error")
 
 do
-    local NERO_URL = "https://raw.githubusercontent.com/congkun432-ops/CongSkibidiHub/refs/heads/main/CyberVibe_Nero.luau"
+    local NERO_URL = "" -- dán link raw của CyberVibe_Nero.luau nếu tải qua mạng
     local ok, err = pcall(function()
         local factory = type(getgenv) == "function" and getgenv().CyberVibeNero
         if not factory then
