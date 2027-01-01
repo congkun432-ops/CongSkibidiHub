@@ -1,0 +1,106 @@
+-- CyberVibe icons: mọi icon được vẽ bằng code (không ảnh, không ký tự).
+-- Sửa hình tại đây rồi upload lại, không cần sửa thư viện.
+local function build()
+    -- Mỗi icon được vẽ trên khung 24x24 bằng các lệnh:
+    --   c.line(x1, y1, x2, y2, độDày)   đoạn thẳng bo tròn hai đầu
+    --   c.circle(x, y, bánKính)         hình tròn đặc
+    --   c.ring(x, y, bánKính, độDày)    vòng tròn rỗng
+    --   c.rect(x, y, rộng, cao, boGóc)  chữ nhật đặc
+    --   c.poly({x1, y1, x2, y2, ...})   đa giác đặc
+    local D = {}
+
+    function D.logo(c)
+        local outer = { 12, 1.5, 21, 6.75, 21, 17.25, 12, 22.5, 3, 17.25, 3, 6.75 }
+        for i = 1, #outer, 2 do
+            local j = i + 2
+            if j > #outer then j = 1 end
+            c.line(outer[i], outer[i + 1], outer[j], outer[j + 1], 2)
+        end
+        c.poly({ 13.5, 5.5, 7.5, 13, 11.5, 13, 10.5, 18.5, 16.5, 11, 12.5, 11 })
+    end
+
+    function D.close(c)
+        c.line(6, 6, 18, 18, 2.8)
+        c.line(18, 6, 6, 18, 2.8)
+    end
+
+    function D.minus(c)
+        c.line(5, 12, 19, 12, 2.8)
+    end
+
+    function D.plus(c)
+        c.line(5, 12, 19, 12, 2.8)
+        c.line(12, 5, 12, 19, 2.8)
+    end
+
+    function D.trash(c)
+        c.line(4, 6.5, 20, 6.5, 2.2)
+        c.line(9.5, 3, 14.5, 3, 2.2)
+        c.line(6.5, 7, 7.5, 21, 2.2)
+        c.line(17.5, 7, 16.5, 21, 2.2)
+        c.line(7.5, 21, 16.5, 21, 2.2)
+        c.line(10, 11, 10, 17, 1.8)
+        c.line(14, 11, 14, 17, 1.8)
+    end
+
+    function D.left(c)
+        c.line(15, 5, 8, 12, 2.8)
+        c.line(8, 12, 15, 19, 2.8)
+    end
+
+    function D.right(c)
+        c.line(9, 5, 16, 12, 2.8)
+        c.line(16, 12, 9, 19, 2.8)
+    end
+
+    function D.down(c)
+        c.line(5, 9, 12, 16, 2.8)
+        c.line(12, 16, 19, 9, 2.8)
+    end
+
+    function D.info(c)
+        c.ring(12, 12, 10, 2.2)
+        c.circle(12, 7.5, 1.7)
+        c.line(12, 11.5, 12, 17, 2.6)
+    end
+
+    function D.code(c)
+        c.line(7.5, 6, 2.5, 12, 2.4)
+        c.line(2.5, 12, 7.5, 18, 2.4)
+        c.line(16.5, 6, 21.5, 12, 2.4)
+        c.line(21.5, 12, 16.5, 18, 2.4)
+        c.line(14, 4.5, 10, 19.5, 2.2)
+    end
+
+    function D.search(c)
+        c.ring(10, 10, 7, 2.4)
+        c.line(15.5, 15.5, 20.5, 20.5, 2.8)
+    end
+
+    function D.check(c)
+        c.line(4, 12.5, 9.5, 18, 3)
+        c.line(9.5, 18, 20, 6.5, 3)
+    end
+
+    function D.warning(c)
+        c.line(12, 3, 2.5, 20.5, 2.2)
+        c.line(2.5, 20.5, 21.5, 20.5, 2.2)
+        c.line(21.5, 20.5, 12, 3, 2.2)
+        c.line(12, 9.5, 12, 14, 2.4)
+        c.circle(12, 17.3, 1.4)
+    end
+
+    function D.pause(c)
+        c.rect(6, 4.5, 4.5, 15, 1.5)
+        c.rect(13.5, 4.5, 4.5, 15, 1.5)
+    end
+
+    return {
+        LogoColor = Color3.fromRGB(0, 214, 255),
+        -- Muốn dùng ảnh riêng thay hình vẽ: Images = { logo = "rbxassetid://123456" }
+        Images = {},
+        Draw = D,
+    }
+end
+
+return build()
