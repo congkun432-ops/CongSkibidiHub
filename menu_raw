@@ -47,6 +47,97 @@ local PRESS_COL        = Color3.fromRGB(17, 21, 30)
 local SCROLL_COL       = Color3.fromRGB(74, 90, 118)
 local PLACEHOLDER_COL  = Color3.fromRGB(98, 110, 132)
 local NOTIF_TEXT       = Color3.fromRGB(162, 174, 194)
+local WARN_TEXT_COL    = Color3.fromRGB(248, 113, 113)
+
+local WARN_SUBSTRINGS = {
+    "cảnh báo", "CẢNH BÁO", "canh bao",
+    "lỗi", "LỖI",
+    "thử nghiệm", "THỬ NGHIỆM", "thu nghiem",
+    "nguy hiểm", "NGUY HIỂM", "nguy hiem",
+    "rủi ro", "RỦI RO", "rui ro",
+    "không ổn định", "KHÔNG ỔN ĐỊNH", "khong on dinh",
+    "chưa hoàn thiện", "CHƯA HOÀN THIỆN", "chua hoan thien",
+    "warning", "experimental", "danger", "unsafe", "risky", "unstable", "broken",
+}
+local WARN_PATTERNS = {
+    "%f[%w]warn%f[%W]",
+    "%f[%w]error%f[%W]",
+    "%f[%w]beta%f[%W]",
+    "%f[%w]wip%f[%W]",
+    "%f[%w]loi%f[%W]",
+}
+
+local function ResolveKeyCode(key)
+    if key == nil then return nil end
+    if typeof(key) == "EnumItem" and key.EnumType == Enum.KeyCode then
+        return key
+    end
+    if type(key) == "string" then
+        local trimmed = string.match(key, "^%s*(.-)%s*$")
+        if trimmed == nil or trimmed == "" then return nil end
+        local ok, item = pcall(function() return Enum.KeyCode[trimmed] end)
+        if ok and item then return item end
+        local up = string.upper(trimmed)
+        ok, item = pcall(function() return Enum.KeyCode[up] end)
+        if ok and item then return item end
+        local low = string.lower(trimmed)
+        for _, kc in ipairs(Enum.KeyCode:GetEnumItems()) do
+            if string.lower(kc.Name) == low then
+                return kc
+            end
+        end
+    end
+    return nil
+end
+
+local function ParseControlExtra(extra)
+    if type(extra) == "table" then
+        local key = extra.Key or extra.Keybind or extra.Hotkey
+        local explicitWarn = nil
+        if extra.Warning ~= nil then
+            explicitWarn = extra.Warning == true
+        elseif extra.Danger ~= nil then
+            explicitWarn = extra.Danger == true
+        elseif extra.Experimental ~= nil then
+            explicitWarn = extra.Experimental == true
+        elseif extra.Error ~= nil then
+            explicitWarn = extra.Error == true
+        end
+        return ResolveKeyCode(key), explicitWarn
+    end
+    return ResolveKeyCode(extra), nil
+end
+
+local function IsWarningControl(labelText, buttonText, explicitWarn)
+    if explicitWarn ~= nil then return explicitWarn end
+    local raw = tostring(labelText or "") .. " " .. tostring(buttonText or "")
+    local low = string.lower(raw)
+    for _, word in ipairs(WARN_SUBSTRINGS) do
+        if string.find(raw, word, 1, true) or string.find(low, word, 1, true) then
+            return true
+        end
+    end
+    for _, pat in ipairs(WARN_PATTERNS) do
+        if string.find(low, pat) then
+            return true
+        end
+    end
+    return false
+end
+
+local function FormatKeyName(keyCode)
+    if not keyCode then return "" end
+    local name = keyCode.Name
+    if #name == 1 then return string.upper(name) end
+    local shortMap = {
+        RightShift = "RShift", LeftShift = "LShift",
+        RightControl = "RCtrl", LeftControl = "LCtrl",
+        RightAlt = "RAlt", LeftAlt = "LAlt",
+        Return = "Enter", Backspace = "Bksp", Escape = "Esc",
+        Space = "Space", Tab = "Tab", Delete = "Del", Insert = "Ins",
+    }
+    return shortMap[name] or name
+end
 
 local NOTIFY_TYPES = {
     info    = { Color = Color3.fromRGB(56, 189, 248),  Bg = Color3.fromRGB(16, 36, 52), Icon = "i",  Badge = "INFO", TitleKey = "n_info" },
@@ -713,7 +804,17 @@ local function TrackedCall(meta, cb, ...)
 end
 
 local SETTINGS_FILE = "CyberVibe_Settings.json"
-local Settings      = { Language = "en", Intro = true, Assistant = true, Interface = "Classic" }
+local Settings      = {
+    Language = "en",
+    Intro = true,
+    Assistant = true,
+    Interface = "Classic",
+    BgImageMode = "icon",
+    BgImageFile = "",
+    BgCustomId = "",
+    BgOpacity = 0.75,
+    MenuIconFile = "",
+}
 local introPlayed   = false
 
 local function SaveSettings()
@@ -734,9 +835,251 @@ local function LoadSettings()
         if type(data.Assistant) == "boolean" then Settings.Assistant = data.Assistant end
         if type(data.Pet) == "table" then Settings.Pet = data.Pet end
         if data.Interface == "Classic" or data.Interface == "V2" then Settings.Interface = data.Interface end
+        if data.BgImageMode == "icon" or data.BgImageMode == "none" or data.BgImageMode == "file" or data.BgImageMode == "custom" then
+            Settings.BgImageMode = data.BgImageMode
+        end
+        if type(data.BgImageFile) == "string" then Settings.BgImageFile = data.BgImageFile end
+        if type(data.BgCustomId) == "string" then Settings.BgCustomId = data.BgCustomId end
+        if type(data.BgOpacity) == "number" then Settings.BgOpacity = math.clamp(data.BgOpacity, 0.3, 0.95) end
+        if type(data.MenuIconFile) == "string" then Settings.MenuIconFile = data.MenuIconFile end
     end)
 end
 LoadSettings()
+
+-- ============================================================
+-- RemoteImages: Tự động tải toàn bộ ảnh từ GitHub folder /png/
+-- Lưu vào thư mục game (CyberVibe/png/) và chuyển thành asset
+-- ============================================================
+local DEFAULT_MENU_ICON = "rbxassetid://134586557209278"
+local RemoteImages = {
+    ApiUrl = "https://api.github.com/repos/congkun432-ops/CongSkibidiHub/contents/png?ref=main",
+    RawBase = "https://raw.githubusercontent.com/congkun432-ops/CongSkibidiHub/main/png/",
+    FolderRoot = "CyberVibe",
+    Folder = "CyberVibe/png",
+    List = {},       -- { { name = "...", path = "...", asset = "..." }, ... }
+    ByName = {},     -- [filename] = entry
+    Loaded = false,
+    Loading = false,
+    Listeners = {},
+}
+
+do
+    local VALID_EXT = {
+        [".png"] = true,
+        [".jpg"] = true,
+        [".jpeg"] = true,
+        [".webp"] = true,
+        [".bmp"] = true,
+    }
+
+    local function IsImageFile(name)
+        if type(name) ~= "string" then return false end
+        local ext = name:lower():match("(%.[^%.]+)$")
+        return ext ~= nil and VALID_EXT[ext] == true
+    end
+
+    local function EnsureFolder(path)
+        if type(makefolder) ~= "function" then return false end
+        local exists = false
+        if type(isfolder) == "function" then
+            local ok, res = pcall(isfolder, path)
+            exists = ok and res == true
+        end
+        if not exists then
+            pcall(makefolder, path)
+        end
+        if type(isfolder) == "function" then
+            local ok, res = pcall(isfolder, path)
+            return ok and res == true
+        end
+        return true
+    end
+
+    local function GetAssetId(path)
+        local fn = (type(getcustomasset) == "function" and getcustomasset)
+            or (type(getsynasset) == "function" and getsynasset)
+        if not fn then return nil end
+        local ok, asset = pcall(fn, path)
+        if ok and type(asset) == "string" and asset ~= "" then
+            return asset
+        end
+        return nil
+    end
+
+    local function HttpFetch(url, isApi)
+        local req = (type(request) == "function" and request)
+            or (type(http_request) == "function" and http_request)
+            or (type(syn) == "table" and type(syn.request) == "function" and syn.request)
+            or (type(http) == "table" and type(http.request) == "function" and http.request)
+        if req then
+            local headers = { ["User-Agent"] = "CyberVibe-Library" }
+            if isApi then
+                headers["Accept"] = "application/vnd.github+json"
+            end
+            local ok, res = pcall(req, { Url = url, Method = "GET", Headers = headers })
+            if ok and type(res) == "table" and type(res.Body) == "string" and #res.Body > 0 then
+                local status = tonumber(res.StatusCode or res.Status) or 200
+                if status >= 200 and status < 300 then
+                    return res.Body
+                end
+            end
+        end
+        local ok, body = pcall(function() return game:HttpGet(url) end)
+        if ok and type(body) == "string" and #body > 0 then
+            return body
+        end
+        return nil
+    end
+
+    local function UrlEncode(s)
+        return (tostring(s):gsub("([^%w%-_%.~])", function(c)
+            return string.format("%%%02X", string.byte(c))
+        end))
+    end
+
+    local function BaseName(path)
+        return (tostring(path):gsub("\", "/")):match("([^/]+)$") or tostring(path)
+    end
+
+    local function AddEntry(name, path)
+        if not IsImageFile(name) then return false end
+        local asset = GetAssetId(path)
+        if not asset then return false end
+        local existing = RemoteImages.ByName[name]
+        if existing then
+            existing.path = path
+            existing.asset = asset
+            return false
+        end
+        local entry = { name = name, path = path, asset = asset }
+        table.insert(RemoteImages.List, entry)
+        RemoteImages.ByName[name] = entry
+        return true
+    end
+
+    local function SortEntries()
+        table.sort(RemoteImages.List, function(a, b)
+            return a.name:lower() < b.name:lower()
+        end)
+    end
+
+    local function NotifyListeners(okSync, count)
+        for i = #RemoteImages.Listeners, 1, -1 do
+            local cb = RemoteImages.Listeners[i]
+            if type(cb) == "function" then
+                pcall(cb, okSync, count)
+            else
+                table.remove(RemoteImages.Listeners, i)
+            end
+        end
+    end
+
+    function RemoteImages.OnUpdated(cb)
+        if type(cb) == "function" then
+            table.insert(RemoteImages.Listeners, cb)
+        end
+    end
+
+    function RemoteImages.GetAsset(name)
+        if type(name) ~= "string" or name == "" then return nil end
+        local e = RemoteImages.ByName[name]
+        return e and e.asset or nil
+    end
+
+    function RemoteImages.ScanLocal()
+        if type(listfiles) ~= "function" then return 0 end
+        EnsureFolder(RemoteImages.FolderRoot)
+        EnsureFolder(RemoteImages.Folder)
+        local ok, files = pcall(listfiles, RemoteImages.Folder)
+        if not ok or type(files) ~= "table" then return 0 end
+        local added = 0
+        for _, fpath in ipairs(files) do
+            local name = BaseName(fpath)
+            local localPath = RemoteImages.Folder .. "/" .. name
+            if IsImageFile(name) then
+                if type(isfile) ~= "function" or isfile(localPath) then
+                    if AddEntry(name, localPath) then added = added + 1 end
+                elseif AddEntry(name, fpath) then
+                    added = added + 1
+                end
+            end
+        end
+        if added > 0 then SortEntries() end
+        return #RemoteImages.List
+    end
+
+    function RemoteImages.Sync(force)
+        if RemoteImages.Loading then return end
+        RemoteImages.Loading = true
+
+        task.spawn(function()
+            local canFS = type(writefile) == "function"
+            if canFS then
+                EnsureFolder(RemoteImages.FolderRoot)
+                EnsureFolder(RemoteImages.Folder)
+            end
+
+            -- Đọc ảnh đã có sẵn trong thư mục game trước để hiển thị ngay
+            local localCount = RemoteImages.ScanLocal()
+            if localCount > 0 then
+                RemoteImages.Loaded = true
+                NotifyListeners(true, localCount)
+            end
+
+            local body = HttpFetch(RemoteImages.ApiUrl, true)
+            local okDecode, items = false, nil
+            if body then
+                okDecode, items = pcall(function()
+                    return HttpService:JSONDecode(body)
+                end)
+            end
+
+            local syncOk = false
+            if okDecode and type(items) == "table" and canFS then
+                syncOk = true
+                local changed = false
+                for _, item in ipairs(items) do
+                    if type(item) == "table" and item.type == "file" and type(item.name) == "string" and IsImageFile(item.name) then
+                        local localPath = RemoteImages.Folder .. "/" .. item.name
+                        local needDownload = force == true
+                        if not needDownload then
+                            if type(isfile) == "function" then
+                                local okE, exists = pcall(isfile, localPath)
+                                needDownload = not (okE and exists)
+                            else
+                                needDownload = true
+                            end
+                        end
+
+                        if needDownload then
+                            local dlUrl = item.download_url
+                            if type(dlUrl) ~= "string" or dlUrl == "" then
+                                dlUrl = RemoteImages.RawBase .. UrlEncode(item.name)
+                            end
+                            local data = HttpFetch(dlUrl, false)
+                            if data and #data > 0 then
+                                local okW = pcall(writefile, localPath, data)
+                                if okW then
+                                    AddEntry(item.name, localPath)
+                                    changed = true
+                                end
+                            end
+                        else
+                            if AddEntry(item.name, localPath) then
+                                changed = true
+                            end
+                        end
+                    end
+                end
+                if changed then SortEntries() end
+            end
+
+            RemoteImages.Loaded = true
+            RemoteImages.Loading = false
+            NotifyListeners(syncOk or (#RemoteImages.List > 0), #RemoteImages.List)
+        end)
+    end
+end
 
 local Persist = (function()
     local P = {}
@@ -3634,6 +3977,9 @@ local STRINGS = {
         sec_border = "MENU BORDER", rainbow = "Rainbow",
         sec_bg = "MENU BACKGROUND", tile_icon = "Mini menu", tile_plain = "Plain",
         id_ph = "Image ID + Enter", bg_title = "Background", bg_invalid = "Invalid image ID",
+        sec_menu_icon = "MINI MENU ICON", icon_default = "Default",
+        img_loading = "Loading images...", img_empty = "No images", img_count = "%d images",
+        img_sync_ok = "Loaded %d images", img_sync_fail = "Couldn't load images",
         sec_info = "INFO", sec_theme = "THEME", sec_ui = "INTERFACE", ui_locked = "Set by V2", sec_title = "Extra", shader_label = "Shader", shader_intensity = "Intensity", shader_tab = "Graphics", md_none = "None", md_count = "%d selected", intro_s1 = "Setting up...", intro_s2 = "Connecting to server...", intro_s3 = "Downloading data...", intro_s4 = "Verifying...", intro_s5 = "Building interface...", intro_s6 = "Ready!",
         f_userid = "User ID", f_age = "Account age", f_plan = "Plan", f_team = "Team",
         f_hp = "Health", f_speed = "Walk speed", f_jump = "Jump power", f_pos = "Position",
@@ -3668,6 +4014,9 @@ local STRINGS = {
         sec_border = "VIỀN MENU", rainbow = "Cầu vồng",
         sec_bg = "NỀN MENU", tile_icon = "Menu nhỏ", tile_plain = "Trơn",
         id_ph = "ID ảnh + Enter", bg_title = "Hình nền", bg_invalid = "ID ảnh không hợp lệ",
+        sec_menu_icon = "ICON MENU NHỎ", icon_default = "Mặc định",
+        img_loading = "Đang tải ảnh...", img_empty = "Chưa có ảnh", img_count = "%d ảnh",
+        img_sync_ok = "Đã tải %d ảnh", img_sync_fail = "Không tải được ảnh",
         sec_info = "THÔNG TIN", sec_theme = "GIAO DIỆN", sec_ui = "GIAO DIỆN", ui_locked = "Theo V2", sec_title = "Mở rộng", shader_label = "Shader", shader_intensity = "Cường độ", shader_tab = "Đồ họa", md_none = "Chưa chọn", md_count = "Đã chọn %d", intro_s1 = "Đang thiết lập...", intro_s2 = "Đang kết nối máy chủ...", intro_s3 = "Đang tải dữ liệu...", intro_s4 = "Đang xác thực...", intro_s5 = "Đang khởi tạo giao diện...", intro_s6 = "Hoàn tất!",
         f_userid = "User ID", f_age = "Tuổi tài khoản", f_plan = "Gói", f_team = "Đội",
         f_hp = "Máu", f_speed = "Tốc độ chạy", f_jump = "Sức nhảy", f_pos = "Vị trí",
@@ -6314,7 +6663,9 @@ return function(Env)
         New("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, card)
     end
 
-    local function AddToggle(tab, labelText, default, callback, flag)
+    local function AddToggle(tab, labelText, default, callback, flag, keybindOrOpts)
+        local keyCode, explicitWarn = ParseControlExtra(keybindOrOpts)
+        local isWarning = IsWarningControl(labelText, nil, explicitWarn)
         local pctl = PBegin(tab, "switch", labelText, flag)
         if pctl then callback = pctl.Wrap(callback) end
         local card = MakeCard(tab, 32)
@@ -6322,11 +6673,26 @@ return function(Env)
 
         local lbl = New("TextLabel", {
             Size = UDim2.new(1, -50, 1, 0), Position = UDim2.new(0, 8, 0, 0),
-            BackgroundTransparency = 1, Text = tostring(labelText), TextColor3 = P.TextMain,
+            BackgroundTransparency = 1, Text = tostring(labelText), TextColor3 = isWarning and WARN_TEXT_COL or P.TextMain,
             Font = Enum.Font.GothamMedium, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left,
             ZIndex = 5,
         }, card)
         Attach(lbl)
+
+        local KeyBadge = New("TextLabel", {
+            Size = UDim2.new(0, 26, 0, 16),
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -46, 0.5, 0),
+            BackgroundColor3 = P.BgPanel,
+            TextColor3 = P.Accent,
+            Text = "",
+            TextSize = 9,
+            Font = Enum.Font.GothamBold,
+            Visible = false,
+            ZIndex = 6,
+        }, card)
+        Corner(KeyBadge, UDim.new(0, 4))
+        Stroke(KeyBadge, P.Stroke, 1)
 
         local POS_ON, POS_OFF = UDim2.new(1, -15, 0.5, -6), UDim2.new(0, 3, 0.5, -6)
         local Track = New("Frame", {
@@ -6346,6 +6712,7 @@ return function(Env)
         local swParts = Skin("Switch", {
             Root = card, Label = lbl, Track = Track, Ball = Ball, Click = Click, state = state, secondary = true,
         })
+        if isWarning then lbl.TextColor3 = WARN_TEXT_COL end
 
         local function Apply(v)
             state = v and true or false
@@ -6376,6 +6743,34 @@ return function(Env)
             FireToggle(not state)
         end)
 
+        local kbEntry = nil
+        local function SetKeybind(k)
+            keyCode = ResolveKeyCode(k)
+            if keyCode then
+                local label = FormatKeyName(keyCode)
+                KeyBadge.Text = label
+                local w = math.clamp(#label * 6 + 10, 22, 54)
+                KeyBadge.Size = UDim2.new(0, w, 0, 16)
+                KeyBadge.Visible = true
+                lbl.Size = UDim2.new(1, -(54 + w), 1, 0)
+                if not kbEntry and Env.RegisterKeybind then
+                    kbEntry = {
+                        key = keyCode,
+                        callback = function() FireToggle(not state) end,
+                        isAlive = function() return card ~= nil and card.Parent ~= nil end,
+                    }
+                    Env.RegisterKeybind(kbEntry)
+                elseif kbEntry then
+                    kbEntry.key = keyCode
+                end
+            else
+                KeyBadge.Visible = false
+                lbl.Size = UDim2.new(1, -50, 1, 0)
+                if kbEntry then kbEntry.key = nil end
+            end
+        end
+        if keyCode then SetKeybind(keyCode) end
+
         if Env.TrackReset then
             Env.TrackReset(function()
                 if state then
@@ -6388,6 +6783,12 @@ return function(Env)
         local obj = {}
         function obj:Set(v) FireToggle(v) end
         function obj:Get() return state end
+        function obj:SetKeybind(k) SetKeybind(k) end
+        function obj:GetKeybind() return keyCode end
+        function obj:SetWarning(w)
+            isWarning = w and true or false
+            lbl.TextColor3 = isWarning and WARN_TEXT_COL or P.TextMain
+        end
         if pctl then pctl.Bind(obj) end
         return Register(tab, flag, obj)
     end
@@ -6634,8 +7035,8 @@ return function(Env)
             end
         end)
 
-        function tab:AddToggle(labelText, default, callback, flag)
-            return AddToggle(tab, labelText, default, callback, flag)
+        function tab:AddToggle(labelText, default, callback, flag, keybindOrOpts)
+            return AddToggle(tab, labelText, default, callback, flag, keybindOrOpts)
         end
         function tab:AddDropdown(labelText, options, callback, flag)
             return AddDropdown(tab, labelText, options, callback, flag)
@@ -6942,7 +7343,7 @@ function Library:CreateWindow(config)
         Size = UDim2.new(1, 0, 1, 0),
         BackgroundTransparency = 1,
         Image = "",
-        ImageTransparency = 0.75,
+        ImageTransparency = Settings.BgOpacity or 0.75,
         ScaleType = Enum.ScaleType.Crop,
         Visible = false,
         Active = false,
@@ -7953,8 +8354,10 @@ function Library:CreateWindow(config)
 
         Section("sec_bg")
 
-        local bgMode      = "icon"
-        local customImage = ""
+        local bgMode      = Settings.BgImageMode or "icon"
+        local bgFile      = Settings.BgImageFile or ""
+        local customImage = Settings.BgCustomId or ""
+        local menuIconFile = Settings.MenuIconFile or ""
 
         local Tiles = New("Frame", {
             Size = UDim2.new(1, -4, 0, 38),
@@ -8002,29 +8405,139 @@ function Library:CreateWindow(config)
         local TileNoneStroke = Stroke(TileNone, STROKE_COL, 1)
         OnLang(TileNone, function() TileNone.Text = L("tile_plain") end)
 
+        -- Thanh trạng thái + nút tải lại ảnh từ GitHub
+        local BgStatusRow = New("Frame", {
+            Size = UDim2.new(1, -4, 0, 18),
+            BackgroundTransparency = 1,
+            LayoutOrder = NextOrder(),
+            ZIndex = 4
+        }, Scroll)
+        local BgStatusLbl = New("TextLabel", {
+            Size = UDim2.new(1, -24, 1, 0),
+            BackgroundTransparency = 1,
+            Font = Enum.Font.Gotham,
+            TextSize = 9,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextColor3 = TEXT_DIM,
+            Text = L("img_loading"),
+            ZIndex = 5
+        }, BgStatusRow)
+        local BgRefreshBtn = New("TextButton", {
+            Size = UDim2.new(0, 20, 0, 18),
+            Position = UDim2.new(1, -20, 0, 0),
+            BackgroundColor3 = BG_CONTROL,
+            Font = Enum.Font.GothamBold,
+            TextSize = 11,
+            TextColor3 = ACCENT,
+            Text = "↻",
+            AutoButtonColor = false,
+            ZIndex = 5
+        }, BgStatusRow)
+        Corner(BgRefreshBtn, UDim.new(0, 5))
+
+        -- Danh sách vuốt ngang chọn ảnh nền từ GitHub
+        local BgStrip = New("ScrollingFrame", {
+            Size = UDim2.new(1, -4, 0, 48),
+            BackgroundColor3 = BG_PANEL,
+            ScrollBarThickness = 2,
+            ScrollBarImageColor3 = SCROLL_COL,
+            CanvasSize = UDim2.new(0, 0, 0, 0),
+            AutomaticCanvasSize = Enum.AutomaticSize.X,
+            ScrollingDirection = Enum.ScrollingDirection.X,
+            BorderSizePixel = 0,
+            ZIndex = 4,
+            LayoutOrder = NextOrder(),
+        }, Scroll)
+        Corner(BgStrip, UDim.new(0, 8))
+        New("UIPadding", {
+            PaddingLeft = UDim.new(0, 4),
+            PaddingRight = UDim.new(0, 4),
+            PaddingTop = UDim.new(0, 4),
+            PaddingBottom = UDim.new(0, 6),
+        }, BgStrip)
+        New("UIListLayout", {
+            FillDirection = Enum.FillDirection.Horizontal,
+            Padding = UDim.new(0, 4),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+            VerticalAlignment = Enum.VerticalAlignment.Center,
+        }, BgStrip)
+
+        local bgCardStrokes = {}
+        local iconCardStrokes = {}
+        local defaultIconStroke = nil
+
         local function RefreshTiles()
             TileIconStroke.Color = (bgMode == "icon") and ACCENT or STROKE_COL
             TileIconStroke.Thickness = (bgMode == "icon") and 1.5 or 1
             TileNoneStroke.Color = (bgMode == "none") and ACCENT or STROKE_COL
             TileNoneStroke.Thickness = (bgMode == "none") and 1.5 or 1
+            for name, st in pairs(bgCardStrokes) do
+                local on = (bgMode == "file" and bgFile == name)
+                st.Color = on and ACCENT or STROKE_COL
+                st.Thickness = on and 1.5 or 1
+            end
+        end
+
+        local function RefreshIconCards()
+            if defaultIconStroke then
+                local on = (menuIconFile == "")
+                defaultIconStroke.Color = on and ACCENT or STROKE_COL
+                defaultIconStroke.Thickness = on and 1.5 or 1
+            end
+            for name, st in pairs(iconCardStrokes) do
+                local on = (menuIconFile == name)
+                st.Color = on and ACCENT or STROKE_COL
+                st.Thickness = on and 1.5 or 1
+            end
         end
 
         local function ApplyBg()
             if bgMode == "none" then
                 BgImage.Visible = false
+            elseif bgMode == "file" then
+                local asset = RemoteImages.GetAsset(bgFile)
+                if asset then
+                    BgImage.Image = asset
+                    BgImage.Visible = true
+                else
+                    BgImage.Visible = false
+                end
+            elseif bgMode == "custom" then
+                if customImage ~= "" then
+                    BgImage.Image = customImage
+                    BgImage.Visible = true
+                else
+                    BgImage.Visible = false
+                end
             else
-                BgImage.Image = (bgMode == "icon") and ToggleIcon.Image or customImage
+                BgImage.Image = ToggleIcon.Image
                 BgImage.Visible = true
             end
             RefreshTiles()
         end
 
+        local function ApplyMenuIcon()
+            if menuIconFile ~= "" then
+                local asset = RemoteImages.GetAsset(menuIconFile)
+                if asset then
+                    ToggleIcon.Image = asset
+                end
+            else
+                ToggleIcon.Image = DEFAULT_MENU_ICON
+            end
+            RefreshIconCards()
+        end
+
         TileIcon.MouseButton1Click:Connect(function()
             bgMode = "icon"
+            Settings.BgImageMode = "icon"
+            SaveSettings()
             ApplyBg()
         end)
         TileNone.MouseButton1Click:Connect(function()
             bgMode = "none"
+            Settings.BgImageMode = "none"
+            SaveSettings()
             ApplyBg()
         end)
         ToggleIcon:GetPropertyChangedSignal("Image"):Connect(function()
@@ -8053,7 +8566,10 @@ function Library:CreateWindow(config)
             OpLabel.Text = math.floor((1 - BgImage.ImageTransparency) * 100 + 0.5) .. "%"
         end
         local function StepOpacity(d)
-            BgImage.ImageTransparency = math.clamp(math.floor((BgImage.ImageTransparency + d) * 100 + 0.5) / 100, 0.3, 0.95)
+            local val = math.clamp(math.floor((BgImage.ImageTransparency + d) * 100 + 0.5) / 100, 0.3, 0.95)
+            BgImage.ImageTransparency = val
+            Settings.BgOpacity = val
+            SaveSettings()
             RefreshOpacity()
         end
         local function StepButton(text, xPos, delta)
@@ -8102,10 +8618,169 @@ function Library:CreateWindow(config)
             end
             customImage = t
             bgMode = "custom"
+            Settings.BgCustomId = t
+            Settings.BgImageMode = "custom"
+            SaveSettings()
             ApplyBg()
         end)
 
+        -- Mục chọn Icon Menu Nhỏ (vuốt ngang)
+        Section("sec_menu_icon")
+
+        local IconStrip = New("ScrollingFrame", {
+            Size = UDim2.new(1, -4, 0, 48),
+            BackgroundColor3 = BG_PANEL,
+            ScrollBarThickness = 2,
+            ScrollBarImageColor3 = SCROLL_COL,
+            CanvasSize = UDim2.new(0, 0, 0, 0),
+            AutomaticCanvasSize = Enum.AutomaticSize.X,
+            ScrollingDirection = Enum.ScrollingDirection.X,
+            BorderSizePixel = 0,
+            ZIndex = 4,
+            LayoutOrder = NextOrder(),
+        }, Scroll)
+        Corner(IconStrip, UDim.new(0, 8))
+        New("UIPadding", {
+            PaddingLeft = UDim.new(0, 4),
+            PaddingRight = UDim.new(0, 4),
+            PaddingTop = UDim.new(0, 4),
+            PaddingBottom = UDim.new(0, 6),
+        }, IconStrip)
+        New("UIListLayout", {
+            FillDirection = Enum.FillDirection.Horizontal,
+            Padding = UDim.new(0, 4),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+            VerticalAlignment = Enum.VerticalAlignment.Center,
+        }, IconStrip)
+
+        local function ClearStrip(strip)
+            for _, ch in ipairs(strip:GetChildren()) do
+                if ch:IsA("GuiButton") or ch:IsA("TextLabel") then
+                    ch:Destroy()
+                end
+            end
+        end
+
+        local function UpdateStatusText()
+            if RemoteImages.Loading and #RemoteImages.List == 0 then
+                BgStatusLbl.Text = L("img_loading")
+            elseif #RemoteImages.List == 0 then
+                BgStatusLbl.Text = L("img_empty")
+            else
+                BgStatusLbl.Text = L("img_count", #RemoteImages.List)
+            end
+        end
+        OnLang(BgStatusLbl, UpdateStatusText)
+
+        local function RebuildImageStrips()
+            if not BgStrip.Parent or not IconStrip.Parent then return end
+            ClearStrip(BgStrip)
+            ClearStrip(IconStrip)
+            bgCardStrokes = {}
+            iconCardStrokes = {}
+            defaultIconStroke = nil
+
+            -- Card mặc định cho Icon Menu Nhỏ
+            local defBtn = New("ImageButton", {
+                Size = UDim2.new(0, 36, 0, 36),
+                BackgroundColor3 = BG_CONTROL,
+                Image = DEFAULT_MENU_ICON,
+                ScaleType = Enum.ScaleType.Crop,
+                AutoButtonColor = false,
+                LayoutOrder = 0,
+                ZIndex = 5
+            }, IconStrip)
+            Corner(defBtn, UDim.new(1, 0))
+            defaultIconStroke = Stroke(defBtn, STROKE_COL, 1)
+            defBtn.MouseButton1Click:Connect(function()
+                menuIconFile = ""
+                Settings.MenuIconFile = ""
+                SaveSettings()
+                ApplyMenuIcon()
+            end)
+
+            if #RemoteImages.List == 0 then
+                New("TextLabel", {
+                    Size = UDim2.new(0, 110, 0, 32),
+                    BackgroundTransparency = 1,
+                    Font = Enum.Font.Gotham,
+                    TextSize = 9,
+                    TextColor3 = TEXT_DIM,
+                    Text = RemoteImages.Loading and L("img_loading") or L("img_empty"),
+                    ZIndex = 5,
+                    LayoutOrder = 1,
+                }, BgStrip)
+            else
+                for idx, entry in ipairs(RemoteImages.List) do
+                    -- Card ảnh nền (chữ nhật)
+                    local bgBtn = New("ImageButton", {
+                        Size = UDim2.new(0, 52, 0, 36),
+                        BackgroundColor3 = BG_CONTROL,
+                        Image = entry.asset,
+                        ScaleType = Enum.ScaleType.Crop,
+                        AutoButtonColor = false,
+                        LayoutOrder = idx,
+                        ZIndex = 5
+                    }, BgStrip)
+                    Corner(bgBtn, UDim.new(0, 6))
+                    bgCardStrokes[entry.name] = Stroke(bgBtn, STROKE_COL, 1)
+                    bgBtn.MouseButton1Click:Connect(function()
+                        bgMode = "file"
+                        bgFile = entry.name
+                        Settings.BgImageMode = "file"
+                        Settings.BgImageFile = entry.name
+                        SaveSettings()
+                        ApplyBg()
+                    end)
+
+                    -- Card icon menu nhỏ (hình tròn)
+                    local icBtn = New("ImageButton", {
+                        Size = UDim2.new(0, 36, 0, 36),
+                        BackgroundColor3 = BG_CONTROL,
+                        Image = entry.asset,
+                        ScaleType = Enum.ScaleType.Crop,
+                        AutoButtonColor = false,
+                        LayoutOrder = idx,
+                        ZIndex = 5
+                    }, IconStrip)
+                    Corner(icBtn, UDim.new(1, 0))
+                    iconCardStrokes[entry.name] = Stroke(icBtn, STROKE_COL, 1)
+                    icBtn.MouseButton1Click:Connect(function()
+                        menuIconFile = entry.name
+                        Settings.MenuIconFile = entry.name
+                        SaveSettings()
+                        ApplyMenuIcon()
+                    end)
+                end
+            end
+
+            UpdateStatusText()
+            RefreshTiles()
+            RefreshIconCards()
+        end
+
+        BgRefreshBtn.MouseButton1Click:Connect(function()
+            BgStatusLbl.Text = L("img_loading")
+            RemoteImages.Sync(true)
+        end)
+
+        RemoteImages.OnUpdated(function()
+            if not BgStrip.Parent then return end
+            RebuildImageStrips()
+            if menuIconFile ~= "" and RemoteImages.GetAsset(menuIconFile) then
+                ApplyMenuIcon()
+            end
+            if bgMode == "file" and RemoteImages.GetAsset(bgFile) then
+                ApplyBg()
+            end
+        end)
+
+        RebuildImageStrips()
+        ApplyMenuIcon()
         ApplyBg()
+        if not RemoteImages.Loaded and not RemoteImages.Loading then
+            RemoteImages.Sync(false)
+        end
 
         Section("sec_info")
 
@@ -8579,14 +9254,32 @@ function Library:CreateWindow(config)
     table.insert(cmdWindows, cmdEntry)
     InitMenuCommands()
 
-    if ToggleKey then
-        Track(UserInputService.InputBegan:Connect(function(input, processed)
-            if processed or UserInputService:GetFocusedTextBox() then return end
-            if input.KeyCode == ToggleKey then
-                ToggleMenu()
-            end
-        end))
+    local keybinds = {}
+    local function RegisterKeybind(entry)
+        if not entry then return nil end
+        table.insert(keybinds, entry)
+        return function()
+            local idx = table.find(keybinds, entry)
+            if idx then table.remove(keybinds, idx) end
+        end
     end
+
+    Track(UserInputService.InputBegan:Connect(function(input, processed)
+        if destroyed or processed or UserInputService:GetFocusedTextBox() then return end
+        if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+        if ToggleKey and input.KeyCode == ToggleKey then
+            ToggleMenu()
+            return
+        end
+        for i = #keybinds, 1, -1 do
+            local entry = keybinds[i]
+            if entry.isAlive and not entry.isAlive() then
+                table.remove(keybinds, i)
+            elseif entry.key == input.KeyCode and type(entry.callback) == "function" then
+                entry.callback()
+            end
+        end
+    end))
 
     local function Cleanup(keepGui)
         if destroyed then return end
@@ -9058,6 +9751,7 @@ function Library:CreateWindow(config)
         end,
         Unregister = function(key) Window.Flags[key] = nil end,
         TrackReset = function(fn) table.insert(resetters, fn) end,
+        RegisterKeybind = RegisterKeybind,
         Persist = PW,
     })
     Window.Secondary = Secondary
@@ -9210,11 +9904,29 @@ function Library:CreateWindow(config)
 
             local Api = {}
 
-            function Api:AddSwitch(labelText, default, callback, flag)
+            function Api:AddSwitch(labelText, default, callback, flag, keybindOrOpts)
+                local keyCode, explicitWarn = ParseControlExtra(keybindOrOpts)
+                local isWarning = IsWarningControl(labelText, nil, explicitWarn)
                 local pctl = PBegin("switch", labelText, flag)
                 if pctl then callback = pctl.Wrap(callback) end
                 local Row, Slot = MakeRow(34)
                 local rowLabel = MakeLabel(Slot, labelText, 0.7)
+                if isWarning then rowLabel.TextColor3 = WARN_TEXT_COL end
+
+                local KeyBadge = New("TextLabel", {
+                    Size = UDim2.new(0, 28, 0, 18),
+                    AnchorPoint = Vector2.new(1, 0.5),
+                    Position = UDim2.new(1, -52, 0.5, 0),
+                    BackgroundColor3 = BG_CONTROL,
+                    TextColor3 = ACCENT,
+                    Text = "",
+                    TextSize = 10,
+                    Font = Enum.Font.GothamBold,
+                    Visible = false,
+                    ZIndex = 5
+                }, Slot)
+                Corner(KeyBadge, UDim.new(0, 5))
+                Stroke(KeyBadge, STROKE_COL, 1)
 
                 local state = default and true or false
                 local POS_ON  = UDim2.new(1, -18, 0.5, -7)
@@ -9246,6 +9958,7 @@ function Library:CreateWindow(config)
                 local swParts = Skin("Switch", {
                     Root = Row, Label = rowLabel, Track = BG, Ball = Ball, Click = ClickBtn, state = state,
                 })
+                if isWarning then rowLabel.TextColor3 = WARN_TEXT_COL end
 
                 local function Apply(v)
                     state = v and true or false
@@ -9278,6 +9991,34 @@ function Library:CreateWindow(config)
                     FireSwitch(not state)
                 end)
 
+                local kbEntry = nil
+                local function SetKeybind(k)
+                    keyCode = ResolveKeyCode(k)
+                    if keyCode then
+                        local label = FormatKeyName(keyCode)
+                        KeyBadge.Text = label
+                        local w = math.clamp(#label * 6 + 12, 24, 58)
+                        KeyBadge.Size = UDim2.new(0, w, 0, 18)
+                        KeyBadge.Visible = true
+                        rowLabel.Size = UDim2.new(1, -(66 + w), 1, 0)
+                        if not kbEntry then
+                            kbEntry = {
+                                key = keyCode,
+                                callback = function() FireSwitch(not state) end,
+                                isAlive = function() return Row ~= nil and Row.Parent ~= nil end,
+                            }
+                            RegisterKeybind(kbEntry)
+                        else
+                            kbEntry.key = keyCode
+                        end
+                    else
+                        KeyBadge.Visible = false
+                        rowLabel.Size = UDim2.new(0.7, -10, 1, 0)
+                        if kbEntry then kbEntry.key = nil end
+                    end
+                end
+                if keyCode then SetKeybind(keyCode) end
+
                 table.insert(resetters, function()
                     if state then
                         state = false
@@ -9290,6 +10031,12 @@ function Library:CreateWindow(config)
                     FireSwitch(v)
                 end
                 function obj:Get() return state end
+                function obj:SetKeybind(k) SetKeybind(k) end
+                function obj:GetKeybind() return keyCode end
+                function obj:SetWarning(w)
+                    isWarning = w and true or false
+                    rowLabel.TextColor3 = isWarning and WARN_TEXT_COL or TEXT_MAIN
+                end
                 if pctl then pctl.Bind(obj) end
                 return Register(flag, obj)
             end
@@ -9340,15 +10087,32 @@ function Library:CreateWindow(config)
                 return Register(flag, obj)
             end
 
-            function Api:AddButton(labelText, buttonText, callback)
+            function Api:AddButton(labelText, buttonText, callback, keybindOrOpts)
+                local keyCode, explicitWarn = ParseControlExtra(keybindOrOpts)
+                local isWarning = IsWarningControl(labelText, buttonText, explicitWarn)
                 local Row, Slot = MakeRow(34)
                 local rowLabel = MakeLabel(Slot, labelText, 0.5)
+
+                local KeyBadge = New("TextLabel", {
+                    Size = UDim2.new(0, 28, 0, 18),
+                    AnchorPoint = Vector2.new(1, 0.5),
+                    Position = UDim2.new(1, -112, 0.5, 0),
+                    BackgroundColor3 = BG_CONTROL,
+                    TextColor3 = ACCENT,
+                    Text = "",
+                    TextSize = 10,
+                    Font = Enum.Font.GothamBold,
+                    Visible = false,
+                    ZIndex = 5
+                }, Slot)
+                Corner(KeyBadge, UDim.new(0, 5))
+                Stroke(KeyBadge, STROKE_COL, 1)
 
                 local ActionBtn = New("TextButton", {
                     Size = UDim2.new(0, 100, 0, 26),
                     Position = UDim2.new(1, -106, 0.5, -13),
                     BackgroundColor3 = BG_CONTROL,
-                    TextColor3 = ACCENT,
+                    TextColor3 = isWarning and WARN_TEXT_COL or ACCENT,
                     Text = buttonText or "Click",
                     TextSize = 12,
                     Font = Enum.Font.GothamBold,
@@ -9359,6 +10123,7 @@ function Library:CreateWindow(config)
                 Stroke(ActionBtn, STROKE_COL, 1)
                 AttachMarquee(ActionBtn, { PadLeft = 6, PadRight = 6 })
                 Skin("Button", { Root = Row, Label = rowLabel, Button = ActionBtn })
+                if isWarning then ActionBtn.TextColor3 = WARN_TEXT_COL end
 
                 Hoverable(ActionBtn)
                 local flash = 0
@@ -9366,11 +10131,12 @@ function Library:CreateWindow(config)
                 local function FireButton()
                     flash = flash + 1
                     local mine = flash
+                    local restColor = isWarning and WARN_TEXT_COL or ACCENT
                     if ActionBtn and ActionBtn.Parent then
                         Tween(ActionBtn, TweenInfo.new(0.08), { BackgroundColor3 = ACCENT_DARK, TextColor3 = WHITE })
                         Delay(0.1, function()
                             if mine == flash and ActionBtn and ActionBtn.Parent then
-                                Tween(ActionBtn, TweenInfo.new(0.18), { BackgroundColor3 = BG_CONTROL, TextColor3 = ACCENT })
+                                Tween(ActionBtn, TweenInfo.new(0.18), { BackgroundColor3 = BG_CONTROL, TextColor3 = restColor })
                             end
                         end)
                     end
@@ -9386,8 +10152,42 @@ function Library:CreateWindow(config)
                 })
                 ActionBtn.MouseButton1Click:Connect(FireButton)
 
+                local kbEntry = nil
+                local function SetKeybind(k)
+                    keyCode = ResolveKeyCode(k)
+                    if keyCode then
+                        local label = FormatKeyName(keyCode)
+                        KeyBadge.Text = label
+                        local w = math.clamp(#label * 6 + 12, 24, 58)
+                        KeyBadge.Size = UDim2.new(0, w, 0, 18)
+                        KeyBadge.Visible = true
+                        rowLabel.Size = UDim2.new(1, -(126 + w), 1, 0)
+                        if not kbEntry then
+                            kbEntry = {
+                                key = keyCode,
+                                callback = FireButton,
+                                isAlive = function() return Row ~= nil and Row.Parent ~= nil end,
+                            }
+                            RegisterKeybind(kbEntry)
+                        else
+                            kbEntry.key = keyCode
+                        end
+                    else
+                        KeyBadge.Visible = false
+                        rowLabel.Size = UDim2.new(0.5, -10, 1, 0)
+                        if kbEntry then kbEntry.key = nil end
+                    end
+                end
+                if keyCode then SetKeybind(keyCode) end
+
                 local obj = {}
                 function obj:SetText(t) ActionBtn.Text = tostring(t) end
+                function obj:SetKeybind(k) SetKeybind(k) end
+                function obj:GetKeybind() return keyCode end
+                function obj:SetWarning(w)
+                    isWarning = w and true or false
+                    ActionBtn.TextColor3 = isWarning and WARN_TEXT_COL or ACCENT
+                end
                 return obj
             end
 
