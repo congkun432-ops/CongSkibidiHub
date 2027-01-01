@@ -938,7 +938,7 @@ do
     end
 
     local function BaseName(path)
-        return (tostring(path):gsub("\", "/")):match("([^/]+)$") or tostring(path)
+        return (tostring(path):gsub("\\", "/")):match("([^/]+)$") or tostring(path)
     end
 
     local function AddEntry(name, path)
