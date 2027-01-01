@@ -3,6 +3,9 @@
 --   * Sửa lỗi UI khi đổi qua lại Classic / V2
 --   * UI V2 phủ gần kín màn hình, tự co giãn để chữ và nút không chồng nhau
 --   * Tách Nero sang CyberVibe_Nero.luau
+--   * V2 luôn có nút "Basic" để quay lại giao diện cơ bản
+--   * Icon custom nạp từ file "icons" trên GitHub
+--   * Chỉ chạy trên Delta
 local Library = {}
 Library.Version = "3,5"
 
@@ -319,6 +322,316 @@ local function New(class, props, parent)
     end
     if parent then inst.Parent = parent end
     return inst
+end
+
+local ICONS_URL = "https://raw.githubusercontent.com/congkun432-ops/CongSkibidiHub/refs/heads/main/icons"
+local Icons = {
+    Data = nil,
+    Map = {
+        ["X"] = "close", ["×"] = "close", ["–"] = "minus", ["-"] = "minus", ["+"] = "plus",
+        ["D"] = "trash", ["<"] = "left", [">"] = "right", ["›"] = "right", ["⌄"] = "down",
+        ["▼"] = "down", ["i"] = "info", ["fn"] = "code", ["⌕"] = "search", ["✓"] = "check",
+        ["!"] = "warning",
+    },
+}
+
+-- Bộ hình vẽ dự phòng: dùng khi không tải được file "icons"
+local function BuiltinIcons()
+    -- Mỗi icon được vẽ trên khung 24x24 bằng các lệnh:
+    --   c.line(x1, y1, x2, y2, độDày)   đoạn thẳng bo tròn hai đầu
+    --   c.circle(x, y, bánKính)         hình tròn đặc
+    --   c.ring(x, y, bánKính, độDày)    vòng tròn rỗng
+    --   c.rect(x, y, rộng, cao, boGóc)  chữ nhật đặc
+    --   c.poly({x1, y1, x2, y2, ...})   đa giác đặc
+    local D = {}
+
+    function D.logo(c)
+        local outer = { 12, 1.5, 21, 6.75, 21, 17.25, 12, 22.5, 3, 17.25, 3, 6.75 }
+        for i = 1, #outer, 2 do
+            local j = i + 2
+            if j > #outer then j = 1 end
+            c.line(outer[i], outer[i + 1], outer[j], outer[j + 1], 2)
+        end
+        c.poly({ 13.5, 5.5, 7.5, 13, 11.5, 13, 10.5, 18.5, 16.5, 11, 12.5, 11 })
+    end
+
+    function D.close(c)
+        c.line(6, 6, 18, 18, 2.8)
+        c.line(18, 6, 6, 18, 2.8)
+    end
+
+    function D.minus(c)
+        c.line(5, 12, 19, 12, 2.8)
+    end
+
+    function D.plus(c)
+        c.line(5, 12, 19, 12, 2.8)
+        c.line(12, 5, 12, 19, 2.8)
+    end
+
+    function D.trash(c)
+        c.line(4, 6.5, 20, 6.5, 2.2)
+        c.line(9.5, 3, 14.5, 3, 2.2)
+        c.line(6.5, 7, 7.5, 21, 2.2)
+        c.line(17.5, 7, 16.5, 21, 2.2)
+        c.line(7.5, 21, 16.5, 21, 2.2)
+        c.line(10, 11, 10, 17, 1.8)
+        c.line(14, 11, 14, 17, 1.8)
+    end
+
+    function D.left(c)
+        c.line(15, 5, 8, 12, 2.8)
+        c.line(8, 12, 15, 19, 2.8)
+    end
+
+    function D.right(c)
+        c.line(9, 5, 16, 12, 2.8)
+        c.line(16, 12, 9, 19, 2.8)
+    end
+
+    function D.down(c)
+        c.line(5, 9, 12, 16, 2.8)
+        c.line(12, 16, 19, 9, 2.8)
+    end
+
+    function D.info(c)
+        c.ring(12, 12, 10, 2.2)
+        c.circle(12, 7.5, 1.7)
+        c.line(12, 11.5, 12, 17, 2.6)
+    end
+
+    function D.code(c)
+        c.line(7.5, 6, 2.5, 12, 2.4)
+        c.line(2.5, 12, 7.5, 18, 2.4)
+        c.line(16.5, 6, 21.5, 12, 2.4)
+        c.line(21.5, 12, 16.5, 18, 2.4)
+        c.line(14, 4.5, 10, 19.5, 2.2)
+    end
+
+    function D.search(c)
+        c.ring(10, 10, 7, 2.4)
+        c.line(15.5, 15.5, 20.5, 20.5, 2.8)
+    end
+
+    function D.check(c)
+        c.line(4, 12.5, 9.5, 18, 3)
+        c.line(9.5, 18, 20, 6.5, 3)
+    end
+
+    function D.warning(c)
+        c.line(12, 3, 2.5, 20.5, 2.2)
+        c.line(2.5, 20.5, 21.5, 20.5, 2.2)
+        c.line(21.5, 20.5, 12, 3, 2.2)
+        c.line(12, 9.5, 12, 14, 2.4)
+        c.circle(12, 17.3, 1.4)
+    end
+
+    function D.pause(c)
+        c.rect(6, 4.5, 4.5, 15, 1.5)
+        c.rect(13.5, 4.5, 4.5, 15, 1.5)
+    end
+
+    return { Images = {}, Draw = D }
+end
+
+function Icons.Load()
+    if Icons.Data ~= nil then return Icons.Data end
+    local ok, res = pcall(function()
+        local code
+        if type(isfile) == "function" and type(readfile) == "function" and isfile("CyberVibe_Icons.luau") then
+            code = readfile("CyberVibe_Icons.luau")
+        else
+            code = game:HttpGet(ICONS_URL)
+        end
+        return loadstring(code)()
+    end)
+    if ok and type(res) == "table" and type(res.Draw) == "table" then
+        Icons.Data = res
+    else
+        Icons.Data = BuiltinIcons()
+        warn("[CyberVibe] Không nạp được file icons, dùng hình vẽ dự phòng: " .. tostring(res))
+    end
+    return Icons.Data
+end
+
+-- Canvas: ghi lại hình cần vẽ (toạ độ 24x24) dưới dạng hàm "điểm có nằm trong hình không"
+local function NewCanvas()
+    local shapes, c = {}, {}
+    local function add(inside) table.insert(shapes, inside) end
+
+    function c.line(x1, y1, x2, y2, width)
+        local dx, dy, r = x2 - x1, y2 - y1, (width or 2) / 2
+        local len2 = dx * dx + dy * dy
+        add(function(x, y)
+            local t = len2 > 0 and math.clamp(((x - x1) * dx + (y - y1) * dy) / len2, 0, 1) or 0
+            local ex, ey = x - x1 - dx * t, y - y1 - dy * t
+            return ex * ex + ey * ey <= r * r
+        end)
+    end
+
+    function c.circle(cx, cy, r)
+        add(function(x, y) return (x - cx) ^ 2 + (y - cy) ^ 2 <= r * r end)
+    end
+
+    function c.ring(cx, cy, r, width)
+        local h = (width or 2) / 2
+        add(function(x, y)
+            return math.abs(math.sqrt((x - cx) ^ 2 + (y - cy) ^ 2) - r + h) <= h
+        end)
+    end
+
+    function c.rect(x0, y0, w, h, round)
+        round = round or 0
+        add(function(x, y)
+            if x < x0 or x > x0 + w or y < y0 or y > y0 + h then return false end
+            local ex = math.max(x0 + round - x, 0, x - (x0 + w - round))
+            local ey = math.max(y0 + round - y, 0, y - (y0 + h - round))
+            return ex * ex + ey * ey <= round * round
+        end)
+    end
+
+    function c.poly(points)
+        add(function(x, y)
+            local inside = false
+            local j = #points - 1
+            for i = 1, #points, 2 do
+                local xi, yi, xj, yj = points[i], points[i + 1], points[j], points[j + 1]
+                if (yi > y) ~= (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi then
+                    inside = not inside
+                end
+                j = i
+            end
+            return inside
+        end)
+    end
+
+    return c, shapes
+end
+
+-- Đổi hình thành các dải ngang (khử răng cưa 4 mức). Không dùng Rotation nên
+-- icon luôn bị cắt đúng trong ScrollingFrame / ClipsDescendants.
+local rasterCache = setmetatable({}, { __mode = "k" })
+local function Rasterize(drawFn, grid)
+    rasterCache[drawFn] = rasterCache[drawFn] or {}
+    local cached = rasterCache[drawFn][grid]
+    if cached then return cached end
+
+    local canvas, shapes = NewCanvas()
+    drawFn(canvas)
+    local unit, runs = 24 / grid, {}
+    for row = 0, grid - 1 do
+        local start, level = 0, 0
+        for col = 0, grid do
+            local now = 0
+            if col < grid then
+                local hit = 0
+                for sy = 1, 3 do
+                    for sx = 1, 3 do
+                        local x, y = (col + (sx - 0.5) / 3) * unit, (row + (sy - 0.5) / 3) * unit
+                        for _, inside in ipairs(shapes) do
+                            if inside(x, y) then hit = hit + 1 break end
+                        end
+                    end
+                end
+                now = math.floor(hit / 9 * 4 + 0.5)
+            end
+            if now ~= level then
+                if level > 0 then table.insert(runs, { start, row, col - start, level / 4 }) end
+                start, level = col, now
+            end
+        end
+    end
+    rasterCache[drawFn][grid] = runs
+    return runs
+end
+
+-- Vẽ một icon vào giữa host. Trả về khung icon và hàm đổi màu / độ trong suốt.
+function Icons.Draw(host, name, px)
+    local data = Icons.Data
+    if not data then return nil end
+    local image = data.Images and data.Images[name]
+    local drawFn = data.Draw[name]
+    if not image and not drawFn then return nil end
+
+    local box = Instance.new(image and "ImageLabel" or "Frame")
+    box.Name = "CVIcon"
+    box.AnchorPoint = Vector2.new(0.5, 0.5)
+    box.Position = UDim2.new(0.5, 0, 0.5, 0)
+    box.Size = UDim2.new(0, px, 0, px)
+    box.BackgroundTransparency = 1
+    box.BorderSizePixel = 0
+    box.ZIndex = host.ZIndex + 1
+
+    local cells = {}
+    if image then
+        box.Image = image
+    else
+        local grid = math.min(px * 2, 64)
+        for _, run in ipairs(Rasterize(drawFn, grid)) do
+            local cell = Instance.new("Frame")
+            cell.BorderSizePixel = 0
+            cell.Position = UDim2.new(run[1] / grid, 0, run[2] / grid, 0)
+            cell.Size = UDim2.new(run[3] / grid, 0, 1 / grid, 0)
+            cell.ZIndex = box.ZIndex
+            cell.Parent = box
+            table.insert(cells, { cell, run[4] })
+        end
+    end
+    box.Parent = host
+
+    local function paint(color, transparency)
+        box.ZIndex = host.ZIndex + 1
+        if image then
+            box.ImageColor3 = color
+            box.ImageTransparency = transparency
+        end
+        for _, item in ipairs(cells) do
+            local cell = item[1]
+            cell.ZIndex = box.ZIndex
+            cell.BackgroundColor3 = color
+            cell.BackgroundTransparency = 1 - (1 - transparency) * item[2]
+        end
+    end
+    return box, paint
+end
+
+-- Thay ký tự mặc định của một TextLabel / TextButton bằng icon custom.
+-- Text giữ nguyên (chỉ bị ẩn) nên mọi logic đổi Text / màu / tween vẫn chạy.
+function Icons.Use(host, px)
+    if not Icons.Data then return end
+    local box, paint, shown
+    local function refresh()
+        local name = Icons.Map[host.Text]
+        if name ~= shown then
+            shown = name
+            if box then box:Destroy() end
+            box, paint = nil, nil
+            if name then box, paint = Icons.Draw(host, name, px or 12) end
+            host.MaxVisibleGraphemes = box and 0 or -1
+        end
+        if paint then paint(host.TextColor3, host.TextTransparency) end
+    end
+    for _, prop in ipairs({ "Text", "TextColor3", "TextTransparency", "ZIndex" }) do
+        host:GetPropertyChangedSignal(prop):Connect(refresh)
+    end
+    refresh()
+end
+
+-- Logo (nút mở menu, header V2, ô hình nền)
+function Icons.Logo(label, px)
+    local data = Icons.Data
+    if not data then return end
+    if data.Images and data.Images.logo then
+        label.Image = data.Images.logo
+        return
+    end
+    label.Image = ""
+    local box, paint = Icons.Draw(label, "logo", px)
+    if not box then return end
+    paint(data.LogoColor or Color3.fromRGB(0, 214, 255), 0)
+    label:GetPropertyChangedSignal("Image"):Connect(function()
+        box.Visible = label.Image == ""
+    end)
 end
 
 local function Corner(parent, radius)
@@ -1182,6 +1495,7 @@ local function SkinApplyAll()
 end
 
 SkinEnv.New = New
+SkinEnv.Icons = Icons
 SkinEnv.Pal = Pal
 SkinEnv.Themes = Themes
 SkinEnv.Tween = Tween
@@ -2084,6 +2398,7 @@ Skin.Section = function(p, ctx, env)
         glyph.TextColor3 = open and P.Accent or WHITE
     end
     paint(p.open)
+    env.Icons.Use(glyph, 12)
     ctx:Listen(p, paint)
 end
 
@@ -2327,7 +2642,7 @@ Skin.Window = function(p, ctx, env)
     })
     AddCorner(ctx, logoFrame, 8)
     SetStroke(ctx, logoFrame, V2.BorderCyan, 1, 0.2)
-    ctx:New("ImageLabel", {
+    local headLogo = ctx:New("ImageLabel", {
         Size = UDim2.new(1, -2, 1, -2),
         Position = UDim2.new(0, 1, 0, 1),
         BackgroundTransparency = 1,
@@ -2335,7 +2650,10 @@ Skin.Window = function(p, ctx, env)
         ScaleType = Enum.ScaleType.Crop,
         ZIndex = 5,
     }, logoFrame)
-    AddCorner(ctx, logoFrame:FindFirstChildOfClass("ImageLabel"), 7)
+    AddCorner(ctx, headLogo, 7)
+    if headLogo.Image == "" or headLogo.Image == "rbxassetid://134586557209278" then
+        env.Icons.Logo(headLogo, 24)
+    end
 
     local hubText = tostring(p.HubName or "CyberVibe")
     local hubLbl = Label(ctx, header, {
@@ -2376,12 +2694,6 @@ Skin.Window = function(p, ctx, env)
     })
 
     local subText = tostring(p.AuthorName or "")
-    local okPlace, placeName = pcall(function()
-        return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId).Name
-    end)
-    if okPlace and type(placeName) == "string" and #placeName > 0 then
-        subText = placeName
-    end
     local subLbl = Label(ctx, header, {
         Position = UDim2.new(0, sepX + 12, 0, 0),
         Size = UDim2.new(0, 220, 1, 0),
@@ -2391,6 +2703,15 @@ Skin.Window = function(p, ctx, env)
         TextTruncate = Enum.TextTruncate.AtEnd,
         ZIndex = 4,
     })
+    -- GetProductInfo chờ mạng: phải chạy nền, không được chặn việc dựng giao diện V2
+    task.spawn(function()
+        local okPlace, placeName = pcall(function()
+            return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId).Name
+        end)
+        if okPlace and type(placeName) == "string" and #placeName > 0 and subLbl.Parent then
+            subLbl.Text = placeName
+        end
+    end)
 
     local activePill = Frame(ctx, header, {
         Name = "ActivePill",
@@ -2437,18 +2758,6 @@ Skin.Window = function(p, ctx, env)
         TextXAlignment = Enum.TextXAlignment.Right,
         ZIndex = 4,
     })
-
-    local backBtn = ctx:New("TextButton", {
-        Name = "V2BackToClassic", AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -102, 0, 24), Size = UDim2.new(0, 70, 0, 26),
-        BackgroundColor3 = V2.BgBtn, BorderSizePixel = 0, AutoButtonColor = true,
-        Font = Enum.Font.GothamMedium, TextSize = 11, Text = "Classic",
-        TextColor3 = V2.Accent, ZIndex = 7,
-    }, root)
-    AddCorner(ctx, backBtn, 8)
-    ctx:Connect(backBtn.MouseButton1Click, function()
-        task.defer(env.Themes.SetInterface, "Classic")
-    end)
 
     local function StyleWinBtn(btn, xOff, text, hoverBg, hoverTxt)
         ctx:Set(btn, "Size", UDim2.new(0, 26, 0, 26))
@@ -2501,13 +2810,14 @@ Skin.Window = function(p, ctx, env)
     })
     AddCorner(ctx, searchBoxWrap, 7)
     local searchStroke = SetStroke(ctx, searchBoxWrap, V2.Border, 1, 0)
-    Label(ctx, searchBoxWrap, {
+    local searchGlyph = Label(ctx, searchBoxWrap, {
         Position = UDim2.new(0, 9, 0, 0),
         Size = UDim2.new(0, 16, 1, 0),
         Font = Enum.Font.GothamBold, TextSize = 12,
         Text = "⌕", TextColor3 = V2.TextMute,
         ZIndex = 4,
     })
+    env.Icons.Use(searchGlyph, 12)
     local searchInput = ctx:New("TextBox", {
         Position = UDim2.new(0, 26, 0, 0),
         Size = UDim2.new(1, -32, 1, 0),
@@ -2605,11 +2915,18 @@ Skin.Window = function(p, ctx, env)
         Position = UDim2.new(1, -16, 0, 14),
         BackgroundColor3 = V2.BgBtn,
         Font = Enum.Font.GothamMedium, TextSize = 11,
-        Text = "❚❚  Pause all", TextColor3 = V2.TextSub,
+        Text = "     Pause all", TextColor3 = V2.TextSub,
         ZIndex = 4,
     })
     AddCorner(ctx, pauseBtn, 7)
     SetStroke(ctx, pauseBtn, V2.Border, 1, 0)
+    do
+        local box, paint = env.Icons.Draw(pauseBtn, "pause", 12)
+        if box then
+            box.Position = UDim2.new(0, 14, 0.5, 0)
+            paint(V2.TextSub, 0)
+        end
+    end
     ctx:Connect(pauseBtn.MouseEnter, function() pauseBtn.BackgroundColor3 = V2.BgBtnHover end)
     ctx:Connect(pauseBtn.MouseLeave, function() pauseBtn.BackgroundColor3 = V2.BgBtn end)
 
@@ -2887,9 +3204,9 @@ Skin.Window = function(p, ctx, env)
             task.spawn(set, false)
             paused = paused + 1
         end
-        pauseBtn.Text = paused > 0 and ("❚❚  Paused " .. paused) or "❚❚  Pause all"
+        pauseBtn.Text = paused > 0 and ("     Paused " .. paused) or "     Pause all"
         task.delay(1.2, function()
-            if pauseBtn and pauseBtn.Parent then pauseBtn.Text = "❚❚  Pause all" end
+            if pauseBtn and pauseBtn.Parent then pauseBtn.Text = "     Pause all" end
         end)
     end)
 
@@ -3234,7 +3551,7 @@ Skin.Dropdown = function(p, ctx, env)
 
     ctx:New("UIPadding", { PaddingRight = UDim.new(0, 16) }, p.Button)
 
-    Label(ctx, p.Button, {
+    local dropGlyph = Label(ctx, p.Button, {
         AnchorPoint = Vector2.new(1, 0.5),
         Position = UDim2.new(1, 14, 0.5, 0),
         Size = UDim2.new(0, 12, 0, 12),
@@ -3242,6 +3559,7 @@ Skin.Dropdown = function(p, ctx, env)
         Text = "⌄", TextColor3 = V2.TextDim,
         ZIndex = p.Button.ZIndex + 1,
     })
+    env.Icons.Use(dropGlyph, 12)
 
     ctx:Set(p.List, "BackgroundColor3", V2.BgSection)
     AddCorner(ctx, p.List, 8)
@@ -3771,6 +4089,7 @@ function Library:Notify(config)
         TextSize = (typeNorm == "info") and 14 or 13,
         ZIndex = 5
     }, IconBadge)
+    Icons.Use(IconLbl, 12)
 
     local TitleLbl = New("TextLabel", {
         Size = UDim2.new(1, -(TEXT_X + 30), 0, 16),
@@ -3814,6 +4133,7 @@ function Library:Notify(config)
         AutoButtonColor = false,
         ZIndex = 6
     }, Notif)
+    Icons.Use(CloseBtn, 12)
 
     local BarTrack = New("Frame", {
         Size = UDim2.new(1, 0, 0, 2),
@@ -5134,7 +5454,7 @@ do
         Corner(searchBar, UDim.new(1, 0))
         Stroke(searchBar, Color3.fromRGB(54, 66, 90), 1, 0.35)
 
-        New("TextLabel", {
+        local aiSearchGlyph = New("TextLabel", {
             Size = UDim2.new(0, 26, 1, 0),
             Position = UDim2.new(0, 4, 0, 0),
             BackgroundTransparency = 1,
@@ -5144,6 +5464,7 @@ do
             TextSize = 15,
             ZIndex = 13,
         }, searchBar)
+        Icons.Use(aiSearchGlyph, 12)
 
         local searchBox = New("TextBox", {
             Size = UDim2.new(1, -56, 1, 0),
@@ -5174,6 +5495,7 @@ do
             ZIndex = 13,
         }, searchBar)
         A.searchClear = searchClear
+        Icons.Use(searchClear, 12)
 
         local closePillBtn = New("TextButton", {
             Size = UDim2.new(0, 34, 0, 34),
@@ -5187,6 +5509,7 @@ do
             ZIndex = 12,
         }, expandLayer)
         Corner(closePillBtn, UDim.new(1, 0))
+        Icons.Use(closePillBtn, 12)
         Stroke(closePillBtn, Color3.fromRGB(54, 66, 90), 1, 0.45)
 
         closePillBtn.MouseButton1Click:Connect(function()
@@ -6324,6 +6647,7 @@ return function(Env)
             BackgroundTransparency = 1, Text = "–", TextColor3 = P.Accent,
             Font = Enum.Font.GothamBold, TextSize = 14, ZIndex = 6,
         }, tab._button)
+        Icons.Use(tab._chevron, 12)
 
         tab._page = New("Frame", {
             Name = name .. "Page", Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
@@ -6496,7 +6820,19 @@ function Library:OnThemeChanged(fn)
     }
 end
 
+local function IsDelta()
+    local ok, name = pcall(function()
+        if type(identifyexecutor) == "function" then return (identifyexecutor()) end
+        if type(getexecutorname) == "function" then return getexecutorname() end
+        return nil
+    end)
+    return ok and type(name) == "string" and string.find(string.lower(name), "delta", 1, true) ~= nil
+end
+
 function Library:CreateWindow(config)
+    if not IsDelta() then
+        error("[CyberVibe] Thư viện chỉ chạy trên Delta. Executor này không đủ để chạy.", 2)
+    end
     config = config or {}
     if type(config.Theme) == "string" and config.Theme ~= Library:GetTheme() then
         ApplyTheme(config.Theme, false, true)
@@ -6616,6 +6952,7 @@ function Library:CreateWindow(config)
         ZIndex = 6
     }, MobileToggle)
     Corner(ToggleIcon, UDim.new(1, 0))
+    Icons.Logo(ToggleIcon, 48)
 
     local MainFrame = New("Frame", {
         Name = "MainFrame",
@@ -6660,7 +6997,7 @@ function Library:CreateWindow(config)
         TextSize = 14,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd,
-        Text = "🔮  " .. HubName .. "  |  By: " .. AuthorName,
+        Text = HubName .. "  |  By: " .. AuthorName,
         TextColor3 = ACCENT,
         ZIndex = 4
     }, MainFrame)
@@ -6679,6 +7016,7 @@ function Library:CreateWindow(config)
             ZIndex = 5
         }, MainFrame)
         Corner(btn, UDim.new(0, 8))
+        Icons.Use(btn, 12)
         return btn
     end
 
@@ -6796,6 +7134,26 @@ function Library:CreateWindow(config)
         ScreenGui = ScreenGui,
     })
 
+    -- Nút quay về giao diện cơ bản. Thuộc khung chính (không thuộc skin V2)
+    -- nên vẫn hiện kể cả khi skin V2 lỗi hoặc đang dựng dở.
+    local BasicBtn = New("TextButton", {
+        Name = "BasicSwitch",
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -102, 0, 11),
+        Size = UDim2.new(0, 66, 0, 26),
+        BackgroundColor3 = Color3.fromRGB(18, 28, 46),
+        TextColor3 = Color3.fromRGB(56, 189, 248),
+        Font = Enum.Font.GothamBold,
+        TextSize = 12,
+        Text = "Basic",
+        AutoButtonColor = true,
+        Visible = false,
+        ZIndex = 40,
+    }, MainFrame)
+    Themes.noRecolor[BasicBtn] = true
+    Corner(BasicBtn, UDim.new(0, 8))
+    Themes.noRecolor[Stroke(BasicBtn, Color3.fromRGB(56, 189, 248), 1)] = true
+
     local menuToken   = 0
     local cmdHidden   = false
 
@@ -6873,6 +7231,13 @@ function Library:CreateWindow(config)
         })
     end
     Track(Library:OnThemeChanged(Relayout))
+    local function SyncBasicBtn() BasicBtn.Visible = IsV2() end
+    Track(Library:OnThemeChanged(SyncBasicBtn))
+    SyncBasicBtn()
+    BasicBtn.MouseButton1Click:Connect(function()
+        CloseOpenDropdown()
+        task.defer(Themes.SetInterface, "Classic")
+    end)
     Track(ScreenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
         if IsV2() then Relayout() end
     end))
@@ -7395,6 +7760,7 @@ function Library:CreateWindow(config)
                     ZIndex = 5
                 }, parent)
                 b.MouseButton1Click:Connect(fn)
+                Icons.Use(b, 12)
             end
             Arrow(ShRow, "<", UDim2.new(0, 0, 0, 0), function() StepPreset(-1) end)
             Arrow(ShRow, ">", UDim2.new(1, -22, 0, 0), function() StepPreset(1) end)
@@ -7444,7 +7810,7 @@ function Library:CreateWindow(config)
                     Font = Enum.Font.GothamMedium,
                     TextSize = 10,
                     TextColor3 = TEXT_MAIN,
-                    Text = mode,
+                    Text = mode == "Classic" and "Basic" or mode,
                     AutoButtonColor = false,
                     ZIndex = 5
                 }, UiRow)
@@ -7506,6 +7872,7 @@ function Library:CreateWindow(config)
                     ZIndex = 5
                 }, ThRow)
                 b.MouseButton1Click:Connect(function() StepTheme(d) end)
+                Icons.Use(b, 12)
             end
             ThemeArrow("<", UDim2.new(0, 0, 0, 0), -1)
             ThemeArrow(">", UDim2.new(1, -22, 0, 0), 1)
@@ -7636,6 +8003,7 @@ function Library:CreateWindow(config)
             ZIndex = 5
         }, Tiles)
         Corner(TileIcon, UDim.new(0, 8))
+        if TileIcon.Image == "" then Icons.Logo(TileIcon, 24) end
         local TileIconStroke = Stroke(TileIcon, ACCENT, 1.5)
         local TileCap = New("TextLabel", {
             Size = UDim2.new(1, 0, 0, 13),
@@ -7732,6 +8100,7 @@ function Library:CreateWindow(config)
                 ZIndex = 5
             }, OpRow)
             b.MouseButton1Click:Connect(function() StepOpacity(delta) end)
+            Icons.Use(b, 12)
         end
         StepButton("-", UDim2.new(0, 0, 0, 0), 0.1)
         StepButton("+", UDim2.new(1, -22, 0, 0), -0.1)
@@ -7928,6 +8297,7 @@ function Library:CreateWindow(config)
             AutoButtonColor = false,
             ZIndex = 6
         }, Dock)
+        Icons.Use(Arrow, 12)
         Corner(Arrow, UDim.new(0, 8))
         table.insert(borderTargets, Stroke(Arrow, ACCENT, 1.5))
 
@@ -8184,6 +8554,7 @@ function Library:CreateWindow(config)
             AutoButtonColor = false,
             ZIndex = 6
         }, Dock)
+        Icons.Use(Arrow, 12)
         Corner(Arrow, UDim.new(0, 8))
         table.insert(borderTargets, Stroke(Arrow, ACCENT, 1.5))
 
@@ -9368,6 +9739,7 @@ function Library:CreateWindow(config)
                             Visible = false,
                             ZIndex = 54
                         }, Box)
+                        Icons.Use(Tick, 12)
 
                         local Lbl = New("TextLabel", {
                             Position = UDim2.new(0, 28, 0, 0),
@@ -9807,6 +10179,7 @@ function Library:CreateWindow(config)
                     Rotation = isOpen and 0 or -90,
                     ZIndex = 6
                 }, Chip)
+                Icons.Use(Arrow, 12)
 
                 local function LayoutHeader()
                     local ok, b = pcall(function()
@@ -10025,5 +10398,15 @@ function Library:CreateWindow(config)
 
     return Window
 end
+
+-- Nạp icon trước, rồi hiện thông báo đầu tiên của thư viện
+Icons.Load()
+Library:Notify({
+    Type = "warning",
+    Title = "Chỉ chạy trên Delta",
+    Content = IsDelta() and "Thư viện chỉ chạy trên Delta. Các executor khác không đủ để chạy."
+        or "Executor này không đủ để chạy. Hãy dùng Delta.",
+    Duration = 6,
+})
 
 return Library
