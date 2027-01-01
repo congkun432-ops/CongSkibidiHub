@@ -10,6 +10,37 @@ local Tween = Deps.Tween
 local UserInputService = Deps.UserInputService
 local SaveSettings = Deps.SaveSettings
 local Library = Deps.Library
+local Wardrobe = {
+    list = { "santa", "glasses", "shades", "party", "crown", "scarf" },
+    lines = {
+        santa = { "Ho ho ho! Mũ Noel nè~", "Ho ho ho! Santa hat~" },
+        glasses = { "Đeo kính vào trông tri thức chưa?", "Do I look smart?" },
+        shades = { "Ngầu chưa nè 😎", "Too cool 😎" },
+        party = { "Tiệc thôi!!", "Party time!!" },
+        crown = { "Trẫm đã tới!", "Bow to me!" },
+        scarf = { "Quàng khăn cho ấm~", "Nice and warm~" },
+    },
+    current = nil, fresh = nil, nextAt = os.clock() + 8, index = 0,
+}
+function Wardrobe.Step(now, enabled)
+    if now >= Wardrobe.nextAt then
+        if Wardrobe.current then
+            Wardrobe.current = nil
+            Wardrobe.nextAt = now + 15 + math.random() * 30
+        elseif enabled then
+            Wardrobe.current = Wardrobe.list[math.random(1, #Wardrobe.list)]
+            Wardrobe.fresh = Wardrobe.current
+            Wardrobe.nextAt = now + 35 + math.random() * 35
+        end
+    end
+    return Wardrobe.current
+end
+function Wardrobe.Next()
+    Wardrobe.index = Wardrobe.index % #Wardrobe.list + 1
+    Wardrobe.current = Wardrobe.list[Wardrobe.index]
+    Wardrobe.fresh = Wardrobe.current
+    Wardrobe.nextAt = os.clock() + 60
+end
 Assistant.CreateNero3D = function(env)
     local Players = game:GetService("Players")
     local PathfindingService = game:GetService("PathfindingService")
@@ -161,6 +192,7 @@ Assistant.CreateNero3D = function(env)
         squash = 0, squashV = 0, lean = 0, roll = 0, sink = 0, headTurn = 0,
         eye = 1, happy = 0, brow = 0, browY = 0, mw = 0.36, mh = 0.1, cheek = 0,
         blinkAt = 0, blinkUntil = 0, bumpAt = 0, scareAt = 0,
+        mimicAt = 0, chatAt = os.clock() + 9, pets = 0, petAt = 0,
     }
     local act = { name = "none", t = 0, dur = 0 }
     local move = { goal = nil, points = nil, index = 1, speed = 6, token = 0, checkAt = 0, checkPos = nil, stuck = 0, pathAt = 0, detour = nil, detourUntil = 0 }
@@ -246,7 +278,130 @@ Assistant.CreateNero3D = function(env)
         act.name, act.t, act.dur = name, 0, dur
     end
 
-    local function Say(vi, en) env.Say(VI() and vi or en) end
+    local bubbleGui = Instance.new("BillboardGui")
+    bubbleGui.Name = "CyberVibe_NeroBubble"
+    bubbleGui.Adornee = body.p
+    bubbleGui.AlwaysOnTop = true
+    bubbleGui.Size = UDim2.new(0, 230, 0, 130)
+    bubbleGui.StudsOffsetWorldSpace = V3(0, 2.6, 0)
+    bubbleGui.SizeOffset = Vector2.new(0, 0.5)
+    bubbleGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    bubbleGui.ResetOnSpawn = false
+    bubbleGui.MaxDistance = 150
+    bubbleGui.Enabled = false
+    local function Ui(class, parent, props)
+        local o = Instance.new(class)
+        for key, v in pairs(props) do o[key] = v end
+        o.Parent = parent
+        return o
+    end
+    local INK = rgb(20, 20, 26)
+    local holder = Ui("Frame", bubbleGui, { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -12), BackgroundTransparency = 1 })
+    local pop = Ui("UIScale", holder, { Scale = 1 })
+    local tail = Ui("Frame", holder, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 1, 0), Size = UDim2.new(0, 13, 0, 13), Rotation = 45, BackgroundColor3 = rgb(255, 255, 255), BorderSizePixel = 0, ZIndex = 1 })
+    Ui("UIStroke", tail, { Color = INK, Thickness = 2.2 })
+    local card = Ui("Frame", holder, { Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = rgb(255, 255, 255), BorderSizePixel = 0, ZIndex = 2 })
+    Ui("UICorner", card, { CornerRadius = UDim.new(0, 16) })
+    Ui("UIStroke", card, { Color = INK, Thickness = 2.2 })
+    Ui("Frame", holder, { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, 0), Size = UDim2.new(0, 14, 0, 6), BackgroundColor3 = rgb(255, 255, 255), BorderSizePixel = 0, ZIndex = 3 })
+    local words = Ui("TextLabel", holder, { Position = UDim2.new(0, 10, 0, 6), Size = UDim2.new(1, -20, 1, -12), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = INK, TextWrapped = true, ZIndex = 4 })
+    bubbleGui.Parent = env.host or model
+    local talk = { t = 0, dur = 0, chars = 0 }
+
+    local function Say(vi, en)
+        local text = VI() and vi or en
+        local size = game:GetService("TextService"):GetTextSize(text, 14, Enum.Font.GothamBold, Vector2.new(180, 400))
+        holder.Size = UDim2.new(0, math.max(54, size.X + 24), 0, size.Y + 16)
+        words.Text = text
+        words.MaxVisibleGraphemes = 0
+        talk.t, talk.chars = 0, utf8.len(text) or #text
+        talk.dur = 1.8 + talk.chars * 0.07
+        pop.Scale = 0.2
+        bubbleGui.Enabled = true
+    end
+
+    local function StepBubble(dt, visible)
+        if talk.t >= talk.dur then bubbleGui.Enabled = false return end
+        talk.t = talk.t + dt
+        bubbleGui.Enabled = visible
+        words.MaxVisibleGraphemes = math.floor(talk.t * 32)
+        local k = math.clamp(talk.t / 0.25, 0, 1)
+        local u = k - 1
+        local out = math.clamp((talk.dur - talk.t) / 0.18, 0, 1)
+        pop.Scale = math.max(0.05, (1 + 2.7 * u * u * u + 1.7 * u * u) * out)
+        holder.Rotation = math.sin(talk.t * 5) * 1.5
+    end
+
+    local wears = {}
+    local function W(list, anchor, x, y, z, sx, sy, sz, color, box, alpha, rz)
+        table.insert(list, { anchor = anchor, x = x, y = y, z = z, sx = sx, sy = sy, sz = sz, color = color, box = box, alpha = alpha, rz = rz })
+    end
+    local function WearList(name)
+        local list = {}
+        local red, white, gold = rgb(214, 40, 52), rgb(246, 246, 250), rgb(255, 204, 64)
+        if name == "santa" then
+            W(list, "face", 0, 1.22, 0, 1.15, 0.6, 1.15, red)
+            W(list, "face", 0.14, 1.52, 0, 0.85, 0.58, 0.85, red)
+            W(list, "face", 0.36, 1.76, 0, 0.58, 0.48, 0.58, red)
+            W(list, "face", 0.64, 1.84, 0, 0.4, 0.36, 0.4, red)
+            W(list, "face", 0, 1.02, 0, 1.55, 0.34, 1.55, white)
+            W(list, "face", 0.9, 1.74, 0, 0.4, 0.4, 0.4, white)
+        elseif name == "party" then
+            for i = 1, 6 do
+                local d = 1 - (i - 1) * 0.16
+                W(list, "face", 0, 0.98 + i * 0.19, 0, d, 0.28, d, i % 2 == 0 and gold or rgb(80, 150, 255))
+            end
+            W(list, "face", 0, 2.3, 0, 0.28, 0.28, 0.28, rgb(255, 90, 160))
+        elseif name == "crown" then
+            W(list, "face", 0, 1.08, 0, 1.15, 0.34, 1.15, gold)
+            for i = 1, 6 do
+                local a = i * math.pi / 3
+                W(list, "face", math.cos(a) * 0.45, 1.36, math.sin(a) * 0.45, 0.2, 0.5, 0.2, gold)
+                W(list, "face", math.cos(a) * 0.45, 1.63, math.sin(a) * 0.45, 0.13, 0.13, 0.13, i % 2 == 0 and red or rgb(90, 180, 255))
+            end
+        elseif name == "glasses" then
+            local frame = rgb(232, 190, 90)
+            for _, sd in ipairs({ -1, 1 }) do
+                W(list, "face", sd * 0.43, 0.68, -1.17, 0.66, 0.06, 0.06, frame, true)
+                W(list, "face", sd * 0.43, -0.1, -1.17, 0.66, 0.06, 0.06, frame, true)
+                W(list, "face", sd * 0.74, 0.29, -1.17, 0.06, 0.82, 0.06, frame, true)
+                W(list, "face", sd * 0.12, 0.29, -1.17, 0.06, 0.82, 0.06, frame, true)
+            end
+            W(list, "face", 0, 0.42, -1.17, 0.18, 0.06, 0.06, frame, true)
+        elseif name == "shades" then
+            local dark = rgb(4, 4, 8)
+            for _, sd in ipairs({ -1, 1 }) do
+                W(list, "face", sd * 0.44, 0.3, -1.19, 0.72, 0.52, 0.12, dark)
+                W(list, "face", sd * 0.56, 0.4, -1.26, 0.18, 0.06, 0.04, white, true, 0.2, 0.5)
+            end
+            W(list, "face", 0, 0.42, -1.19, 0.3, 0.08, 0.08, dark, true)
+        elseif name == "scarf" then
+            for i = 1, 18 do
+                local a = i * math.pi * 2 / 18
+                W(list, "torso", math.cos(a) * 1.03, -0.62, math.sin(a) * 0.93, 0.46, 0.34, 0.46, i % 3 == 0 and white or red)
+            end
+            W(list, "torso", 0.5, -0.88, -0.98, 0.34, 0.42, 0.2, red)
+            W(list, "torso", 0.56, -1.18, -1.0, 0.34, 0.42, 0.18, white)
+        end
+        for _, w in ipairs(list) do
+            w.o = Make(w.color, w.sx, w.sy, w.sz)
+            if w.box then w.o.p:FindFirstChildOfClass("SpecialMesh"):Destroy() end
+        end
+        return list
+    end
+    local worn
+    local function HideWear()
+        if worn then
+            for _, w in ipairs(wears[worn]) do Hide(w.o) end
+            worn = nil
+        end
+    end
+
+    local stars, hearts = {}, {}
+    for i = 1, 3 do
+        stars[i] = Make(rgb(255, 226, 90), 0.3, 0.3, 0.3, Enum.Material.Neon)
+        hearts[i] = Make(rgb(255, 100, 140), 0.32, 0.32, 0.32, Enum.Material.Neon)
+    end
 
     local function DropCarrot(away)
         if car.state ~= "hand" and car.state ~= "air" then return end
@@ -366,6 +521,8 @@ Assistant.CreateNero3D = function(env)
             table.insert(list, { "play", 0.4 + playful * 1.4 })
             table.insert(list, { "inspect", 0.5 })
         end
+        table.insert(list, { "dance", 0.25 + playful * 0.8 })
+        if root and dist < 16 then table.insert(list, { "wave", 0.2 + friendly }) end
         local total = 0
         for _, e in ipairs(list) do total = total + e[2] end
         local roll, pick = math.random() * total, "idle"
@@ -401,6 +558,15 @@ Assistant.CreateNero3D = function(env)
         elseif pick == "happy" then
             SetMood("happy", 7)
             Start("happy", 3.2)
+            return
+        elseif pick == "dance" then
+            SetMood("happy", 5)
+            Start("dance", 4.5)
+            Say("Lắc lư nào~", "Let's dance~")
+            return
+        elseif pick == "wave" then
+            Start("wave", 2.6)
+            Say("Chào ông chủ!", "Hi boss!")
             return
         elseif pick == "eat" then
             Start("eat", 5)
@@ -440,6 +606,11 @@ Assistant.CreateNero3D = function(env)
         local flat = Flat(offset)
         local vel = root.AssemblyLinearVelocity
         local speed = vel.Magnitude
+        if vel.Y > 20 and flat.Magnitude < 12 and now >= N.mimicAt and N.grounded and act.name == "idle" then
+            N.mimicAt = now + 2.5
+            Jump(24)
+            Say("Nhảy theo nè!", "Me too!")
+        end
         if now >= N.bumpAt and flat.Magnitude < 2.4 and math.abs(offset.Y) < 3.5 then
             N.bumpAt = now + 3.5
             local away = Unit(flat, V3(1, 0, 0))
@@ -801,6 +972,41 @@ Assistant.CreateNero3D = function(env)
             eye = 1.2
         end
 
+        if name == "dance" then
+            local beat = math.sin(t * 8)
+            roll = beat * 0.28
+            bob = math.abs(math.sin(t * 8)) * 0.28
+            head = math.sin(t * 4) * 0.3
+            happy, cheek, mw, mh = 1, 1, 0.5, 0.24
+            hand = { V3(-1.5, 1.4 + beat * 0.85, -0.4), V3(1.5, 1.4 - beat * 0.85, -0.4) }
+            foot = { V3(-0.65, 0.17 + math.max(0, beat) * 0.4, -0.1), V3(0.65, 0.17 + math.max(0, -beat) * 0.4, -0.1) }
+        elseif name == "wave" then
+            roll = -0.1
+            cheek, mw, mh = 0.8, 0.46, 0.24
+            hand[2] = V3(1.55 + math.sin(t * 11) * 0.4, 2.35, -0.5)
+        elseif name == "petted" then
+            happy, cheek, mw, mh = 1, 1, 0.44, 0.2
+            roll = math.sin(t * 7) * 0.14
+            sink = 0.12
+            hand = { V3(-0.8, 1.0, -1.15), V3(0.8, 1.0, -1.15) }
+        elseif name == "dizzy" then
+            roll = math.sin(t * 5) * 0.34
+            lean = math.cos(t * 5) * 0.22
+            head = math.sin(t * 6.5) * 0.4
+            eye, mw, mh = 0.3, 0.42 + math.sin(t * 13) * 0.1, 0.14
+            hand = { V3(-1.7, 1.1 + math.sin(t * 5) * 0.4, -0.2), V3(1.7, 1.1 - math.sin(t * 5) * 0.4, -0.2) }
+        end
+        if name == "wave" or name == "petted" or name == "dance" then
+            local root = Root()
+            if root then
+                local d = Flat(root.Position - N.pos)
+                if d.Magnitude > 0.5 then
+                    local diff = (math.atan2(-d.X, -d.Z) - N.yaw + math.pi) % (math.pi * 2) - math.pi
+                    N.yaw = N.yaw + diff * math.min(1, dt * 7)
+                end
+            end
+        end
+
         if N.mood == "tired" and name ~= "rest" then
             eye, lean, sink = eye * 0.5, lean - 0.18, sink + 0.12
         elseif N.mood == "scared" and name == "walk" then
@@ -887,6 +1093,8 @@ Assistant.CreateNero3D = function(env)
             for _, o in ipairs(a.toe) do Hide(o) end
         end
         HideCarrot()
+        HideWear()
+        for i = 1, 3 do Hide(stars[i]); Hide(hearts[i]) end
     end
 
     local function Draw(dt, now)
@@ -914,9 +1122,41 @@ Assistant.CreateNero3D = function(env)
         Put(belly, On(torso, 0, -0.52, -0.73), k, 1.55 * sx, 0.9 * sy, 0.45)
         Put(gloss, On(face, -0.55, 0.77, -0.6) * ANG(0.5, 0, 0.55), k, nil, nil, nil, 0.55)
         local wag = math.sin(now * 3 + N.phase) * 0.22 - N.roll
-        Put(tuft[1], On(face, 0, 1.12, 0.05) * ANG(0.25, 0, wag), k)
-        Put(tuft[2], On(face, wag * 0.4 + 0.12, 1.42, 0.14) * ANG(0.4, 0, wag * 2 - 0.5), k)
-        Put(tuft[3], On(face, wag * 0.8 + 0.32, 1.62, 0.24), k)
+        local outfit = born >= 1 and Wardrobe.current or nil
+        if outfit ~= worn then
+            HideWear()
+            if outfit then
+                wears[outfit] = wears[outfit] or WearList(outfit)
+                worn = outfit
+            end
+        end
+        if worn then
+            for _, w in ipairs(wears[worn]) do
+                local base = w.anchor == "torso" and torso or face
+                Put(w.o, On(base, w.x, w.y, w.z) * ANG(0, 0, w.rz or 0), k, nil, nil, nil, w.alpha)
+            end
+        end
+        if worn == "santa" or worn == "party" or worn == "crown" then
+            for i = 1, 3 do Hide(tuft[i]) end
+        else
+            Put(tuft[1], On(face, 0, 1.12, 0.05) * ANG(0.25, 0, wag), k)
+            Put(tuft[2], On(face, wag * 0.4 + 0.12, 1.42, 0.14) * ANG(0.4, 0, wag * 2 - 0.5), k)
+            Put(tuft[3], On(face, wag * 0.8 + 0.32, 1.62, 0.24), k)
+        end
+        for i = 1, 3 do
+            local a = now * 6 + i * math.pi * 2 / 3
+            if act.name == "dizzy" then
+                Put(stars[i], On(face, math.cos(a) * 1.1, 1.65 + math.sin(a * 2) * 0.1, math.sin(a) * 1.1), k)
+            else
+                Hide(stars[i])
+            end
+            if act.name == "petted" then
+                local rise = (act.t * 0.9 + i / 3) % 1
+                Put(hearts[i], On(face, (i - 2) * 0.8 + math.sin(a) * 0.15, 1.2 + rise * 1.4, 0), k, nil, nil, nil, rise)
+            else
+                Hide(hearts[i])
+            end
+        end
 
         local open = math.max(0.06, N.eye * born * (now < N.blinkUntil and 0.08 or 1))
         for i = 1, 2 do
@@ -1015,14 +1255,66 @@ Assistant.CreateNero3D = function(env)
         end
     end
 
+    local function Pet()
+        if act.name == "morph" or act.name == "dizzy" then return end
+        local now = os.clock()
+        N.pets = now - N.petAt < 1.2 and N.pets + 1 or 1
+        N.petAt = now
+        StopMove()
+        N.squash = -0.18
+        if N.pets >= 5 then
+            N.pets = 0
+            Start("dizzy", 3.2)
+            Say("Chóng mặt quá… @_@", "So dizzy… @_@")
+        else
+            SetMood("happy", 4)
+            Start("petted", 2.4)
+            if N.pets == 1 then
+                local lines = { { "Hehe, xoa nữa đi~", "Hehe, more~" }, { "Nhột quá!", "That tickles!" }, { "Thích ghê á", "I like that" } }
+                local line = lines[math.random(1, #lines)]
+                Say(line[1], line[2])
+            end
+        end
+    end
+
+    local inputs = game:GetService("UserInputService")
+    local taps, conns = {}, {}
+    local function IsTap(input)
+        return input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1
+    end
+    conns[1] = inputs.InputBegan:Connect(function(input, processed)
+        if not processed and IsTap(input) then taps[input] = { p = input.Position, at = os.clock() } end
+    end)
+    conns[2] = inputs.InputEnded:Connect(function(input)
+        local tap = taps[input]
+        if not tap then return end
+        taps[input] = nil
+        local camera = workspace.CurrentCamera
+        if not camera or os.clock() - tap.at > 0.35 or (input.Position - tap.p).Magnitude > 14 then return end
+        local screen, visible = camera:WorldToScreenPoint(N.pos + V3(0, 1.5, 0))
+        if not visible then return end
+        local radius = math.max(34, 900 / math.max(1, screen.Z))
+        if Vector2.new(input.Position.X - screen.X, input.Position.Y - screen.Y).Magnitude <= radius then Pet() end
+    end)
+
+    local CHATTER = {
+        { "Hôm nay vui ghê~", "What a nice day~" }, { "Ông chủ đang làm gì đó?", "Whatcha doing?" },
+        { "Đói bụng quá à…", "I'm hungry…" }, { "Chạm vào tui đi!", "Tap me!" },
+        { "La la la~", "La la la~" }, { "Code xong chưa đó?", "Done coding yet?" },
+    }
+
     local lastWarp = 0
     local self = {}
 
-    function self.Cheer()
+    function self.Cheer(id)
         if act.name ~= "morph" then
             SetMood("happy", 4)
             StopMove()
-            Start("happy", 2.4)
+            if id == "dance" or id == "wave" or id == "dizzy" then
+                Start(id, 3.2)
+            else
+                Start("happy", 2.4)
+            end
         end
     end
 
@@ -1048,14 +1340,30 @@ Assistant.CreateNero3D = function(env)
         end
         UpdateCarrot(dt)
         Think(dt, now)
+        Wardrobe.Step(now, env.outfit())
+        if Wardrobe.fresh and act.name ~= "morph" then
+            local line = Wardrobe.lines[Wardrobe.fresh]
+            Wardrobe.fresh = nil
+            Say(line[1], line[2])
+        end
+        if now >= N.chatAt then
+            N.chatAt = now + 12 + math.random() * 16
+            if talk.t >= talk.dur and (act.name == "idle" or act.name == "walk") then
+                local line = CHATTER[math.random(1, #CHATTER)]
+                Say(line[1], line[2])
+            end
+        end
         Draw(dt, now)
         Flush()
+        StepBubble(dt, act.name ~= "morph" or act.t > 3.6)
     end
 
     function self.Destroy()
         if not alive then return end
         alive = false
         move.token = move.token + 1
+        for _, c in ipairs(conns) do c:Disconnect() end
+        bubbleGui:Destroy()
         ClearMorph()
         model:Destroy()
         table.clear(parts)
@@ -1085,7 +1393,7 @@ Assistant.CreatePet = function(env)
     for _, t in ipairs(TRAITS) do
         if type(P[t[1]]) ~= "number" then P[t[1]] = 50 end
     end
-    for _, k in ipairs({ "auto", "limbs", "environment" }) do
+    for _, k in ipairs({ "auto", "limbs", "environment", "outfit" }) do
         if type(P[k]) ~= "boolean" then P[k] = true end
     end
     if type(P.nero3d) ~= "boolean" then P.nero3d = false end
@@ -1551,6 +1859,33 @@ Assistant.CreatePet = function(env)
               if not curData.said then curData.said = true; Say("Lêu lêu!", "Nyeh nyeh!") end
               return V2(-4, h * 0.7 + f), V2(66, h * 0.7 - f), 3, 3
           end },
+        { id = "dance", vi = "Nhảy múa", en = "Dance", dur = 3.6, expr = "happy",
+          weight = function() return 0.3 + T("playfulness") * 1.5 end,
+          run = function(t, w, h)
+              local beat = math.sin(t * 9)
+              pill.Position = UDim2.new(0.5, math.sin(t * 4.5) * 14, 0, 10 + math.abs(beat) * 6)
+              env.Scale(1 + math.abs(beat) * 0.05)
+              return V2(-4, h * 0.6 + beat * 12), V2(64, h * 0.6 - beat * 12), 3, 3
+          end },
+        { id = "jelly", vi = "Nhún như thạch", en = "Jelly bounce", dur = 2.4,
+          weight = function() return 0.3 + T("energy") end,
+          run = function(t, w, h)
+              local fade = 1 - t / 2.4
+              local wave = math.sin(t * 15) * fade
+              env.Scale(1 + wave * 0.16)
+              pill.Position = UDim2.new(0.5, 0, 0, 10 + math.abs(wave) * 10)
+              local l, r = Rest(w, h, t)
+              return l - V2(wave * 10, 0), r + V2(wave * 10, 0), 3, 3
+          end },
+        { id = "dizzy", vi = "Chóng mặt", en = "Dizzy", dur = 3,
+          weight = function() return 0 end,
+          run = function(t, w, h)
+              if not curData.said then curData.said = true; Say("Chóng mặt quá… @_@", "So dizzy… @_@") end
+              eyeShift = V2(math.cos(t * 12) * 5, math.sin(t * 12) * 3)
+              pill.Position = UDim2.new(0.5, math.sin(t * 7) * 9 * (1 - t / 3), 0, 10)
+              local l, r = Rest(w, h, t)
+              return l + V2(math.sin(t * 7) * 8, -8), r + V2(math.sin(t * 7) * 8, -8), 3, 3
+          end },
     }
 
     local function StopBehavior()
@@ -1562,6 +1897,7 @@ Assistant.CreatePet = function(env)
         ResetFace()
         heart.Visible = false
         env.Scale(1)
+        pill.Position = UDim2.new(0.5, 0, 0, 10)
         eyeShift = V2(0, 0)
         if hadExpr and CanExpr() and not A.expanded then env.Expr("normal") end
         local gap = 12 - T("playfulness") * 6 - T("energy") * 3 + T("laziness") * 2
@@ -1651,14 +1987,6 @@ Assistant.CreatePet = function(env)
     local TEAR_COL = Color3.fromRGB(115, 210, 255)
     local STAR_COL = Color3.fromRGB(255, 232, 128)
 
-    local bridge = New("Frame", {
-        Name = "NERO_TearBridge", AnchorPoint = V2(0.5, 0.5),
-        Size = UDim2.new(0, 1, 0, 1), BackgroundColor3 = BODY,
-        BorderSizePixel = 0, Visible = false, ZIndex = 19,
-    }, rig)
-    local bridgeCorner = Corner(bridge, UDim.new(0.5, 0))
-    local bridgeStroke = Stroke(bridge, PAIN_COL, 1.2, 0.2)
-
     local fxDots = {}
     for i = 1, 14 do
         fxDots[i] = {
@@ -1698,6 +2026,77 @@ Assistant.CreatePet = function(env)
                     local a = math.clamp(d.life / d.maxLife, 0, 1)
                     d.f.BackgroundTransparency = 1 - a
                     At(d.f, d.p)
+                end
+            end
+        end
+    end
+
+    local Goo = {}
+    do
+        local FILL = BODY
+        local LINE = WHITE:Lerp(BODY, 0.65)
+        local function Strand(count)
+            local S = { n = count, line = {}, fill = {} }
+            for i = 1, count do
+                S.line[i] = Box(rig, 4, 4, LINE, 18)
+                S.fill[i] = Box(rig, 4, 4, FILL, 22)
+            end
+            function S.Hide()
+                for i = 1, S.n do S.line[i].Visible = false; S.fill[i].Visible = false end
+            end
+            function S.Draw(a, b, ra, rm, rb, sag, wob)
+                local prev = a
+                for i = 1, S.n do
+                    local u = i / S.n
+                    local d = b - a
+                    local normal = d.Magnitude > 0.1 and V2(-d.Y, d.X).Unit or V2(0, 1)
+                    local wave = math.sin(u * math.pi)
+                    local p = a:Lerp(b, u) + V2(0, sag * wave) + normal * (math.sin(u * 9 + os.clock() * 14) * wob * wave)
+                    local mu = (i - 0.5) / S.n
+                    local edge = math.abs(2 * mu - 1) ^ 2.4
+                    local r = rm + ((mu < 0.5 and ra or rb) - rm) * edge
+                    local seg = p - prev
+                    local mid = (p + prev) * 0.5
+                    local rot = math.deg(math.atan2(seg.Y, seg.X))
+                    for n, f in ipairs({ S.line[i], S.fill[i] }) do
+                        local th = r * 2 + (n == 1 and 2.4 or 0)
+                        f.Visible = true
+                        f.Size = UDim2.new(0, seg.Magnitude + th, 0, th)
+                        f.Rotation = rot
+                        At(f, mid)
+                    end
+                    prev = p
+                end
+            end
+            return S
+        end
+        Goo.main = Strand(22)
+        Goo.threads = { Strand(14), Strand(14) }
+        Goo.tails = { Strand(12), Strand(12) }
+        function Goo.Hide()
+            Goo.main.Hide()
+            for i = 1, 2 do Goo.threads[i].Hide(); Goo.tails[i].Hide() end
+        end
+        function Goo.Center(H) return H.pos + V2(H.w / 2, H.h / 2) end
+        function Goo.Link(a, b, s, cheese)
+            local ca, cb = Goo.Center(a), Goo.Center(b)
+            local d = cb - ca
+            if d.Magnitude < 24 then
+                Goo.main.Hide(); Goo.threads[1].Hide(); Goo.threads[2].Hide()
+                return
+            end
+            local dir = d.Unit
+            local pa, pb = ca + dir * (a.w * 0.24), cb - dir * (b.w * 0.24)
+            local re = a.h * 0.4
+            local rm = 1.1 + (re - 1.1) * (1 - s) ^ 1.7
+            Goo.main.Draw(pa, pb, re, rm, re, 30 * s * s, 1.5 * s)
+            for i, th in ipairs(Goo.threads) do
+                local limit = i == 1 and 0.62 or 0.86
+                if cheese and s > 0.18 and s < limit then
+                    local off = V2(0, (i == 1 and -1 or 1) * a.h * 0.24)
+                    th.Draw(pa + off, pb + off, 5, 0.5 + 2 * (1 - s / limit), 5, (i == 1 and 22 or 46) * s, 2.5 * s)
+                else
+                    th.Hide()
                 end
             end
         end
@@ -2058,7 +2457,7 @@ Assistant.CreatePet = function(env)
         if not split then return end
         DestroyHalf(split[-1]); DestroyHalf(split[1])
         split = nil
-        bridge.Visible = false
+        Goo.Hide()
         table.clear(fingers)
         ResetPillStrainVisual()
         if pill.Parent then pill.Visible = true end
@@ -2093,13 +2492,11 @@ Assistant.CreatePet = function(env)
             [-1] = MakeHalf(-1, origin, size),
             [1] = MakeHalf(1, origin, size),
             phase = "free", t = 0,
-            bridgeLife = 0.24,
+            link = { idle = 0, drip = 0, cut1 = false, cut2 = false },
+            snapAt = now,
             noMergeUntil = now + 2.4,
         }
-        local mid = origin + V2(size.X / 2, size.Y / 2)
-        SpawnFx(mid, 10, PAIN_COL, 110, 260)
-        SpawnFx(mid, 4, WHITE, 85, 220)
-        Say("Áaaa! " .. PET_NAME .. " bị tách rồi!", "Aaaah! " .. PET_NAME .. " split apart!")
+        Say("Ưmmm… " .. PET_NAME .. " dãn ra nè!!", "Mmm… " .. PET_NAME .. " is stretching!!")
 
         pill.Visible = false
         for _, z in pairs(zones) do z.Visible = false end
@@ -2107,14 +2504,11 @@ Assistant.CreatePet = function(env)
 
         for _, s in ipairs({ -1, 1 }) do
             local H = split[s]
-            H.scaleX, H.scaleY = 1.22, 0.8
-            H.vel = V2(s * 115, -60)
-            H.morph = 0
-            H.faceGrow = 0
-            H.painT = 1.05
-            H.flashT = 0.5
-            EmitTear(H, 1, -1, 35)
-            EmitTear(H, 2, 1, 35)
+            H.pos = H.home + V2(s * 12, 0)
+            H.morph = 1
+            H.faceGrow = 0.4
+            H.painT = 0
+            H.flashT = 0
         end
 
         for _, f in pairs(fingers) do
@@ -2165,6 +2559,10 @@ Assistant.CreatePet = function(env)
     end
 
     ReleaseHalf = function(H, f)
+        if split and split.link then
+            H.finger = nil
+            return
+        end
         local now = os.clock()
         local throwV = f and ClampV2(f.vel or V2(0, 0), 860) or V2(0, 0)
         H.finger = nil
@@ -2210,31 +2608,130 @@ Assistant.CreatePet = function(env)
         EmitTear(H, 2, -sideDir * 0.6, 36)
     end
 
+    local function BreakLength()
+        return math.clamp(gui.AbsoluteSize.X * 0.48, 140, 230)
+    end
+
+    local function Snap(a, b, now)
+        local ca, cb = Goo.Center(a), Goo.Center(b)
+        local mid = (ca + cb) * 0.5 + V2(0, 26)
+        local dir = (cb - ca).Magnitude > 0.1 and (cb - ca).Unit or V2(1, 0)
+        split.link = nil
+        split.snapAt = now
+        split.noMergeUntil = now + 2.4
+        split.tails = { { H = a, tip = mid, v = V2(0, 0), dir = dir }, { H = b, tip = mid, v = V2(0, 0), dir = dir * -1 }, t = 0 }
+        Goo.main.Hide(); Goo.threads[1].Hide(); Goo.threads[2].Hide()
+        SpawnFx(mid, 9, ARM_LINE, 100, 420)
+        SpawnFx(mid, 4, WHITE, 75, 300)
+        for _, H in ipairs({ a, b }) do
+            H.scaleX, H.scaleY = 0.8, 1.22
+            H.painT = 0.8
+            H.flashT = 0.4
+            if not H.finger then
+                H.state = "fall"
+                H.vel = V2(H.side * 150, -140)
+            end
+            EmitTear(H, 1, -1, 35)
+            EmitTear(H, 2, 1, 35)
+        end
+        Say("Póc! " .. PET_NAME .. " đứt làm đôi rồi!!", "Pop! " .. PET_NAME .. " split in two!!")
+    end
+
+    local function StepTails(dt)
+        local tails = split.tails
+        if not tails then return end
+        tails.t = tails.t + dt
+        local k = tails.t / 0.7
+        for i, tl in ipairs(tails) do
+            if k >= 1 then
+                Goo.tails[i].Hide()
+            else
+                local H = tl.H
+                local anchor = Goo.Center(H) + tl.dir * (H.w * 0.24)
+                tl.v = tl.v + ((anchor - tl.tip) * 230 - tl.v * 11) * dt
+                tl.tip = tl.tip + tl.v * dt
+                local re = H.h * 0.34 * (1 - k * k)
+                Goo.tails[i].Draw(anchor, tl.tip, re, 1 + 2 * (1 - k), 4.5 * (1 - k), 10 * (1 - k), 2)
+            end
+        end
+        if k >= 1 then split.tails = nil end
+    end
+
+    local function UpdateLink(dt, now)
+        local a, b, link = split[-1], split[1], split.link
+        local maxX = gui.AbsoluteSize.X
+        local reach = BreakLength()
+        local s = math.clamp(((Goo.Center(b) - Goo.Center(a)).Magnitude - 10) / reach, 0, 1)
+        for _, H in ipairs({ a, b }) do
+            local f = H.finger
+            if f and (f.input.UserInputState == Enum.UserInputState.Cancel or f.input.UserInputState == Enum.UserInputState.End) then
+                fingers[f.input] = nil
+                H.finger = nil
+            end
+        end
+        for _, H in ipairs({ a, b }) do
+            local other = split[-H.side]
+            local target, stiff, damp = H.home, 240, 17
+            if H.finger then
+                target = H.finger.pos + H.finger.grabOffset + (other.pos - H.pos) * (0.08 * s * s)
+                stiff, damp = 360, 27
+            elseif other.finger then
+                target = other.pos + V2(H.side * 22, 30)
+                stiff, damp = 85, 9
+            end
+            target = V2(math.clamp(target.X, 0, math.max(0, maxX - H.w)), math.clamp(target.Y, 0, FloorY(H.h)))
+            H.vel = H.vel + ((target - H.pos) * stiff - H.vel * damp) * dt
+            H.pos = H.pos + H.vel * dt
+            H.state = "held"
+            H.scaleX = 1 + s * 0.2 + math.clamp(math.abs(H.vel.X) / 3000, 0, 0.1)
+            H.scaleY = 1 - s * 0.13
+            H.rot = math.clamp(H.vel.X * 0.02, -10, 10)
+            UpdateHalfVisual(H, now)
+        end
+        Goo.Link(a, b, s, true)
+        local mid = (Goo.Center(a) + Goo.Center(b)) * 0.5 + V2(0, 30 * s * s)
+        if s > 0.4 and now >= link.drip then
+            link.drip = now + 0.3 - s * 0.16
+            SpawnFx(mid, 1, ARM_LINE, 14, 420)
+        end
+        if s > 0.62 and not link.cut1 then link.cut1 = true; SpawnFx(mid - V2(0, 8), 2, ARM_LINE, 45, 400) end
+        if s > 0.86 and not link.cut2 then link.cut2 = true; SpawnFx(mid + V2(0, 8), 2, ARM_LINE, 45, 400) end
+        if s >= 1 and (a.finger or b.finger) then
+            Snap(a, b, now)
+        elseif not a.finger and not b.finger then
+            link.idle = link.idle + dt
+            if link.idle > 0.6 or ((a.pos - a.home).Magnitude < 4 and (b.pos - b.home).Magnitude < 4 and link.idle > 0.2) then
+                EndSplit(true)
+            end
+        else
+            link.idle = 0
+        end
+    end
+
     local function UpdateSplit(dt, now)
         local maxX = gui.AbsoluteSize.X
         split.t = split.t + dt
         StepFx(dt)
         local a, b = split[-1], split[1]
 
-        if split.bridgeLife and split.bridgeLife > 0 then
-            split.bridgeLife = split.bridgeLife - dt
-            local k = math.clamp(split.bridgeLife / 0.24, 0, 1)
-            local ca = a.pos + V2(a.w / 2, a.h / 2)
-            local cb = b.pos + V2(b.w / 2, b.h / 2)
-            local d = cb - ca
-            local dist = d.Magnitude
-            if dist > 4 and k > 0 then
-                bridge.Visible = true
-                bridge.Size = UDim2.new(0, math.max(6, dist - a.w * 0.65), 0, math.max(2, a.h * 0.55 * k))
-                bridge.Rotation = math.deg(math.atan2(d.Y, d.X))
-                bridge.BackgroundTransparency = 1 - k * 0.85
-                bridgeStroke.Transparency = 1 - k * 0.7
-                At(bridge, (ca + cb) * 0.5)
+        if split.link then
+            UpdateLink(dt, now)
+            return
+        end
+        StepTails(dt)
+
+        if split.phase == "meet" or split.phase == "return" then
+            local dist = (Goo.Center(b) - Goo.Center(a)).Magnitude
+            if dist < 110 then
+                Goo.Link(a, b, dist / 130, false)
             else
-                bridge.Visible = false
+                Goo.main.Hide()
             end
-        else
-            bridge.Visible = false
+        end
+
+        if (split.phase == "free") and (a.finger or b.finger) and now >= split.snapAt + 1
+            and (Goo.Center(b) - Goo.Center(a)).Magnitude < 40 then
+            SetPhase("return")
         end
 
         if split.phase == "return" then
@@ -2485,13 +2982,9 @@ Assistant.CreatePet = function(env)
             local dl, dr = l.pos.X - l.start.X, r.pos.X - r.start.X
             local pull = math.max(0, dr - dl)
             if dl < -2 and dr > 2 and pull > 4 then
-                strainAmt = math.clamp(pull / 46, 0, 1)
+                strainAmt = math.clamp(pull / 22, 0, 1)
                 strainDir = (dr + dl) * 0.25
-                if strainAmt > 0.35 and not strainSaid then
-                    strainSaid = true
-                    Say("Á! Đau… đừng kéo " .. PET_NAME .. "!!", "Ow! Stop pulling " .. PET_NAME .. "!!")
-                end
-                if dl < -10 and dr > 10 and pull >= 44 then
+                if dl < -6 and dr > 6 and pull >= 20 then
                     BeginSplit()
                 end
             else
@@ -2644,6 +3137,7 @@ Assistant.CreatePet = function(env)
 
     local function Start3D()
         if A.nero3d then return true end
+        EndSplit(false)
         env.ClearAmbient()
         StopBehavior()
         HideProps()
@@ -2654,7 +3148,8 @@ Assistant.CreatePet = function(env)
         table.clear(fingers)
         for _, z in pairs(zones) do z.Visible = false end
         local ok, result = pcall(Assistant.CreateNero3D, {
-            T = T, VI = VI, Say = env.Say,
+            T = T, VI = VI, host = gui.Parent,
+            outfit = function() return P.outfit end,
             auto = function() return P.auto end,
             limbs = function() return P.limbs end,
         })
@@ -2702,6 +3197,7 @@ Assistant.CreatePet = function(env)
         { "auto", "Tự hành động", "Autonomous actions" },
         { "limbs", "Hiện tay", "Show arms" },
         { "environment", "Phản ứng ánh sáng", "Light reactions" },
+        { "outfit", "Thỉnh thoảng mặc đồ", "Random outfits" },
     }) do
         local btn = Button(Row(o[2], o[3], 26), "")
         Corner(btn, UDim.new(1, 0))
@@ -2716,6 +3212,14 @@ Assistant.CreatePet = function(env)
             SaveSettings()
         end)
     end
+    do
+        local btn = Button(Row("Đổi trang phục", "Change outfit", 26), "▶")
+        Corner(btn, UDim.new(1, 0))
+        jan:Connect(btn.MouseButton1Click, function()
+            env.Close()
+            Wardrobe.Next()
+        end)
+    end
     for _, b in ipairs(BEHAVIORS) do
         local btn = Button(Row(b.vi, b.en, 26), "▶")
         Corner(btn, UDim.new(1, 0))
@@ -2723,7 +3227,7 @@ Assistant.CreatePet = function(env)
             env.Close()
             jan:Delay(0.45, function()
                 if A.nero3d then
-                    A.nero3d.Cheer()
+                    A.nero3d.Cheer(b.id)
                 elseif pill.Parent and not A.expanded then
                     StartBehavior(b)
                 end
@@ -2808,15 +3312,102 @@ Assistant.CreatePet = function(env)
         return kick, offs
     end
 
+    local Dress, HideOutfit
+    do
+        local sets, worn = {}, nil
+        local function Build(name)
+            local list = {}
+            local red, white, gold, dark = Color3.fromRGB(214, 40, 52), Color3.fromRGB(246, 246, 250), Color3.fromRGB(255, 204, 64), Color3.fromRGB(8, 8, 12)
+            local function Add(anchor, x, y, w, h, color, rot, stroke, alpha)
+                local f = Box(rig, w, h, color, 26)
+                f.Rotation = rot or 0
+                f.BackgroundTransparency = alpha or 0
+                if stroke then Stroke(f, stroke, 1.4, 0) end
+                table.insert(list, { f = f, anchor = anchor, o = V2(x, y) })
+            end
+            local function Hat(x, y, w, h, color)
+                local c, s = math.cos(0.32), math.sin(0.32)
+                Add("top", 16 + x * c - y * s, 2 + x * s + y * c, w, h, color, 18)
+            end
+            if name == "santa" then
+                Hat(0, -4, 17, 7, red); Hat(1, -8, 12, 7, red); Hat(3, -11, 8, 6, red)
+                Hat(0, 0, 23, 6, white); Hat(8, -11, 7, 7, white)
+            elseif name == "party" then
+                Hat(0, -1, 18, 5, gold); Hat(0, -5, 13, 5, Color3.fromRGB(80, 150, 255)); Hat(0, -9, 8, 5, gold); Hat(0, -13, 6, 6, Color3.fromRGB(255, 90, 160))
+            elseif name == "crown" then
+                Hat(0, 0, 22, 6, gold); Hat(-8, -5, 5, 9, gold); Hat(0, -6, 5, 11, gold); Hat(8, -5, 5, 9, gold); Hat(0, 0, 4, 4, red)
+            elseif name == "glasses" then
+                Add("left", 0, 0, 14, 14, white, 0, gold, 1)
+                Add("right", 0, 0, 14, 14, white, 0, gold, 1)
+                Add("mid", 0, -2, 6, 2, gold)
+            elseif name == "shades" then
+                Add("left", 0, 0, 15, 11, dark, 0, Color3.fromRGB(150, 160, 190))
+                Add("right", 0, 0, 15, 11, dark, 0, Color3.fromRGB(150, 160, 190))
+                Add("mid", 0, -2, 6, 2, Color3.fromRGB(150, 160, 190))
+                Add("left", -2, -2, 5, 2, white, -30)
+                Add("right", -2, -2, 5, 2, white, -30)
+            elseif name == "scarf" then
+                Add("bottom", 0, -1, 36, 7, red)
+                Add("bottom", 10, 6, 7, 15, red, -8)
+                Add("bottom", 11, 13, 7, 4, white, -8)
+                Add("bottom", -7, -1, 5, 7, white)
+            end
+            return list
+        end
+        local function Hide()
+            if worn then
+                for _, p in ipairs(sets[worn]) do p.f.Visible = false end
+                worn = nil
+            end
+        end
+        Dress = function(now)
+            local name = Wardrobe.Step(now, P.outfit)
+            if A.expanded or envState == "dark" then Hide() return end
+            if name ~= worn then
+                Hide()
+                if name then
+                    sets[name] = sets[name] or Build(name)
+                    worn = name
+                end
+            end
+            if Wardrobe.fresh and not split and not cur and A.mood == "normal" then
+                local line = Wardrobe.lines[Wardrobe.fresh]
+                Wardrobe.fresh = nil
+                Say(line[1], line[2])
+            end
+            if not worn then return end
+            local at = {}
+            if split then
+                local H = split[1]
+                local c = Goo.Center(H)
+                at.top, at.bottom = c - V2(0, H.h / 2), c + V2(0, H.h / 2)
+                at.left, at.right = c + V2(-9.5, -1), c + V2(9.5, -1)
+            else
+                local origin, size = Origin()
+                at.top, at.bottom = origin + V2(size.X / 2, 0), origin + V2(size.X / 2, size.Y)
+                at.left = A.leftEye.AbsolutePosition + A.leftEye.AbsoluteSize / 2 - gui.AbsolutePosition
+                at.right = A.rightEye.AbsolutePosition + A.rightEye.AbsoluteSize / 2 - gui.AbsolutePosition
+            end
+            at.mid = (at.left + at.right) * 0.5
+            for _, p in ipairs(sets[worn]) do
+                p.f.Visible = true
+                At(p.f, at[p.anchor] + p.o)
+            end
+        end
+        HideOutfit = Hide
+        jan:Add(Hide)
+    end
+
     local function Step(dt, now)
         dt = math.min(dt, 1 / 30)
         frameDt = dt
         if A.nero3d then
+            HideOutfit()
             local ok, err = pcall(A.nero3d.Step, dt, now)
             if not ok then Fail3D(err) end
             return
         end
-        if split then UpdateSplit(dt, now) return end
+        if split then UpdateSplit(dt, now) Dress(now) return end
 
         local origin, size = Origin()
         local w, h = size.X, size.Y
@@ -2829,6 +3420,7 @@ Assistant.CreatePet = function(env)
             HideProps()
             armL.Hide(); armR.Hide()
                 table.clear(fingers)
+            Dress(now)
             return
         end
 
@@ -2931,7 +3523,7 @@ Assistant.CreatePet = function(env)
         At(tissue, handR + V2(-3, -4))
         At(torch, handR + V2(-5, -2))
         At(beam, handR + V2(-18, -2))
-
+        Dress(now)
     end
 
     return {
@@ -2942,7 +3534,17 @@ Assistant.CreatePet = function(env)
             if A.nero3d then A.nero3d.Cheer() return end
             if strainAmt > 0.05 or split then return end
             if cur and cur.custom then return end
-            if math.random() < T("shyness") * 0.5 then
+            local now = os.clock()
+            motion.taps = now - (motion.tapAt or 0) < 0.7 and (motion.taps or 0) + 1 or 1
+            motion.tapAt = now
+            if motion.taps >= 5 then
+                motion.taps = 0
+                StartBehavior(FindBehavior("dizzy"))
+            elseif motion.taps >= 3 then
+                StartBehavior(FindBehavior("jelly"))
+            elseif motion.taps == 2 then
+                StartBehavior(FindBehavior("dance"))
+            elseif math.random() < T("shyness") * 0.5 then
                 StartBehavior(FindBehavior("hide"))
             elseif math.random() < 0.3 + T("happiness") * 0.6 then
                 StartBehavior(FindBehavior(math.random() < 0.5 and "happy" or "wave"))
