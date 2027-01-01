@@ -345,16 +345,6 @@ local function BuiltinIcons()
     --   c.poly({x1, y1, x2, y2, ...})   đa giác đặc
     local D = {}
 
-    function D.logo(c)
-        local outer = { 12, 1.5, 21, 6.75, 21, 17.25, 12, 22.5, 3, 17.25, 3, 6.75 }
-        for i = 1, #outer, 2 do
-            local j = i + 2
-            if j > #outer then j = 1 end
-            c.line(outer[i], outer[i + 1], outer[j], outer[j + 1], 2)
-        end
-        c.poly({ 13.5, 5.5, 7.5, 13, 11.5, 13, 10.5, 18.5, 16.5, 11, 12.5, 11 })
-    end
-
     function D.close(c)
         c.line(6, 6, 18, 18, 2.8)
         c.line(18, 6, 6, 18, 2.8)
@@ -615,23 +605,6 @@ function Icons.Use(host, px)
         host:GetPropertyChangedSignal(prop):Connect(refresh)
     end
     refresh()
-end
-
--- Logo (nút mở menu, header V2, ô hình nền)
-function Icons.Logo(label, px)
-    local data = Icons.Data
-    if not data then return end
-    if data.Images and data.Images.logo then
-        label.Image = data.Images.logo
-        return
-    end
-    label.Image = ""
-    local box, paint = Icons.Draw(label, "logo", px)
-    if not box then return end
-    paint(data.LogoColor or Color3.fromRGB(0, 214, 255), 0)
-    label:GetPropertyChangedSignal("Image"):Connect(function()
-        box.Visible = label.Image == ""
-    end)
 end
 
 local function Corner(parent, radius)
@@ -2651,9 +2624,6 @@ Skin.Window = function(p, ctx, env)
         ZIndex = 5,
     }, logoFrame)
     AddCorner(ctx, headLogo, 7)
-    if headLogo.Image == "" or headLogo.Image == "rbxassetid://134586557209278" then
-        env.Icons.Logo(headLogo, 24)
-    end
 
     local hubText = tostring(p.HubName or "CyberVibe")
     local hubLbl = Label(ctx, header, {
@@ -6952,7 +6922,6 @@ function Library:CreateWindow(config)
         ZIndex = 6
     }, MobileToggle)
     Corner(ToggleIcon, UDim.new(1, 0))
-    Icons.Logo(ToggleIcon, 48)
 
     local MainFrame = New("Frame", {
         Name = "MainFrame",
@@ -8003,7 +7972,6 @@ function Library:CreateWindow(config)
             ZIndex = 5
         }, Tiles)
         Corner(TileIcon, UDim.new(0, 8))
-        if TileIcon.Image == "" then Icons.Logo(TileIcon, 24) end
         local TileIconStroke = Stroke(TileIcon, ACCENT, 1.5)
         local TileCap = New("TextLabel", {
             Size = UDim2.new(1, 0, 0, 13),
