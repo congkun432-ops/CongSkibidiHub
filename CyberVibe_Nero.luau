@@ -1374,6 +1374,672 @@ Assistant.CreateNero3D = function(env)
     BeginMorph(SpawnPoint())
     return self
 end
+Assistant.CreatePetFX = function(c)
+    local env, A, pill, rig = c.env, c.A, c.pill, c.rig
+    local Box, At, Face, Say, T, P = c.Box, c.At, c.Face, c.Say, c.T, c.P
+    local V2 = Vector2.new
+    local WHITE = Color3.new(1, 1, 1)
+    local PINK, GOLD, RED = Color3.fromRGB(255, 130, 165), Color3.fromRGB(255, 214, 90), Color3.fromRGB(255, 80, 80)
+    local SKY, CYAN, SOFT = Color3.fromRGB(150, 205, 255), Color3.fromRGB(70, 235, 255), Color3.fromRGB(196, 204, 224)
+    local X = {}
+
+    local cur, curT = nil, 0
+    local tgt = { x = 0, y = 0, rot = 0, sx = 1, sy = 1 }
+    local pose = { x = 0, y = 0, rot = 0, sx = 1, sy = 1 }
+    local drag = V2(0, 0)
+    local dragVel = V2(0, 0)
+    local press, token, queue, lookAt, lookAtTime = nil, nil, {}, nil, 0
+    local lastBase, lastSet, rest, cand, candAt, sized = nil, nil, nil, nil, 0, false
+    local dirty, tilted, eyesTurned = false, false, false
+    local joy, drowsy, shake, glitch = 60, 0, 0, 0
+    local emitAt, rareAt, catchAt, blockTap = 0, os.clock() + 90, 0, 0
+    local boops, boopAt, pats, patAt, ignored, seenInteract = 0, 0, 0, 0, false, A.lastInteract
+
+    local shadow = Box(rig, 44, 8, Color3.new(0, 0, 0), 1)
+    local glow = Box(rig, 10, 10, Color3.new(0, 0, 0), 2)
+    glow.BackgroundTransparency = 1
+    local glowLine = Instance.new("UIStroke")
+    glowLine.Thickness = 3
+    glowLine.Parent = glow
+
+    local ghosts = {}
+    for i = 1, 5 do ghosts[i] = Box(rig, 10, 10, SOFT, 2) end
+    local trail = {}
+    for i = 1, 12 do trail[i] = V2(0, 0) end
+    local head, lastCenter = 1, nil
+
+    local parts = {}
+    for i = 1, 20 do
+        local f = Instance.new("TextLabel")
+        f.AnchorPoint = V2(0.5, 0.5)
+        f.Size = UDim2.new(0, 16, 0, 16)
+        f.BackgroundTransparency = 1
+        f.Font = Enum.Font.GothamBold
+        f.ZIndex = 24
+        f.Visible = false
+        f.Parent = rig
+        parts[i] = { f = f, life = 0, p = V2(0, 0), v = V2(0, 0) }
+    end
+    local nextPart = 1
+    local center = V2(0, 0)
+
+    local function Emit(symbol, color, count, up)
+        for _ = 1, count do
+            local q = parts[nextPart]
+            nextPart = nextPart % #parts + 1
+            q.life = 0.8 + math.random() * 0.4
+            q.p = center + V2(math.random(-26, 26), math.random(-6, 10))
+            q.v = V2(math.random(-28, 28), up and -math.random(20, 46) or math.random(-40, 40))
+            q.f.Text = symbol
+            q.f.TextColor3 = color
+            q.f.TextSize = math.random(10, 14)
+            q.f.Visible = true
+        end
+    end
+
+    local function Every(now, gap, symbol, color)
+        if now < emitAt then return end
+        emitAt = now + gap
+        Emit(symbol, color, 1, true)
+    end
+
+    local function Feel(j)
+        joy = math.clamp(joy + j, 0, 100)
+        drowsy = math.max(0, drowsy - 25)
+    end
+
+    local function Ease(k)
+        k = math.clamp(k, 0, 1)
+        return k * k * (3 - 2 * k)
+    end
+
+    local function Tilt(a)
+        eyesTurned = true
+        A.leftEye.Rotation = a
+        A.rightEye.Rotation = -a
+    end
+
+    local function Rest(w, h, t)
+        local b = math.sin(t * 2.2) * 1.2
+        return V2(8, h + 8 + b), V2(52, h + 8 - b)
+    end
+
+    local function Add(id, vi, en, dur, weight, run)
+        table.insert(c.BEHAVIORS, {
+            id = id, vi = vi, en = en, dur = dur, custom = id ~= "feed",
+            weight = function() return weight end, run = run,
+        })
+    end
+
+    Add("sleep", "Ngủ", "Sleep", 9, 0.25, function(t, w, h, dt)
+        local b = math.sin(t * 2)
+        local k = Ease(t / 1.2) * Ease((9 - t) / 0.6)
+        tgt.rot, tgt.y = 7 * k, 3 * k
+        tgt.sx, tgt.sy = 1 + (0.04 + b * 0.02) * k, 1 - (0.06 + b * 0.025) * k
+        Face({ closed = 1, eyeW = 9, eyeH = 8, mouthW = 5, mouthH = 2 + math.max(0, b) * 2 }, dt)
+        Every(os.clock(), 0.8, "Z", SKY)
+        drowsy = math.max(0, drowsy - dt * 12)
+        local l, r = Rest(w, h, t * 0.4)
+        return l, r, 3, 3
+    end)
+
+    Add("shy", "Ngại ngùng", "Shy", 3, 0.2, function(t, w, h, dt)
+        tgt.rot = math.sin(t * 4) * 6
+        tgt.y = 3
+        tgt.sx, tgt.sy = 0.95, 0.95
+        Face({ closed = (t % 1.5 > 0.9) and 1 or 0, eyeW = 5, eyeH = 7, mouthW = 5, mouthH = 2, cheek = 1 }, dt)
+        Every(os.clock(), 0.6, "♥", PINK)
+        return V2(22, h + 6 + math.sin(t * 10)), V2(38, h + 6 - math.sin(t * 10)), 14, 14
+    end)
+
+    Add("angry", "Giận dỗi", "Angry", 2.6, 0.1, function(t, w, h, dt)
+        local k = Ease((2.6 - t) / 0.5)
+        tgt.x = math.sin(t * 40) * 2.5 * k
+        tgt.sx, tgt.sy = 1 + 0.07 * k, 1 - 0.04 * k
+        Face({ eyeW = 7, eyeH = 5, mouthW = 10, mouthH = 2, cheek = 0.5 }, dt)
+        Tilt(20)
+        Every(os.clock(), 0.35, "!", RED)
+        local f = math.abs(math.sin(t * 14)) * 6
+        return V2(0, h - f), V2(60, h - f), 14, 14
+    end)
+
+    Add("surprised", "Ngạc nhiên", "Surprised", 1.6, 0.15, function(t, w, h, dt)
+        local k = math.sin(math.clamp(t / 0.55, 0, 1) * math.pi)
+        tgt.y = -9 * k
+        tgt.sx, tgt.sy = 1 - 0.1 * k, 1 + 0.16 * k
+        Face({ eyeW = 9, eyeH = 13, mouthW = 7, mouthH = 9, open = 1 }, dt)
+        if t < 0.2 then Every(os.clock(), 1, "!", GOLD) end
+        return V2(-4, h * 0.4), V2(64, h * 0.4), 3, 3
+    end)
+
+    Add("rolling", "Lăn tròn", "Rolling", 2.8, 0.25, function(t, w, h, dt)
+        local x = math.sin(Ease(t / 2.8) * math.pi * 2) * 56
+        tgt.x, tgt.rot = x, math.deg(x / math.max(h / 2, 1))
+        Face({ closed = 1, eyeW = 9, eyeH = 8, mouthW = 10, mouthH = 4 }, dt)
+        return V2(14, h - 5), V2(46, h - 5), 3, 3
+    end)
+
+    Add("spin", "Xoay 360°", "Spin 360°", 1.4, 0.25, function(t, w, h, dt)
+        local k = Ease(t / 1.2)
+        tgt.rot = 360 * k
+        tgt.y = math.sin(k * math.pi) * 6
+        Face({ eyeW = 7, eyeH = 10, mouthW = 10, mouthH = 3 }, dt)
+        Every(os.clock(), 0.15, "✦", GOLD)
+        return V2(-2, h * 0.5), V2(62, h * 0.5), 3, 3
+    end)
+
+    Add("tinyjump", "Nhảy nhỏ", "Tiny jump", 1.2, 0.5, function(t, w, h, dt)
+        if t < 0.25 then
+            local k = math.sin(t / 0.25 * math.pi / 2)
+            tgt.sx, tgt.sy, tgt.y = 1 + 0.14 * k, 1 - 0.16 * k, 2 * k
+        elseif t < 0.8 then
+            local k = math.sin((t - 0.25) / 0.55 * math.pi)
+            tgt.y, tgt.sx, tgt.sy = -10 * k, 1 - 0.08 * k, 1 + 0.12 * k
+        else
+            local k = math.sin((t - 0.8) / 0.4 * math.pi)
+            tgt.sx, tgt.sy = 1 + 0.12 * k, 1 - 0.14 * k
+            if not X.landed then X.landed = true shake = 2 end
+        end
+        Face({ eyeW = 7, eyeH = 10, mouthW = 9, mouthH = 3 }, dt)
+        return V2(0, h), V2(60, h), 3, 3
+    end)
+
+    Add("pet", "Vuốt ve", "Pet", 2.2, 0, function(t, w, h, dt)
+        local b = math.sin(t * 7)
+        tgt.rot, tgt.sx, tgt.sy = b * 5, 1.05, 0.94
+        Face({ closed = 1, eyeW = 9, eyeH = 8, mouthW = 11, mouthH = 4, cheek = 1 }, dt)
+        Every(os.clock(), 0.3, "♥", PINK)
+        return V2(16, h + 4 + b * 2), V2(44, h + 4 - b * 2), 14, 14
+    end)
+
+    Add("headpat", "Xoa đầu liên hoàn", "Head pat combo", 3, 0, function(t, w, h, dt)
+        local b = math.abs(math.sin(t * 9))
+        tgt.y, tgt.sx, tgt.sy = b * 4, 1 + b * 0.1, 1 - b * 0.12
+        Face({ closed = 1, eyeW = 10, eyeH = 9, mouthW = 13, mouthH = 6, open = 1, cheek = 1 }, dt)
+        Every(os.clock(), 0.15, math.random() < 0.5 and "♥" or "★", math.random() < 0.5 and PINK or GOLD)
+        return V2(-4, h * 0.3 + b * 8), V2(64, h * 0.3 + b * 8), 3, 3
+    end)
+
+    Add("boop", "Chạm mặt", "Boop", 1.1, 0, function(t, w, h, dt)
+        local k = math.exp(-t * 4) * math.cos(t * 22)
+        tgt.sx, tgt.sy = 1 - 0.18 * k, 1 + 0.16 * k
+        Face({ closed = t < 0.5 and 1 or 0, eyeW = 8, eyeH = 9, mouthW = 6, mouthH = 5, cheek = 0.6 }, dt)
+        return V2(18, h + 2), V2(42, h + 2), 14, 14
+    end)
+
+    Add("tickle", "Cù lét", "Tickle", 2.4, 0, function(t, w, h, dt)
+        local b = math.sin(t * 28)
+        local k = Ease((2.4 - t) / 0.5)
+        tgt.x, tgt.rot = b * 3 * k, math.sin(t * 17) * 12 * k
+        tgt.sy = 1 + math.abs(b) * 0.08 * k
+        Face({ closed = 1, eyeW = 9, eyeH = 8, mouthW = 13, mouthH = 8, open = 1, cheek = 0.8 }, dt)
+        Every(os.clock(), 0.25, "♪", CYAN)
+        return V2(6 + b * 6, h + 2), V2(54 - b * 6, h + 2), 14, 14
+    end)
+
+    Add("landed", "Tiếp đất", "Landing", 1.4, 0, function(t, w, h, dt)
+        local k = math.exp(-t * 3) * math.sin(t * 16)
+        tgt.sx, tgt.sy = 1 + 0.2 * k, 1 - 0.2 * k
+        Face({ eyeW = 8, eyeH = t < 0.6 and 5 or 10, mouthW = 8, mouthH = 3 }, dt)
+        local l, r = Rest(w, h, t)
+        return l, r, 3, 3
+    end)
+
+    Add("catch", "Bắt con trỏ", "Catch cursor", 1.8, 0, function(t, w, h, dt)
+        local aim = V2(30, h + 10)
+        if lookAt then
+            local d = lookAt - center
+            if d.Magnitude > 55 then d = d.Unit * 55 end
+            aim = V2(30, h / 2) + d
+        end
+        tgt.rot = math.clamp((aim.X - 30) * 0.2, -10, 10)
+        Face({ eyeW = 8, eyeH = 12, mouthW = 8, mouthH = 4 }, dt)
+        return aim - V2(8, 0), aim + V2(8, 0), 14, 14
+    end)
+
+    Add("ignored", "Bị bơ", "Ignored", 4, 0, function(t, w, h, dt)
+        local away = t > 1.2
+        tgt.rot = away and -6 or 0
+        tgt.y, tgt.sy = 2, 0.96
+        A.leftEye.Rotation = 0
+        Face({ eyeW = 6, eyeH = away and 4 or 10, mouthW = 7, mouthH = 2, cheek = away and 0.5 or 0 }, dt)
+        Every(os.clock(), 1.1, "…", SOFT)
+        return V2(20, h + 2), V2(40, h + 2), 14, 14
+    end)
+
+    Add("cosmic", "Nhiễu sóng", "Glitch", 2.4, 0, function(t, w, h, dt)
+        glitch = 0.15
+        tgt.x = (math.random() < 0.2) and math.random(-7, 7) or 0
+        Face({ eyeW = (math.random() < 0.3) and 10 or 6, eyeH = (math.random() < 0.3) and 3 or 10, mouthW = 8, mouthH = 2 }, dt)
+        Every(os.clock(), 0.2, "✦", CYAN)
+        local l, r = Rest(w, h, t)
+        return l, r, 3, 3
+    end)
+
+    Add("feed", "Cho ăn cà rốt", "Feed a carrot", 0.1, 0, function(t, w, h)
+        if not token then
+            token = { off = V2(58, 34), untilAt = os.clock() + 10 }
+            Say("Kéo cà rốt cho mình đi!", "Drag the carrot to me!")
+        end
+        local l, r = Rest(w, h, t)
+        return l, r, 3, 3
+    end)
+
+    local hit = Instance.new("TextButton")
+    hit.AnchorPoint = V2(0.5, 0.5)
+    hit.Size = UDim2.new(0, 46, 0, 46)
+    hit.BackgroundTransparency = 1
+    hit.Text = ""
+    hit.ZIndex = 27
+    hit.Visible = false
+    hit.Parent = rig
+    c.jan:Connect(hit.InputBegan, function(input)
+        local kind = input.UserInputType
+        if not token or (kind ~= Enum.UserInputType.Touch and kind ~= Enum.UserInputType.MouseButton1) then return end
+        token.input = input
+        token.from = V2(input.Position.X, input.Position.Y)
+        token.base = token.off
+    end)
+
+    local function Play(id)
+        A.lastInteract = os.clock()
+        seenInteract = A.lastInteract
+        ignored = false
+        table.clear(queue)
+        c.Start(id)
+    end
+
+    local function Same(input, other)
+        return input == other
+            or (other.UserInputType == Enum.UserInputType.MouseButton1
+                and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.MouseButton1))
+    end
+
+    function X.Down(input)
+        local kind = input.UserInputType
+        if kind ~= Enum.UserInputType.Touch and kind ~= Enum.UserInputType.MouseButton1 then return end
+        if press then
+            local state = press.input.UserInputState
+            if state ~= Enum.UserInputState.End and state ~= Enum.UserInputState.Cancel then
+                press = nil
+                return
+            end
+        end
+        local p = V2(input.Position.X, input.Position.Y)
+        press = { input = input, start = p, last = p.X, dir = 0, turns = 0, at = os.clock(), grabbed = false, done = false }
+    end
+
+    function X.Move(input)
+        local p = V2(input.Position.X, input.Position.Y)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            lookAt, lookAtTime = p, os.clock()
+        end
+        if token and token.input and Same(input, token.input) then
+            token.off = token.base + (p - token.from)
+            return
+        end
+        if not press or not Same(input, press.input) then return end
+        local d = p - press.start
+        if press.grabbed then
+            drag = d
+            return
+        end
+        local dx = p.X - press.last
+        if math.abs(dx) > 5 then
+            local dir = dx > 0 and 1 or -1
+            if press.dir ~= 0 and dir ~= press.dir then
+                press.turns = press.turns + 1
+                env.CancelPress()
+            end
+            press.dir, press.last = dir, p.X
+        end
+        if press.turns >= 6 and os.clock() - press.at < 1.6 and not press.done then
+            press.done = true
+            Feel(8)
+            Play("tickle")
+            Say("Nhột quá!! Haha!", "That tickles!!")
+        elseif press.turns == 0 and (math.abs(d.X) > 45 or math.abs(d.Y) > 24) then
+            press.grabbed = true
+            env.CancelPress()
+            Play("surprised")
+            Say("Oa, thả ra!", "Whoa, put me down!")
+        end
+    end
+
+    function X.Up(input)
+        if token and token.input and Same(input, token.input) then
+            token.input = nil
+            if token.off.Magnitude < 34 then
+                token = nil
+                Feel(18)
+                Play("carrot")
+            end
+            return
+        end
+        if not press or not Same(input, press.input) then return end
+        local q = press
+        press = nil
+        if q.grabbed then
+            blockTap = os.clock() + 0.35
+            dragVel = V2(0, 0)
+            Play("landed")
+            shake = 4
+            Emit("★", GOLD, 4)
+        elseif q.done then
+            blockTap = os.clock() + 0.35
+        elseif q.turns >= 2 then
+            blockTap = os.clock() + 0.35
+            local now = os.clock()
+            pats = now - patAt < 5 and pats + 1 or 1
+            patAt = now
+            Feel(10)
+            if pats >= 3 then
+                pats = 0
+                Play("headpat")
+                Say("Thích quá đi~", "I love this~")
+            elseif math.random() < T("shyness") * 0.4 then
+                Play("shy")
+            else
+                Play("pet")
+                if joy < 30 then Say("Hứ… tha cho đó.", "Hmph… fine.") end
+            end
+        end
+    end
+
+    function X.Tap(taps)
+        local now = os.clock()
+        if now < blockTap then return true end
+        Feel(3)
+        table.clear(queue)
+        if cur and cur.id == "sleep" then
+            Play("surprised")
+            Say("Hả?! Ai đó?", "Huh?! Who's there?")
+            return true
+        end
+        local mid = pill.AbsolutePosition.X + pill.AbsoluteSize.X / 2
+        local p = X.tapX
+        if taps == 1 and p and math.abs(p - mid) < 12 then
+            boops = now - boopAt < 5 and boops + 1 or 1
+            boopAt = now
+            if boops >= 3 then
+                boops = 0
+                joy = math.max(0, joy - 35)
+                Play("angry")
+                Say("Đừng chọc nữa!", "Stop poking me!")
+            else
+                Play("boop")
+                Say("Boop!", "Boop!")
+            end
+            return true
+        end
+        if taps == 2 then Emit("★", GOLD, 5) end
+        return false
+    end
+
+    function X.Bias(id)
+        if id == "sleep" then return drowsy > 60 and 6 or 0.2 end
+        if id == "yawn" then return drowsy > 40 and 3 or 0.6 end
+        if id == "angry" or id == "bored" then return joy < 35 and 3 or 0.4 end
+        if id == "dance" or id == "happy" or id == "spin" or id == "tinyjump" or id == "rolling" then
+            return joy > 70 and 2 or (joy < 35 and 0.3 or 1)
+        end
+        if id == "shy" then return 0.3 + T("shyness") * 2 end
+        return 1
+    end
+
+    function X.Rare(now)
+        if now < rareAt then return nil end
+        rareAt = now + 45
+        if math.random() > 0.2 then return nil end
+        rareAt = now + 240
+        for _, b in ipairs(c.BEHAVIORS) do
+            if b.id == "cosmic" then return b end
+        end
+    end
+
+    function X.Finished(id)
+        local nextId = table.remove(queue, 1)
+        if nextId then
+            c.Start(nextId)
+        elseif id == "tinyjump" and joy > 70 and math.random() < 0.35 then
+            queue[1] = "dance"
+            c.Start("spin")
+        elseif id == "carrot" then
+            c.Start("tinyjump")
+        elseif id == "angry" then
+            joy = math.min(100, joy + 15)
+        elseif id == "ignored" then
+            joy = math.max(0, joy - 12)
+        end
+    end
+
+    function X.Stop()
+        X.landed = false
+        if eyesTurned then
+            eyesTurned = false
+            A.leftEye.Rotation, A.rightEye.Rotation = 0, 0
+        end
+    end
+
+    local function HideFx()
+        shadow.Visible, glow.Visible, hit.Visible = false, false, false
+        for _, g in ipairs(ghosts) do g.Visible = false end
+        for _, q in ipairs(parts) do q.life = 0 q.f.Visible = false end
+    end
+
+    function X.Suspend()
+        if not dirty then return end
+        dirty, tilted = false, false
+        press, token, lastCenter = nil, nil, nil
+        table.clear(queue)
+        drag, dragVel = V2(0, 0), V2(0, 0)
+        pose.x, pose.y, pose.rot, pose.sx, pose.sy = 0, 0, 0, 1, 1
+        tgt.x, tgt.y, tgt.rot, tgt.sx, tgt.sy = 0, 0, 0, 1, 1
+        shake, glitch = 0, 0
+        X.Stop()
+        HideFx()
+        if pill.Parent then
+            pill.Rotation = 0
+            if not A.expanded then
+                if sized and rest then pill.Size = rest end
+                if lastSet and pill.Position == lastSet then pill.Position = lastBase end
+            end
+        end
+        sized, lastSet = false, nil
+    end
+
+    function X.Turn(p)
+        if math.abs(pose.rot) < 0.5 then return p end
+        local a = math.rad(pose.rot)
+        local d = p - center
+        local cs, sn = math.cos(a), math.sin(a)
+        return center + V2(d.X * cs - d.Y * sn, d.X * sn + d.Y * cs)
+    end
+
+    function X.Tilted()
+        return tilted
+    end
+
+    function X.Token(origin, size)
+        hit.Visible = token ~= nil
+        if not token then return end
+        if not token.input and os.clock() > token.untilAt then
+            token = nil
+            hit.Visible = false
+            c.HideCarrot()
+            return
+        end
+        local p = origin + size / 2 + token.off
+        At(hit, p)
+        c.DrawCarrot(p, -0.9, 0, 1)
+    end
+
+    function X.Update(dt, now, origin, size, behavior, t)
+        dirty = true
+        cur, curT = behavior, t
+        center = origin + size / 2
+
+        if A.lastInteract ~= seenInteract then
+            seenInteract = A.lastInteract
+            ignored = false
+        end
+        local calm = A.mood == "normal" and not A.ambientMode
+        drowsy = math.clamp(drowsy + dt * (now - A.lastInteract > 30 and 0.4 + T("laziness") or -0.5), 0, 100)
+        joy = joy + (40 + T("happiness") * 40 - joy) * math.min(1, dt * 0.01)
+
+        if not cur and calm and not press and P.auto then
+            if not ignored and now - A.lastInteract > 45 then
+                ignored = true
+                c.Start("ignored")
+            elseif lookAt and now - lookAtTime < 0.3 and now >= catchAt then
+                local d = (lookAt - center).Magnitude
+                if d > 40 and d < 110 then
+                    catchAt = now + 14
+                    if math.random() < 0.2 + T("curiosity") * 0.5 then c.Start("catch") end
+                end
+            end
+        end
+
+        local idle = not cur and calm and not press
+        if idle then
+            tgt.y = math.sin(now * 2.2) * 1.2
+            if lookAt and now - lookAtTime < 1.2 and (lookAt - center).Magnitude < 160 then
+                tgt.x = math.clamp((lookAt.X - center.X) * 0.05, -5, 5)
+                tgt.rot = math.clamp((lookAt.X - center.X) * 0.05, -6, 6)
+            end
+        end
+        local id = cur and cur.id
+        if id == "stretch" then
+            local k = math.sin(math.clamp(curT / cur.dur, 0, 1) * math.pi)
+            tgt.sx, tgt.sy = 1 - 0.08 * k, 1 + 0.18 * k
+        elseif id == "dance" then
+            tgt.rot = math.sin(curT * 4.5) * 11
+            local k = math.abs(math.sin(curT * 9))
+            tgt.sx, tgt.sy = 1 + 0.08 * (1 - k), 1 - 0.08 * (1 - k)
+            Every(now, 0.25, "♪", CYAN)
+            joy = math.min(100, joy + dt * 3)
+        elseif id == "hide" then
+            Every(now, 0.7, "♥", PINK)
+        end
+
+        local s = math.min(1, dt * 16)
+        pose.x = pose.x + (tgt.x - pose.x) * s
+        pose.y = pose.y + (tgt.y - pose.y) * s
+        pose.sx = pose.sx + (tgt.sx - pose.sx) * s
+        pose.sy = pose.sy + (tgt.sy - pose.sy) * s
+        if id == "spin" or id == "rolling" then
+            pose.rot = tgt.rot
+        else
+            pose.rot = (pose.rot + 180) % 360 - 180
+            pose.rot = pose.rot + (tgt.rot - pose.rot) * s
+        end
+        tgt.x, tgt.y, tgt.rot, tgt.sx, tgt.sy = 0, 0, 0, 1, 1
+
+        if not (press and press.grabbed) then
+            dragVel = (dragVel - drag * (170 * dt)) * math.max(0, 1 - 11 * dt)
+            drag = drag + dragVel * dt
+            if drag.Magnitude < 0.5 and dragVel.Magnitude < 5 then drag, dragVel = V2(0, 0), V2(0, 0) end
+        end
+        shake = math.max(0, shake - dt * 14)
+        local ox = pose.x + drag.X + (math.random() - 0.5) * shake * 2
+        local oy = pose.y + drag.Y + (math.random() - 0.5) * shake * 2
+
+        local base = (lastSet and pill.Position == lastSet) and lastBase or pill.Position
+        if math.abs(ox) > 0.05 or math.abs(oy) > 0.05 then
+            lastBase = base
+            lastSet = UDim2.new(base.X.Scale, base.X.Offset + ox, base.Y.Scale, base.Y.Offset + oy)
+            pill.Position = lastSet
+        elseif lastSet then
+            pill.Position = base
+            lastSet = nil
+        end
+
+        pill.Rotation = math.abs(pose.rot) > 0.1 and pose.rot or 0
+        tilted = math.abs(pose.rot) > 4
+
+        if not sized then
+            if pill.Size ~= cand then
+                cand, candAt = pill.Size, now
+            elseif now - candAt > 0.4 then
+                rest = cand
+            end
+        end
+        if rest and (math.abs(pose.sx - 1) > 0.004 or math.abs(pose.sy - 1) > 0.004) then
+            if sized or pill.Size == rest then
+                sized = true
+                pill.Size = UDim2.new(rest.X.Scale * pose.sx, rest.X.Offset * pose.sx, rest.Y.Scale * pose.sy, rest.Y.Offset * pose.sy)
+            end
+        elseif sized then
+            sized = false
+            pill.Size = rest
+        end
+
+        local lift = math.clamp(-oy / 30, -1, 1)
+        shadow.Visible = true
+        shadow.Size = UDim2.new(0, size.X * (0.75 - lift * 0.3), 0, 7 - lift * 3)
+        shadow.BackgroundTransparency = math.clamp(0.72 + lift * 0.2, 0.55, 0.95)
+        At(shadow, V2(center.X, origin.Y - oy + size.Y + 15))
+
+        local color = nil
+        if id == "angry" then color = RED
+        elseif id == "shy" or id == "pet" or id == "headpat" then color = PINK
+        elseif id == "spin" or id == "dance" then color = GOLD
+        elseif id == "cosmic" then color = CYAN
+        elseif id == "sleep" then color = SKY end
+        glow.Visible = color ~= nil
+        if color then
+            glow.Size = UDim2.new(0, size.X + 5, 0, size.Y + 5)
+            glow.Rotation = pill.Rotation
+            glowLine.Color = color
+            glowLine.Transparency = 0.55 + math.sin(now * 6) * 0.2
+            At(glow, center)
+        end
+
+        local speed = lastCenter and (center - lastCenter).Magnitude / math.max(dt, 0.001) or 0
+        lastCenter = center
+        head = head % #trail + 1
+        trail[head] = center
+        glitch = math.max(0, glitch - dt)
+        local moving = speed > 90 or id == "spin" or id == "rolling"
+        for i, g in ipairs(ghosts) do
+            local back = i <= 3 and i * 3 or i - 3
+            local show = i <= 3 and moving or speed > 220
+            if glitch > 0 and i > 3 then
+                g.Visible = math.random() < 0.6
+                g.BackgroundColor3 = i == 4 and CYAN or RED
+                g.BackgroundTransparency = 0.65
+                g.Size = UDim2.new(0, size.X, 0, math.random(3, math.floor(math.max(4, size.Y / 2))))
+                At(g, center + V2((i == 4 and -1 or 1) * math.random(3, 9), math.random(-12, 12)))
+            else
+                g.Visible = show
+                if show then
+                    g.BackgroundColor3 = SOFT
+                    g.BackgroundTransparency = i <= 3 and 0.68 + i * 0.08 or 0.75
+                    local shrink = i <= 3 and 1 - i * 0.1 or 0.96
+                    g.Size = UDim2.new(0, size.X * shrink, 0, size.Y * shrink)
+                    g.Rotation = pill.Rotation
+                    At(g, trail[(head - 1 - back) % #trail + 1])
+                end
+            end
+        end
+
+        for _, q in ipairs(parts) do
+            if q.life > 0 then
+                q.life = q.life - dt
+                q.p = q.p + q.v * dt
+                q.f.Visible = q.life > 0
+                q.f.TextTransparency = math.clamp(1 - q.life * 1.8, 0, 1)
+                At(q.f, q.p)
+            end
+        end
+    end
+
+    c.jan:Add(function()
+        dirty = true
+        X.Suspend()
+    end)
+    return X
+end
 Assistant.CreatePet = function(env)
     local A, gui, pill = env.A, env.gui, env.pill
     local jan = A.jan
@@ -1888,8 +2554,11 @@ Assistant.CreatePet = function(env)
           end },
     }
 
+    local X
+
     local function StopBehavior()
         if not cur then return end
+        X.Stop()
         local hadExpr = cur.expr
         cur, curData = nil, {}
         HideProps()
@@ -1920,7 +2589,7 @@ Assistant.CreatePet = function(env)
         local list, total = {}, 0
         for _, b in ipairs(BEHAVIORS) do
             if not table.find(history, b.id) then
-                local w = b.weight()
+                local w = b.weight() * X.Bias(b.id)
                 if w > 0 then total = total + w; table.insert(list, { b, total }) end
             end
         end
@@ -1935,6 +2604,16 @@ Assistant.CreatePet = function(env)
             if b.id == id then return b end
         end
     end
+
+    X = Assistant.CreatePetFX({
+        env = env, A = A, pill = pill, rig = rig, jan = jan, P = P, T = T,
+        Box = Box, At = At, Face = Face, Say = Say, BEHAVIORS = BEHAVIORS,
+        DrawCarrot = DrawCarrot, HideCarrot = HideCarrot,
+        Start = function(id)
+            local b = FindBehavior(id)
+            if b and pill.Parent and not A.expanded and not split and not A.nero3d then StartBehavior(b) end
+        end,
+    })
 
     local Lighting = game:GetService("Lighting")
     local function Lum(c) return c.R * 0.3 + c.G * 0.59 + c.B * 0.11 end
@@ -2949,6 +3628,10 @@ Assistant.CreatePet = function(env)
             if H then GrabHalf(H, input) end
             return
         end
+        if fromPill then
+            X.tapX = input.Position.X
+            X.Down(input)
+        end
         if input.UserInputType ~= Enum.UserInputType.Touch then
             if fromPill then env.Begin(input) end
             return
@@ -3006,6 +3689,7 @@ Assistant.CreatePet = function(env)
         if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement then
             lookAt, lookUntil = V2(input.Position.X, input.Position.Y), os.clock() + 1.2
         end
+        if not split and not A.nero3d and not A.expanded then X.Move(input) end
         local f = fingers[input]
         if f then
             local np = V2(input.Position.X, input.Position.Y)
@@ -3022,6 +3706,7 @@ Assistant.CreatePet = function(env)
             drag.done()
             drag = nil
         end
+        X.Up(input)
         local f = fingers[input]
         if not f then return end
         fingers[input] = nil
@@ -3402,12 +4087,13 @@ Assistant.CreatePet = function(env)
         dt = math.min(dt, 1 / 30)
         frameDt = dt
         if A.nero3d then
+            X.Suspend()
             HideOutfit()
             local ok, err = pcall(A.nero3d.Step, dt, now)
             if not ok then Fail3D(err) end
             return
         end
-        if split then UpdateSplit(dt, now) Dress(now) return end
+        if split then X.Suspend() UpdateSplit(dt, now) Dress(now) return end
 
         local origin, size = Origin()
         local w, h = size.X, size.Y
@@ -3416,6 +4102,7 @@ Assistant.CreatePet = function(env)
             At(z, origin + V2(side < 0 and -14 or w + 14, h / 2))
         end
         if A.expanded then
+            X.Suspend()
             StopBehavior()
             HideProps()
             armL.Hide(); armR.Hide()
@@ -3471,13 +4158,21 @@ Assistant.CreatePet = function(env)
         elseif cur then
             curT = curT + dt
             if curT >= cur.dur then
+                local doneId = cur.id
                 StopBehavior()
+                X.Finished(doneId)
             else
                 lt, rt, lz, rz = cur.run(curT, w, h, dt)
             end
         elseif P.auto and now >= nextAt and A.mood == "normal" and not busyAmbient then
-            local b = PickBehavior()
+            local b = X.Rare(now) or PickBehavior()
             if b then StartBehavior(b) else history = {} end
+        end
+
+        if envState == "dark" then
+            X.Suspend()
+        else
+            X.Update(dt, now, origin, size, cur, curT)
         end
 
         if lookAt and now < lookUntil and envState ~= "dark" and not (cur and cur.custom) then
@@ -3509,8 +4204,9 @@ Assistant.CreatePet = function(env)
             hands[i] = origin + shoulder + arm.s.p
         end
         local handL, handR = hands[1], hands[2]
-        armL.Draw(origin + shoulderL, handL, P.limbs, lz, ClampMag(armL.s.v * -0.025, 6), dt)
-        armR.Draw(origin + shoulderR, handR, P.limbs, rz, ClampMag(armR.s.v * -0.025, 6), dt)
+        handL, handR = X.Turn(handL), X.Turn(handR)
+        armL.Draw(X.Turn(origin + shoulderL), handL, P.limbs, lz, ClampMag(armL.s.v * -0.025, 6), dt)
+        armR.Draw(X.Turn(origin + shoulderR), handR, P.limbs, rz, ClampMag(armR.s.v * -0.025, 6), dt)
 
         local car = curData.carrot
         if car then
@@ -3523,7 +4219,8 @@ Assistant.CreatePet = function(env)
         At(tissue, handR + V2(-3, -4))
         At(torch, handR + V2(-5, -2))
         At(beam, handR + V2(-18, -2))
-        Dress(now)
+        if X.Tilted() then HideOutfit() else Dress(now) end
+        X.Token(origin, size)
     end
 
     return {
@@ -3533,10 +4230,11 @@ Assistant.CreatePet = function(env)
         OnClick = function()
             if A.nero3d then A.nero3d.Cheer() return end
             if strainAmt > 0.05 or split then return end
-            if cur and cur.custom then return end
+            if cur and cur.id == "carrot" then return end
             local now = os.clock()
             motion.taps = now - (motion.tapAt or 0) < 0.7 and (motion.taps or 0) + 1 or 1
             motion.tapAt = now
+            if X.Tap(motion.taps) then return end
             if motion.taps >= 5 then
                 motion.taps = 0
                 StartBehavior(FindBehavior("dizzy"))
