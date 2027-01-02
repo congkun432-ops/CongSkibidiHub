@@ -11139,7 +11139,7 @@ function Library:CreateWindow(config)
 
             return Api
         end
-
+        
         local Tab = BuildControls(Page, "tab:" .. name)
 
         function Tab:GetPageContainer()
