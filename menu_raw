@@ -4644,24 +4644,9 @@ Library.Warning = MakeShortcut("warning")
 Library.Error   = MakeShortcut("error")
 
 do
-    local NERO_URL = "" -- dán link raw của CyberVibe_Nero.luau nếu tải qua mạng
+    local NERO_URL = "https://raw.githubusercontent.com/congkun432-ops/CongSkibidiHub/refs/heads/main/CyberVibe_Nero.luau"
     local ok, err = pcall(function()
-        local factory = type(getgenv) == "function" and getgenv().CyberVibeNero
-        if not factory then
-            local src
-            if type(readfile) == "function" and (type(isfile) ~= "function" or isfile("CyberVibe_Nero.luau")) then
-                local got, data = pcall(readfile, "CyberVibe_Nero.luau")
-                if got then src = data end
-            end
-            if not src and NERO_URL ~= "" then src = game:HttpGet(NERO_URL) end
-            if src then
-                factory = assert(loadstring(src, "CyberVibe_Nero"))()
-            else
-                local module = script and script:FindFirstChild("CyberVibe_Nero")
-                assert(module, "không tìm thấy CyberVibe_Nero.luau")
-                factory = require(module)
-            end
-        end
+        local factory = assert(loadstring(game:HttpGet(NERO_URL), "CyberVibe_Nero"))()
         factory(Assistant, {
             Settings = Settings, New = New, Corner = Corner, Stroke = Stroke, WHITE = WHITE,
             Tween = Tween, UserInputService = UserInputService, SaveSettings = SaveSettings,
